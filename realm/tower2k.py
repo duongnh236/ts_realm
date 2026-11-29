@@ -147,10 +147,63 @@ def patch_client(cls):
                     self._realm_pet_slots = []
         except Exception:
             pass
-        return orig(self, opcode, pkt)
+        ret = orig(self, opcode, pkt)
+        if opcode == 0x03:
+            try:
+                _remember_appear(self, pkt)
+            except Exception:
+                pass
+        return ret
 
     cls._dispatch = _dispatch
     cls._realm_tower2k_patched = True
+
+
+def parse_appear_name(pkt):
+    """S:003-000 PlayerAppear -> (entity, tên, scene) hoặc None.
+
+    TS Realm ghi tên bằng UTF-8: ``body[46]`` = số byte, ngay sau là tên (capture 29/11:
+    ``08 56 c3 b4 20 4b e1 bb b5`` = "Vô Kỵ"). ts_bot đọc UTF-16LE nên ra chữ rác ("썖₴…") hoặc
+    bỏ luôn -> mời theo tên không bao giờ thấy ai (lỗi app 29/11 17:41)."""
+    if len(pkt) < 7 + 48 or pkt[6] != 0x03 or pkt[7:9] != b"\x00\x00":
+        return None
+    body = pkt[7:]
+    n = body[46]
+    if not 0 < n <= 64 or 47 + n > len(body):
+        return None
+    try:
+        name = bytes(body[47:47 + n]).decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if not name.strip() or not name.isprintable():
+        return None
+    return bytes(body[2:10]), name, int.from_bytes(body[21:23], "little")
+
+
+def _remember_appear(client, pkt):
+    got = parse_appear_name(pkt)
+    if got is None:
+        return
+    ent, name, scene = got
+    seen = getattr(client, "_realm_names", None)
+    if seen is None:
+        seen = client._realm_names = {}
+    seen[ent] = name
+    remember = getattr(client, "_remember_entity_name", None)
+    if remember is not None:
+        remember(ent, name, "0x03", scene_id=scene, nearby=True)
+    else:
+        client.entity_names.setdefault(ent, set()).add(name)
+    if ent == bytes(getattr(client, "self_entity", b"") or b"") and getattr(client, "char_name", None) != name:
+        client.char_name = name            # ts_bot đọc UTF-16 -> tên mình cũng sai ("ጂ")
+
+
+def nearby_names(client, limit=6):
+    """Tên người chơi bot đang thấy quanh map hiện tại (để gợi ý khi gõ sai tên)."""
+    me = bytes(getattr(client, "self_entity", b"") or b"")
+    out = {name for ent, name in list((getattr(client, "_realm_names", None) or {}).items())
+           if bytes(ent) != me and _visible(client, bytes(ent))}
+    return sorted(out)[:limit]
 
 
 def install(client_module):
@@ -221,6 +274,9 @@ class Gather:
             ent = find_entity(self.c, nm)
             if ent is None:
                 st = "chưa thấy quanh đây (chưa tới điểm tập trung / sai tên)"
+                near = nearby_names(self.c)
+                if near:
+                    st += " · bot đang thấy: " + ", ".join(near)
             elif ent in inside:
                 st = "đã vào đội"
             elif not _visible(self.c, ent):
@@ -343,6 +399,42 @@ def enter_gate(client, step, stop):
                                        expected_map=step.get("to")))
     finally:
         client._in_scene_gate = False
+
+
+def enter_tower(client, stop=None, tries=2):
+    """Sảnh 12921 -> điểm tập trung 12922 theo đúng capture 29/11.
+
+    ``go_to_event`` của ts_bot chỉ đưa tới sảnh: bản APK không có cổng 12921->12922 trong
+    world_nav và events.json không có ``steps`` -> báo "CHUA TOI" ngay (log máy 29/11 17:26).
+    Cổng này có đoạn phim: C 0x14 ``08 00 02 00`` -> S 0x14 01 (thoại) -> bấm 0x14 ``06 00``
+    ~8 lần -> S 0x14 ``0d 00`` -> S 0x14 ``07 00`` -> đổi map. Đúng việc ``_event_gate`` làm;
+    không dùng ``_enter_gate`` thường (gửi 0x14 04 giữa phim -> server kick)."""
+    if getattr(client, "current_map", None) == START_MAP:
+        return True
+    if getattr(client, "current_map", None) != ENTRY_MAP:
+        return False
+    step = next(s for s in route()[0]["steps"] if s.get("to") == START_MAP)
+    x, y = step["path"][-1]
+    for _ in range(max(1, tries)):
+        if not _active(client, stop):
+            return False
+        walk(client, step["path"], stop)
+        gate = getattr(client, "_event_gate", None)
+        try:
+            if gate is not None:
+                ok = gate(int(x), int(y), int(step["idx"]), START_MAP)
+            else:
+                ok = client._enter_gate(int(x), int(y), int(step["idx"]), timeout=60.0, expected_map=START_MAP)
+        except Exception as exc:
+            log.warning("2K: lỗi qua cổng vào tháp: %s", exc)
+            ok = False
+        if ok or client.current_map == START_MAP:
+            fix_pos(client, ENTRY_MAP, stop)
+            return True
+        if client.current_map != ENTRY_MAP:
+            return False
+        time.sleep(2.0)
+    return client.current_map == START_MAP
 
 
 def fix_pos(client, prev_scene, stop, fallback=None):

@@ -233,8 +233,10 @@ class Runner:
             return False
         ev = self._event("nhi_kieu")
         if not self.c.go_to_event(ev):
-            log.warning("Nhị Kiều: không vào được tháp")
-            return False
+            from . import tower2k as tk      # bản APK chỉ tới sảnh 12921 -> tự đi cổng theo capture
+            if not (getattr(self.c, "current_map", None) == tk.ENTRY_MAP and tk.enter_tower(self.c, self.stop)):
+                log.warning("Nhị Kiều: không vào được tháp (đang ở map %s)", getattr(self.c, "current_map", None))
+                return False
         if self._party_role() == "member":
             return self._follow("nhi_kieu")
         self._form_party("Nhị Kiều")
@@ -348,11 +350,39 @@ class Runner:
         m = getattr(self.c, "current_map", None)
         if m in tk.tower_scenes() and m not in (tk.ENTRY_MAP, tk.EXIT_MAP):
             return True                      # đang trong tháp (chạy lại giữa chừng) -> leo tiếp từ đây
-        if not self.c.go_to_event(ev):
-            st.update(phase="stopped", state="Không vào được tháp 2K (Nhị Kiều chỉ mở Chủ nhật 08:00–23:00)")
-            log.warning("2K: không vào được tháp")
-            return False
-        return True
+        seq0 = int(getattr(self.c, "realm_notice_seq", 0) or 0)
+        # go_to_event của ts_bot chỉ chắc tới sảnh 12921 (bản APK thiếu cổng 12921->12922) ->
+        # đứng ở sảnh rồi thì tự đi cổng theo capture. Đã ở sảnh sẵn thì khỏi chọn lại sự kiện.
+        if m != tk.ENTRY_MAP and self.c.go_to_event(ev):
+            return True
+        if getattr(self.c, "current_map", None) == tk.ENTRY_MAP:
+            st["state"] = "Đi cổng vào tháp"
+            if tk.enter_tower(self.c, self.stop):
+                return True
+        why = self._tower2k_enter_fail(seq0, m)
+        st.update(phase="stopped", state="Không vào được tháp 2K: " + why)
+        log.warning("2K: không vào được tháp: %s", why)
+        return False
+
+    def _tower2k_enter_fail(self, seq0, map_before):
+        """Lý do thật khi vào tháp hỏng: server nói gì (thông báo hệ thống), đang ở map nào,
+        ngoài giờ mở hay không. Trước đây luôn báo "chỉ mở Chủ nhật 08:00–23:00" dù đúng giờ."""
+        from . import tower2k as tk
+        said = [t for s, _, t in list(getattr(self.c, "realm_notices", None) or []) if s > seq0 and t.strip()]
+        if said:
+            return "server báo \"%s\"" % said[-1].strip()[:160]
+        win = self.window("nhi_kieu")
+        if not in_window(win):
+            now = server_now((win or {}).get("utc_offset", 7))
+            return "ngoài giờ mở (Chủ nhật %s–%s, giờ VN bot đang tính: %s)" % (
+                (win or {}).get("start", "08:00"), (win or {}).get("end", "23:00"), now.strftime("%a %H:%M"))
+        cur = getattr(self.c, "current_map", None)
+        if getattr(self.c, "in_combat", None) and self.c.in_combat(idle_secs=2.0):
+            return "đang kẹt trong trận (map %s), đánh xong rồi bấm lại" % cur
+        if cur == tk.ENTRY_MAP:
+            return "tới sảnh %s nhưng qua cổng vào tháp không được (chưa tới %s)" % (cur, tk.START_MAP)
+        return "chọn sự kiện xong vẫn ở map %s (trước đó %s), chưa tới sảnh %s" % (
+            cur, map_before, tk.ENTRY_MAP)
 
     def _no_pet_loadout(self):
         lo = self.s.setdefault("loadouts", {})

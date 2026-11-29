@@ -240,9 +240,6 @@ class ClimbTest(unittest.TestCase):
         self.assertFalse(done)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class RunnerTest(unittest.TestCase):
     def test_leader_gathers_names_then_climbs(self):
@@ -281,3 +278,103 @@ class RunnerTest(unittest.TestCase):
         self.assertIn((0x0D, b"\x07\x00" + friend), c.sent)
         self.assertEqual(seen["members"][0]["state"], "đã vào đội")
         self.assertIsNone(c.state.realm_mode)
+
+
+class EnterFailTest(unittest.TestCase):
+    def _runner(self, notice=None, map_after=12003):
+        from realm import features
+        c = FakeClient(12003)
+        c.realm_notice_seq = 4
+        c.realm_notices = [(4, 0, "cũ")]
+
+        def go_to_event(ev):
+            c.current_map = map_after
+            if notice:
+                c.realm_notices.append((5, 0, notice))
+                c.realm_notice_seq = 5
+            return False
+        c.go_to_event = go_to_event
+        cfg = NS(event_hom_nay=lambda k: {"dest_map": 12922})
+        return c, features.Runner(c, cfg, {"tower2k": {}}, threading.Event())
+
+    def test_shows_server_notice_not_fixed_hours(self):
+        c, r = self._runner(notice="Hôm nay bạn đã tham gia rồi")
+        self.assertFalse(r.tower2k())
+        self.assertIn("Hôm nay bạn đã tham gia rồi", c._tower2k["state"])
+        self.assertNotIn("08:00", c._tower2k["state"])
+
+    def test_no_notice_says_where_it_is(self):
+        from realm import features
+        c, r = self._runner(map_after=12921)
+        orig = features.in_window
+        features.in_window = lambda win, now=None: True
+        try:
+            self.assertFalse(r.tower2k())
+        finally:
+            features.in_window = orig
+        self.assertIn("sảnh 12921", c._tower2k["state"])
+
+    def test_lobby_walks_captured_path_then_event_gate(self):
+        c, r = self._runner(map_after=12921)
+        gates = []
+
+        def event_gate(x, y, idx, dest, max_transit=22):
+            gates.append((x, y, idx, dest))
+            c.current_map = dest
+            return True
+        c._event_gate = event_gate
+        self.assertTrue(r._tower2k_enter({"dest_map": 12922}, {}))
+        self.assertEqual(gates, [(384, 420, 2, 12922)])
+        self.assertIn((0x06, (610, 1183)), c.sent)          # đi đúng đường capture từ chỗ spawn sảnh
+
+    def test_already_in_lobby_skips_event_select(self):
+        c, r = self._runner()
+        c.current_map = 12921
+        c.go_to_event = lambda ev: self.fail("đang ở sảnh thì không chọn lại sự kiện")
+        c._event_gate = lambda x, y, idx, dest, max_transit=22: setattr(c, "current_map", dest) or True
+        self.assertTrue(r._tower2k_enter({"dest_map": 12922}, {}))
+        self.assertEqual(c.current_map, 12922)
+
+
+
+def appear_pkt(ent, name, scene=12922):
+    """S:003-000 PlayerAppear như capture 29/11: tên UTF-8, độ dài ở body[46]."""
+    body = bytearray(46)
+    body[2:10] = ent
+    body[21:23] = scene.to_bytes(2, "little")
+    raw = name.encode("utf-8")
+    body += bytes([len(raw)]) + raw + b"\x01\x00\x7f\x46" + bytes(20)
+    return b"\xc0\x91" + (7 + len(body)).to_bytes(2, "little") + b"\x00\x00\x03" + bytes(body)
+
+
+class NameTest(unittest.TestCase):
+    def test_real_capture_bytes_vo_ky(self):
+        body_tail = bytes.fromhex("0856c3b4204be1bbb501007f46")
+        pkt = appear_pkt(b"\xa4\xce\xdf\x4c\x83\x8d\x03\x00", "x")
+        pkt = pkt[:7 + 46] + body_tail + bytes(20)
+        ent, name, scene = tk.parse_appear_name(pkt)
+        self.assertEqual(name, "Vô Kỵ")
+        self.assertEqual(scene, 12922)
+
+    def test_dispatch_fixes_names_then_gather_finds_friend(self):
+        class Base:
+            def _dispatch(self, op, pkt):
+                pass
+        cls = type("C2", (Base,), {})
+        tk.patch_client(cls)
+        c = FakeClient(12922)
+        c.__class__ = type("FC", (FakeClient, cls), {})
+        c.char_name = "\u1302"
+        friend = b"\x05" * 8
+        c._dispatch(0x03, appear_pkt(friend, "Vô Kỵ"))
+        c._dispatch(0x03, appear_pkt(c.self_entity, "NhịDươngGia"))
+        self.assertEqual(c.char_name, "NhịDươngGia")
+        g = tk.Gather(c, ["vô kỵ", "Ai Đó"], [])
+        g.tick()
+        self.assertIn((0x0D, b"\x07\x00" + friend), c.sent)
+        st = {m["name"]: m["state"] for m in g.members()}
+        self.assertIn("bot đang thấy: Vô Kỵ", st["Ai Đó"])
+
+
+if __name__ == "__main__":
+    unittest.main()
