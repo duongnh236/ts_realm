@@ -150,6 +150,63 @@ class GatherTest(unittest.TestCase):
         self.assertEqual(c.sent, [(0x0D, b"\x07\x00" + b"\x07" * 8)])
 
 
+class OrderTest(unittest.TestCase):
+    """Mời lần lượt: vị trí trong đội = thứ tự vào, người trước được nhiều võ tướng hơn."""
+
+    def setUp(self):
+        self.clock = {"t": 1000.0}
+        self.old = tk.time
+        tk.time = NS(time=lambda: self.clock["t"], sleep=lambda s: None)
+        self.c = FakeClient(12922)
+        self.a, self.b = b"\x05" * 8, b"\x06" * 8
+        self.c.entity_names = {self.a: {"An"}, self.b: {"Bình"}}
+        self.bot = NS(char_name="bot2", running=True, current_map=12922, self_entity=b"\x07" * 8)
+
+    def tearDown(self):
+        tk.time = self.old
+
+    def invited(self):
+        return [b[2:] for op, b in self.c.sent if op == 0x0D]
+
+    def test_names_in_field_order_then_bots(self):
+        g = tk.Gather(self.c, ["An", "Bình"], [self.bot])
+        g.tick()
+        self.assertEqual(self.invited(), [self.a])          # chỉ mời ô 1, chờ An vào
+        self.clock["t"] += 10
+        g.tick()
+        self.assertEqual(self.invited(), [self.a, self.a])  # mời lại An, chưa mời Bình
+        self.c.party_members = [self.c.self_entity, self.a]
+        g.tick()
+        self.assertEqual(self.invited()[-1], self.b)
+        self.c.party_members.append(self.b)
+        g.tick()
+        self.assertEqual(self.invited()[-1], self.bot.self_entity)
+        self.c.party_members.append(self.bot.self_entity)
+        m = g.members()
+        self.assertEqual([x["pos"] for x in m], [2, 3, 4])
+        self.assertIn("vị trí 2", m[0]["state"])
+        self.assertTrue(g.full())
+
+    def test_bots_first(self):
+        g = tk.Gather(self.c, ["An"], [self.bot], bots_first=True)
+        g.tick()
+        self.assertEqual(self.invited(), [self.bot.self_entity])
+        self.assertEqual([x["name"] for x in g.members()], ["bot2", "An"])
+
+    def test_absent_member_is_skipped(self):
+        self.c.entity_names = {self.b: {"Bình"}}           # An chưa tới
+        g = tk.Gather(self.c, ["An", "Bình"], [])
+        g.tick()
+        self.assertEqual(self.invited(), [self.b])
+
+    def test_moves_on_after_order_wait(self):
+        g = tk.Gather(self.c, ["An", "Bình"], [])
+        g.tick()
+        self.clock["t"] += tk.ORDER_WAIT + 1               # An không đồng ý -> mời luôn Bình
+        g.tick()
+        self.assertEqual(self.invited()[-2:], [self.a, self.b])
+
+
 class NpcTest(unittest.TestCase):
     def test_talk_presses_until_choice_then_answers(self):
         c = FakeClient(12934)
@@ -276,7 +333,7 @@ class RunnerTest(unittest.TestCase):
         finally:
             tk.Climb.run, tk.Gather.tick = orig_run, orig_tick
         self.assertIn((0x0D, b"\x07\x00" + friend), c.sent)
-        self.assertEqual(seen["members"][0]["state"], "đã vào đội")
+        self.assertTrue(seen["members"][0]["state"].startswith("đã vào đội"))
         self.assertIsNone(c.state.realm_mode)
 
 

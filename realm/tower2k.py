@@ -343,74 +343,102 @@ def _visible(client, ent):
         return True
 
 
-class Gather:
-    """Đội trưởng mời các tab bot + người ngoài (theo tên) tới khi đủ, hoặc bấm 'Chạy luôn'."""
+ORDER_WAIT = 40.0          # giây chờ người đang được mời đồng ý rồi mới mời người kế
 
-    def __init__(self, client, names=(), bots=(), say=None):
+
+def party_order(client):
+    """Entity trong đội theo đúng thứ tự server gửi (đội trưởng đứng đầu)."""
+    members = [bytes(e) for e in (getattr(client, "party_members", None) or []) if e]
+    lead = getattr(client, "party_leader", None)
+    if lead and bytes(lead) not in members:
+        members.insert(0, bytes(lead))
+    return members
+
+
+class Gather:
+    """Đội trưởng mời các tab bot + người ngoài (theo tên) tới khi đủ, hoặc bấm 'Chạy luôn'.
+
+    Mời LẦN LƯỢT: vị trí trong đội = thứ tự vào đội, và người đứng trước được ra nhiều võ tướng
+    hơn (capture 29/11: 2/2/1/1; đội trưởng cất pet thì người vào đầu tiên lên 3). Nên chỉ mời
+    người kế khi người trước đã vào (hoặc chờ quá ``ORDER_WAIT`` giây). Ai chưa tới điểm tập
+    trung / không thấy thì tạm bỏ qua, mời người sau để khỏi kẹt cả đội.
+    ``bots_first``: tab bot trước rồi tới tên người ngoài (ô 1 -> 4); mặc định người ngoài trước."""
+
+    def __init__(self, client, names=(), bots=(), say=None, bots_first=False):
         self.c = client
         self.names = [n.strip() for n in names if str(n or "").strip()]
         self.bots = list(bots)
         self.say = say or log.info
+        self.bots_first = bool(bots_first)
         self._last = {}
+        self._first = {}
 
-    def members(self):
-        """[{name, kind, state}] để hiện trên app."""
-        inside = _party_entities(self.c)
-        out = []
+    def _targets(self):
+        """[(kind, tên, entity|None, mời được không, bot|None)] theo thứ tự muốn vào đội."""
+        here = getattr(self.c, "current_map", None)
+        bots, outs = [], []
         for b in self.bots:
+            ent = bytes(getattr(b, "self_entity", b"") or b"") or None
             nm = getattr(b, "char_name", None) or getattr(b, "_label", "?")
-            ent = bytes(getattr(b, "self_entity", b"") or b"")
-            if ent and ent in inside:
-                st = "đã vào đội"
-            elif not getattr(b, "running", False):
-                st = "mất kết nối"
-            elif getattr(b, "current_map", None) != getattr(self.c, "current_map", None):
-                st = "đang tới điểm tập trung (map %s)" % getattr(b, "current_map", "?")
-            else:
-                st = "đã mời, chờ vào"
-            out.append({"name": nm, "kind": "bot", "state": st, "ok": st == "đã vào đội"})
+            ok = bool(ent) and getattr(b, "running", False) and getattr(b, "current_map", None) == here
+            bots.append(("bot", nm, ent, ok, b))
         for nm in self.names:
             ent = find_entity(self.c, nm)
-            if ent is None:
+            outs.append(("ngoài", nm, ent, ent is not None and _visible(self.c, ent), None))
+        return bots + outs if self.bots_first else outs + bots
+
+    def members(self):
+        """[{name, kind, state, ok, pos}] theo thứ tự mời, để hiện trên app."""
+        order = party_order(self.c)
+        inside = set(order) | _party_entities(self.c)
+        out = []
+        for kind, nm, ent, ok, b in self._targets():
+            pos = None
+            if ent and ent in inside:
+                pos = order.index(ent) + 1 if ent in order else None
+                st = "đã vào đội" + (" · vị trí %d" % pos if pos else "")
+            elif kind == "bot":
+                if not getattr(b, "running", False):
+                    st = "mất kết nối"
+                elif not ok:
+                    st = "đang tới điểm tập trung (map %s)" % getattr(b, "current_map", "?")
+                else:
+                    st = "đã mời, chờ vào" if ent in self._last else "chờ tới lượt mời"
+            elif ent is None:
                 st = "chưa thấy quanh đây (chưa tới điểm tập trung / sai tên)"
                 near = nearby_names(self.c)
                 if near:
                     st += " · bot đang thấy: " + ", ".join(near)
-            elif ent in inside:
-                st = "đã vào đội"
-            elif not _visible(self.c, ent):
+            elif not ok:
                 st = "không đứng cùng map"
             else:
-                st = "đã mời, chờ đồng ý"
-            out.append({"name": nm, "kind": "ngoài", "state": st, "ok": st == "đã vào đội"})
+                st = "đã mời, chờ đồng ý" if ent in self._last else "chờ tới lượt mời"
+            out.append({"name": nm, "kind": kind, "state": st, "ok": st.startswith("đã vào đội"),
+                        "pos": pos})
         return out
 
     def full(self):
         return all(m["ok"] for m in self.members())
 
     def tick(self):
-        """Gửi lời mời cho ai chưa vào (mỗi người cách ``INVITE_GAP`` giây)."""
+        """Mời người kế tiếp theo thứ tự (mỗi lời mời cách ``INVITE_GAP`` giây)."""
         inside = _party_entities(self.c)
         now = time.time()
-        targets = []
-        for b in self.bots:
-            ent = bytes(getattr(b, "self_entity", b"") or b"")
-            if (ent and ent not in inside and getattr(b, "running", False)
-                    and getattr(b, "current_map", None) == getattr(self.c, "current_map", None)):
-                targets.append((ent, getattr(b, "char_name", None) or "?"))
-        for nm in self.names:
-            ent = find_entity(self.c, nm)
-            if ent is not None and ent not in inside and _visible(self.c, ent):
-                targets.append((ent, nm))
-        for ent, nm in targets:
-            if now - self._last.get(ent, 0) < INVITE_GAP:
+        for _kind, nm, ent, ok, _b in self._targets():
+            if ent is not None and ent in inside:
                 continue
+            if not ok:
+                continue                  # chưa tới / không thấy -> mời người sau, khỏi kẹt cả đội
             if len(inside) >= PARTY_MAX:
                 break
-            self._last[ent] = now
-            self.say("2K: mời %s vào đội" % nm)
-            self.c.invite_entity(ent)
-            time.sleep(0.8)
+            first = self._first.setdefault(ent, now)
+            if now - self._last.get(ent, 0) >= INVITE_GAP:
+                self._last[ent] = now
+                self.say("2K: mời %s vào đội" % nm)
+                self.c.invite_entity(ent)
+                time.sleep(0.8)
+            if now - first < ORDER_WAIT:
+                break                     # chờ người này vào rồi mới mời người kế (giữ đúng vị trí)
 
 
 # ---------------------------------------------------------------- đi đường / tương tác

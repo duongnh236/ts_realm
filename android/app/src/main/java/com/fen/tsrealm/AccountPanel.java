@@ -66,6 +66,7 @@ class AccountPanel extends LinearLayout {
     private final EditText[] tkNames = new EditText[4];
     private CheckBox tkBots, tkAuto;
     private android.widget.RadioButton tkUsePet, tkCart;
+    private android.widget.RadioButton tkNamesFirst, tkBotsFirst;
     private EditText tkFails;
     private Button tkGather, tkGo, tkStop;
     private TextView tkPetInfo, tkLine, tkMembers, tkHist;
@@ -450,6 +451,23 @@ class AccountPanel extends LinearLayout {
         tkAuto = Ui.check(c, "Đủ người thì tự chạy", true);
         tkCard.addView(tkBots);
         tkCard.addView(tkAuto);
+        tkCard.addView(label(c, "Thứ tự mời vào đội (vào trước đứng trước, được ra nhiều võ tướng hơn)"));
+        android.widget.RadioGroup og = new android.widget.RadioGroup(c);
+        tkNamesFirst = new android.widget.RadioButton(c);
+        tkBotsFirst = new android.widget.RadioButton(c);
+        tkNamesFirst.setText("Người ngoài trước (ô 1 → 4), rồi tab bot");
+        tkBotsFirst.setText("Tab bot trước, rồi người ngoài (ô 1 → 4)");
+        for (android.widget.RadioButton b : new android.widget.RadioButton[]{tkNamesFirst, tkBotsFirst}) {
+            b.setTextColor(Ui.TEXT);
+            b.setTextSize(15);
+            b.setButtonTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+            b.setId(View.generateViewId());
+            og.addView(b);
+        }
+        tkNamesFirst.setChecked(true);
+        tkCard.addView(og);
+        tkCard.addView(Ui.text(c, "Bot mời từng người: người trước vào đội rồi mới mời người sau. "
+                + "Ai chưa tới điểm tập trung thì tạm bỏ qua; chờ 40 giây không đồng ý thì mời người kế.", 12, Ui.DIM));
         tkCard.addView(label(c, "Võ tướng"));
         android.widget.RadioGroup rg = new android.widget.RadioGroup(c);
         tkUsePet = new android.widget.RadioButton(c);
@@ -921,6 +939,7 @@ class AccountPanel extends LinearLayout {
         tkBots.setChecked(prefs.getBoolean("tk_bots", true));
         tkAuto.setChecked(prefs.getBoolean("tk_auto", true));
         if (prefs.getBoolean("tk_cart", false)) tkCart.setChecked(true); else tkUsePet.setChecked(true);
+        if (prefs.getBoolean("tk_bots_first", false)) tkBotsFirst.setChecked(true); else tkNamesFirst.setChecked(true);
         tkFails.setText(prefs.getString("tk_fails", "10"));
     }
 
@@ -978,7 +997,8 @@ class AccountPanel extends LinearLayout {
                 .putBoolean("pb_don", cPbDon.isChecked()).putBoolean("pb_doi", cPbDoi.isChecked())
                 .putString("pb_level", pbLevel.getText().toString())
                 .putBoolean("tk_bots", tkBots.isChecked()).putBoolean("tk_auto", tkAuto.isChecked())
-                .putBoolean("tk_cart", tkCart.isChecked()).putString("tk_fails", tkFails.getText().toString());
+                .putBoolean("tk_cart", tkCart.isChecked()).putString("tk_fails", tkFails.getText().toString())
+                .putBoolean("tk_bots_first", tkBotsFirst.isChecked());
         for (int i = 0; i < tkNames.length; i++) e.putString("tk_name" + i, tkNames[i].getText().toString().trim());
         loWb.save(e);
         loNpc.save(e);
@@ -1055,6 +1075,7 @@ class AccountPanel extends LinearLayout {
             for (String n : tkNameList()) nm.put(n);
             opts.put("tower2k", new JSONObject().put("names", nm)
                     .put("pet_mode", tkCart.isChecked() ? "cart" : "use")
+                    .put("invite_order", tkBotsFirst.isChecked() ? "bots_first" : "names_first")
                     .put("max_fails", Math.max(1, num(tkFails, 10)))
                     .put("auto_start", tkAuto.isChecked()));
             JSONObject ps = new JSONObject();

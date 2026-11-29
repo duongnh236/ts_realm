@@ -327,7 +327,8 @@ class Runner:
         pet_switched = self._loadout_on("nhi_kieu")
         try:
             from . import party
-            g = tk.Gather(self.c, names, bots, say=lambda m: log.info("[%s] %s" % (self.c._label, m)))
+            g = tk.Gather(self.c, names, bots, say=lambda m: log.info("[%s] %s" % (self.c._label, m)),
+                          bots_first=opts.get("invite_order") == "bots_first")
             self._tower2k_gather(g, st, go, opts, bool(names or bots))
             if self.stop.is_set() or not self.c.running:
                 st.update(phase="stopped", state="Dừng lúc đang tập trung")
