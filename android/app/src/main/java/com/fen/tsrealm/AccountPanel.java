@@ -62,6 +62,16 @@ class AccountPanel extends ScrollView {
     private EditText cbQty, cbSlots, cbRounds, cbKeepVal, cbKeepLv;
     private Button cbLoad, cbGo, cbStop;
     private TextView cbLine;
+    // 2K: tập trung đội rồi leo tháp
+    private final EditText[] tkNames = new EditText[4];
+    private CheckBox tkBots, tkAuto;
+    private android.widget.RadioButton tkUsePet, tkCart;
+    private EditText tkFails;
+    private Button tkGather, tkGo, tkStop;
+    private TextView tkPetInfo, tkLine, tkMembers, tkHist;
+    private LinearLayout tkCard;
+    private int tkBotsGuess = 0;
+    private JSONObject tkLast;
 
     String state = "offline";
     String charName = "";
@@ -197,6 +207,8 @@ class AccountPanel extends ScrollView {
                 + "thành viên tự vào đội và đánh theo. Mọi tab phải đăng nhập, đứng rảnh.", 12, Ui.DIM));
         root.addView(actCard);
 
+        root.addView(build2k(c));
+
         // skill mặc định từng võ tướng
         LinearLayout psCard = Ui.card(c, "Skill mặc định từng võ tướng");
         psCard.addView(Ui.text(c, "Võ tướng dùng skill này khi đánh (đủ SP), cho cả pet ra trận lẫn võ tướng phụ khi đi "
@@ -286,6 +298,213 @@ class AccountPanel extends ScrollView {
         er.addView(exp);
         fight.addView(er);
         root.addView(fight);
+    }
+
+    // ---------- 2K: tập trung đội rồi leo tháp ----------
+    private LinearLayout build2k(Context c) {
+        tkCard = Ui.card(c, "2K — Tập trung đội rồi leo tháp");
+        tkCard.addView(Ui.text(c, "Bấm \"Tập trung 2K\": bot vào tháp, đứng ở điểm đầu (Thông Đạo) mời đội. "
+                + "Đủ người thì tự leo hết 32 tầng, xong NPC tầng cuối đưa cả đội về Cửa Thành. "
+                + "Đội hình / skill lấy ở khung \"Đội hình Nhị Kiều\" phía trên.", 12, Ui.DIM));
+        tkCard.addView(label(c, "Người ngoài: nhập tên nhân vật (tối đa 4, party 5 người)"));
+        for (int i = 0; i < tkNames.length; i += 2) {
+            LinearLayout r = Ui.row(c);
+            for (int j = i; j < i + 2; j++) {
+                tkNames[j] = Ui.field(c, "Tên thành viên " + (j + 1), false);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+                lp.bottomMargin = Ui.dp(c, 8);
+                if (j > i) lp.leftMargin = Ui.dp(c, 6);
+                r.addView(tkNames[j], lp);
+                tkNames[j].addTextChangedListener(new android.text.TextWatcher() {
+                    @Override public void beforeTextChanged(CharSequence a, int b, int d, int e) {}
+                    @Override public void onTextChanged(CharSequence a, int b, int d, int e) {}
+                    @Override public void afterTextChanged(android.text.Editable a) { show2kPets(tkLast); }
+                });
+            }
+            tkCard.addView(r);
+        }
+        tkBots = Ui.check(c, "Mời cả các tab bot đang đăng nhập (đang rảnh)", true);
+        tkAuto = Ui.check(c, "Đủ người thì tự chạy (không thì bấm \"Chạy luôn\")", true);
+        tkCard.addView(tkBots);
+        tkCard.addView(tkAuto);
+        tkCard.addView(label(c, "Võ tướng"));
+        android.widget.RadioGroup rg = new android.widget.RadioGroup(c);
+        tkUsePet = new android.widget.RadioButton(c);
+        tkCart = new android.widget.RadioButton(c);
+        tkUsePet.setText("Dùng pet — xuất trận theo khung Đội hình Nhị Kiều");
+        tkCart.setText("Không dùng pet — cất hết pet vào xe ngựa");
+        for (android.widget.RadioButton b : new android.widget.RadioButton[]{tkUsePet, tkCart}) {
+            b.setTextColor(Ui.TEXT);
+            b.setTextSize(15);
+            b.setButtonTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+            b.setId(View.generateViewId());
+            rg.addView(b);
+        }
+        tkUsePet.setChecked(true);
+        rg.setOnCheckedChangeListener((g, id) -> show2kPets(tkLast));
+        tkCard.addView(rg);
+        tkPetInfo = Ui.text(c, "", 13, Ui.ACCENT);
+        tkPetInfo.setPadding(0, Ui.dp(c, 2), 0, Ui.dp(c, 6));
+        tkCard.addView(tkPetInfo);
+        tkFails = Ui.number(c, "10", "10");
+        tkCard.addView(label(c, "Thua một trận thì hồi đầy rồi đánh lại, thua liền mấy lần thì đứng tại chỗ"));
+        tkCard.addView(tkFails);
+        LinearLayout r1 = Ui.row(c);
+        tkGather = Ui.button(c, "📍  Tập trung 2K", Ui.OK);
+        tkGo = Ui.button(c, "▶  Chạy luôn", Ui.ACCENT);
+        tkGather.setOnClickListener(v -> on2kGather());
+        tkGo.setOnClickListener(v -> Py.call(r -> { if (!r.optBoolean("ok")) toast(r.optString("error")); poll(); },
+                "tower2k_go", tab));
+        r1.addView(tkGather);
+        r1.addView(tkGo);
+        tkCard.addView(r1);
+        LinearLayout r2 = Ui.row(c);
+        tkStop = Ui.button(c, "■  Dừng 2K", Ui.BAD);
+        tkStop.setOnClickListener(v -> Py.call(r -> poll(), "stop", tab));
+        r2.addView(tkStop);
+        tkCard.addView(r2);
+        int gap = Ui.dp(c, 6);
+        tkLine = Ui.text(c, "", 15, Ui.TEXT);
+        tkLine.setTypeface(Typeface.DEFAULT_BOLD);
+        tkMembers = Ui.text(c, "", 13, Ui.TEXT);
+        tkHist = Ui.text(c, "", 12, 0xFFC9CED6);
+        for (TextView t : new TextView[]{tkLine, tkMembers, tkHist}) {
+            t.setBackground(Ui.round(c, Ui.FIELD, 8));
+            t.setPadding(gap + gap, gap, gap, gap);
+            t.setVisibility(GONE);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = gap;
+            tkCard.addView(t, lp);
+        }
+        show2kPets(null);
+        return tkCard;
+    }
+
+    private List<String> tkNameList() {
+        List<String> out = new ArrayList<>();
+        for (EditText e : tkNames) {
+            String n = e.getText().toString().trim();
+            if (!n.isEmpty()) out.add(n);
+        }
+        return out;
+    }
+
+    private void on2kGather() {
+        if (!"online".equals(state)) {
+            toast("Tab này chưa đăng nhập hoặc đang chạy");
+            return;
+        }
+        saveChoices();
+        if (!tkBots.isChecked()) {
+            start2k(new ArrayList<>());
+            return;
+        }
+        Py.call(r -> {
+            JSONArray all = r.optJSONArray("tabs");
+            List<String> ids = new ArrayList<>();
+            for (int i = 0; all != null && i < all.length(); i++) {
+                JSONObject t = all.optJSONObject(i);
+                if (t == null || tab.equals(t.optString("tab")) || t.optBoolean("busy")) continue;
+                ids.add(t.optString("tab"));
+            }
+            int room = 4 - tkNameList().size();
+            if (ids.size() > room) {
+                toast("Party tối đa 5 người — chỉ mời " + Math.max(0, room) + " tab bot đầu");
+                ids = new ArrayList<>(ids.subList(0, Math.max(0, room)));
+            }
+            tkBotsGuess = ids.size();
+            start2k(ids);
+        }, "party_status");
+    }
+
+    private void start2k(List<String> ids) {
+        JSONObject opts = buildOpts();
+        JSONArray mem = new JSONArray();
+        JSONObject per = new JSONObject();
+        try {
+            for (String id : ids) {
+                mem.put(id);
+                JSONObject o = listener.optsOf(id);
+                if (o != null) per.put(id, o.put("tower2k", opts.optJSONObject("tower2k")));
+            }
+            opts.put("_tabs", per);
+        } catch (Exception ignored) {}
+        toast(ids.isEmpty() && tkNameList().isEmpty() ? "2K: đi một mình" : "2K: đang vào tháp và mời đội…");
+        Py.call(r -> { if (!r.optBoolean("ok")) toast(r.optString("error")); poll(); },
+                "tower2k", tab, mem.toString(), opts.toString());
+    }
+
+    /** Dòng "mỗi người ra được mấy võ tướng" theo số người trong đội (10 ô trận trừ số người, chia đều). */
+    private void show2kPets(JSONObject t) {
+        if (tkPetInfo == null) return;
+        if (tkCart.isChecked()) {
+            String s = "Không dùng pet: trước khi leo bot thu pet đi theo rồi cất hết võ tướng vào xe ngựa "
+                    + "(cả các tab bot trong đội).";
+            if (t != null && t.has("carried")) s += "\nĐang mang theo: " + t.optInt("carried") + " con";
+            s += "\nXong 2K pet vẫn nằm trong xe ngựa, nhớ rút ra trước khi đi train.";
+            tkPetInfo.setText(s);
+            return;
+        }
+        int size;
+        boolean live = t != null && t.optInt("party_size", 0) > 1;
+        if (live) size = t.optInt("party_size");
+        else size = Math.min(5, 1 + tkNameList().size() + (tkBots.isChecked() ? tkBotsGuess : 0));
+        int free = 10 - size, base = free / size, extra = free % size;
+        StringBuilder sb = new StringBuilder();
+        sb.append(live ? "Đội đang có " : "Dự kiến đội ").append(size).append(" người → mình ra được ")
+                .append(base + (extra > 0 ? 1 : 0)).append(" võ tướng (tính cả pet đi theo)");
+        if (size > 1) {
+            sb.append("\nCả đội: ");
+            for (int i = 0; i < size; i++) sb.append(i > 0 ? " / " : "").append(base + (i < extra ? 1 : 0));
+            sb.append("  (người vào trước được thêm)");
+        }
+        if (t != null && !t.isNull("pets_seen") && t.has("pets_seen"))
+            sb.append("\nTrận vừa rồi mình ra ").append(t.optInt("pets_seen")).append(" võ tướng");
+        tkPetInfo.setText(sb.toString());
+    }
+
+    private void apply2k(JSONObject t, String task) {
+        tkLast = t;
+        boolean on = t != null;
+        for (TextView v : new TextView[]{tkLine, tkMembers, tkHist}) v.setVisibility(on ? VISIBLE : GONE);
+        boolean gathering = on && "gather".equals(t.optString("phase")) && "tower2k".equals(task);
+        tkGo.setEnabled(gathering);
+        tkGo.setAlpha(gathering ? 1f : 0.4f);
+        show2kPets(t);
+        if (!on) return;
+        String phase = t.optString("phase");
+        StringBuilder h = new StringBuilder();
+        if ("run".equals(phase) || t.has("floor_no")) {
+            h.append(t.optString("label", "")).append("  (map ").append(t.optInt("scene")).append(")");
+            h.append("\nTrận ").append(t.optInt("won")).append("/").append(t.optInt("fights"));
+            h.append("  ·  Thua liền ").append(t.optInt("fails")).append("/").append(t.optInt("max_fails", 10));
+            h.append("\n").append(t.optString("state", ""));
+        } else {
+            h.append(t.optString("state", ""));
+        }
+        tkLine.setText(h.toString());
+        tkLine.setTextColor("done".equals(phase) ? Ui.OK : "stopped".equals(phase) ? Ui.WARN : Ui.TEXT);
+        JSONArray m = t.optJSONArray("members");
+        StringBuilder ms = new StringBuilder();
+        if (m != null) for (int i = 0; i < m.length(); i++) {
+            JSONObject o = m.optJSONObject(i);
+            if (o == null) continue;
+            ms.append(i > 0 ? "\n" : "").append(o.optBoolean("ok") ? "✅ " : "⏳ ").append(o.optString("name"))
+                    .append(" (").append(o.optString("kind")).append(") — ").append(o.optString("state"));
+        }
+        tkMembers.setText(ms.length() == 0 ? ("member".equals(phase) ? "Tab này là thành viên, đi theo đội trưởng"
+                : "Không mời ai — đi một mình") : ms.toString());
+        JSONArray hi = t.optJSONArray("history");
+        StringBuilder hs = new StringBuilder();
+        if (hi != null) for (int i = hi.length() - 1; i >= 0; i--) {
+            JSONObject o = hi.optJSONObject(i);
+            if (o == null) continue;
+            int sec = o.optInt("secs");
+            hs.append("✓ ").append(o.optString("label")).append(" — ").append(o.optInt("fights")).append(" trận, ")
+                    .append(sec / 60).append("p").append(String.format(VI, "%02d", sec % 60)).append("s");
+            if (i > 0) hs.append('\n');
+        }
+        tkHist.setText(hs.length() == 0 ? "Chưa qua tầng nào" : hs.toString());
     }
 
     // ---------- đội hình theo chế độ (Boss TG / 40 NPC / Nhị Kiều) ----------
@@ -570,6 +789,11 @@ class AccountPanel extends ScrollView {
         cbBreak.setChecked(prefs.getBoolean("cb_break", true));
         cbKeepVal.setText(prefs.getString("cb_keep_val", "27"));
         cbKeepLv.setText(prefs.getString("cb_keep_lv", "0"));
+        for (int k = 0; k < tkNames.length; k++) tkNames[k].setText(prefs.getString("tk_name" + k, ""));
+        tkBots.setChecked(prefs.getBoolean("tk_bots", true));
+        tkAuto.setChecked(prefs.getBoolean("tk_auto", true));
+        if (prefs.getBoolean("tk_cart", false)) tkCart.setChecked(true); else tkUsePet.setChecked(true);
+        tkFails.setText(prefs.getString("tk_fails", "10"));
     }
 
     private void applyPetSkills(JSONObject lo) {
@@ -624,7 +848,10 @@ class AccountPanel extends ScrollView {
                 .putBoolean("nk", cNk.isChecked()).putBoolean("npc", cNpc.isChecked())
                 .putString("npc_losses0", npcLosses.getText().toString())
                 .putBoolean("pb_don", cPbDon.isChecked()).putBoolean("pb_doi", cPbDoi.isChecked())
-                .putString("pb_level", pbLevel.getText().toString());
+                .putString("pb_level", pbLevel.getText().toString())
+                .putBoolean("tk_bots", tkBots.isChecked()).putBoolean("tk_auto", tkAuto.isChecked())
+                .putBoolean("tk_cart", tkCart.isChecked()).putString("tk_fails", tkFails.getText().toString());
+        for (int i = 0; i < tkNames.length; i++) e.putString("tk_name" + i, tkNames[i].getText().toString().trim());
         loWb.save(e);
         loNpc.save(e);
         loNk.save(e);
@@ -696,6 +923,12 @@ class AccountPanel extends ScrollView {
                     .put("nhi_kieu", loNk.put(new JSONObject())));
             opts.put("max_losses", new JSONObject().put("npc40", Math.max(0, num(npcLosses, 0))).put("nhi_kieu", 0));
             opts.put("team_dungeon_level", num(pbLevel, 50));
+            JSONArray nm = new JSONArray();
+            for (String n : tkNameList()) nm.put(n);
+            opts.put("tower2k", new JSONObject().put("names", nm)
+                    .put("pet_mode", tkCart.isChecked() ? "cart" : "use")
+                    .put("max_fails", Math.max(1, num(tkFails, 10)))
+                    .put("auto_start", tkAuto.isChecked()));
             JSONObject ps = new JSONObject();
             for (java.util.Map.Entry<Long, Long> e : petSkillChoices().entrySet())
                 if (e.getValue() != 0) ps.put(String.valueOf(e.getKey()), e.getValue());
@@ -824,6 +1057,7 @@ class AccountPanel extends ScrollView {
         applyBattle(s.optJSONObject("wb"), s.optJSONObject("battle"));
         applyNpc40(s.optJSONObject("npc40"), "npc40".equals(task));
         applyCombine(s.optJSONObject("combine"));
+        apply2k(s.optJSONObject("tower2k"), task);
         JSONObject lo = s.optJSONObject("loadout");
         for (LoadoutBox b : new LoadoutBox[]{loWb, loNpc, loNk}) b.apply(lo);
         applyPetSkills(lo);
@@ -1015,6 +1249,7 @@ class AccountPanel extends ScrollView {
             case "pb_don": return "Phó bản đơn";
             case "pb_doi": return "Phó bản đội";
             case "combine": return "Hợp vật phẩm";
+            case "tower2k": return "2K leo tháp";
             default: return t;
         }
     }
@@ -1040,6 +1275,11 @@ class AccountPanel extends ScrollView {
         cbStop.setEnabled(running);
         cbStop.setAlpha(running ? 1f : 0.4f);
         cbCard.setAlpha(in ? 1f : 0.6f);
+        tkGather.setEnabled(online);
+        tkGather.setAlpha(online ? 1f : 0.4f);
+        tkStop.setEnabled(running);
+        tkStop.setAlpha(running ? 1f : 0.4f);
+        tkCard.setAlpha(in ? 1f : 0.6f);
     }
 
     String title() {

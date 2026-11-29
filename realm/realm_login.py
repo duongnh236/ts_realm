@@ -80,6 +80,8 @@ def install(client_module) -> None:
     pet_order.install(client_module)       # thứ tự võ tướng (xếp võ tướng xuất chiến khi party)
     from . import party_pets
     party_pets.install(client_module)      # ra lệnh cho võ tướng phụ của mình (party: không thì chờ 90s/lượt)
+    from . import tower2k
+    tower2k.install(client_module)         # 2K: đếm võ tướng mang theo (cất xe ngựa)
     try:
         import importlib
         bt = importlib.import_module(client_module.__name__.rsplit(".", 1)[0] + ".battle_tracker")

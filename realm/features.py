@@ -282,6 +282,110 @@ class Runner:
             self._support(False)
         return True
 
+    # ---- 2K theo đường đi tay (realm/tower2k.py) ----
+    def tower2k(self):
+        """Nút "Tập trung 2K": vào tháp, mời đội (tab bot + tên người ngoài), đủ thì leo hết tháp.
+
+        settings["tower2k"]: names (tối đa 4 tên nhân vật), pet_mode "use" | "cart", max_fails (10),
+        auto_start (đủ đội tự chạy), gather_timeout (giây, 0 = chờ tới khi đủ / bấm Chạy luôn)."""
+        from . import tower2k as tk
+        opts = dict(self.s.get("tower2k") or {})
+        pet_mode = "cart" if opts.get("pet_mode") == "cart" else "use"
+        st = {"phase": "gather", "state": "Đi tới điểm tập trung", "history": [], "members": [],
+              "pet_mode": pet_mode, "max_fails": int(opts.get("max_fails") or tk.MAX_FAILS), "at": time.time()}
+        self.c._tower2k = st
+        self.c._tower2k_go = go = threading.Event()
+        ev = self._event("nhi_kieu")
+        member = self._party_role() == "member"
+        if not self._tower2k_enter(ev, st):
+            return False
+        if pet_mode == "cart":
+            st["state"] = "Cất võ tướng vào xe ngựa"
+            tk.stash_all_pets(self.c, stop=self.stop)
+            self._no_pet_loadout()
+        if member:
+            leader = (self.party or {}).get("leader")
+            st.update(phase="member", state="Chờ đội trưởng %s mời rồi đi theo"
+                      % (getattr(leader, "char_name", None) or "?"))
+            self.party["out_grace"] = max(float(self.party.get("out_grace", 180)), 900.0)
+            ok = self._follow("nhi_kieu")
+            st.update(phase="done", state="Đội trưởng đã xong / dừng")
+            return ok
+        bots = [m for m in ((self.party or {}).get("members") or ()) if getattr(m, "running", False)]
+        room = tk.PARTY_MAX - 1 - len(bots)
+        names = [n for n in (opts.get("names") or []) if str(n or "").strip()]
+        if len(names) > room:
+            log.warning("2K: party tối đa 5 người -> bỏ bớt tên: %s", ", ".join(names[room:]))
+            names = names[:max(0, room)]
+        if bots:
+            from . import party as _party
+            _party.attach([self.c] + bots, self.c)
+        self._support(True)
+        self.c.state.realm_mode = "nhi_kieu"
+        pet_switched = self._loadout_on("nhi_kieu")
+        try:
+            from . import party
+            g = tk.Gather(self.c, names, bots, say=lambda m: log.info("[%s] %s" % (self.c._label, m)))
+            self._tower2k_gather(g, st, go, opts, bool(names or bots))
+            if self.stop.is_set() or not self.c.running:
+                st.update(phase="stopped", state="Dừng lúc đang tập trung")
+                return False
+            pp = ((self.s.get("loadouts") or {}).get("nhi_kieu") or {}).get("party_pets")
+            if pet_mode == "use" and pp and not self.party and (party.summary(self.c) or {}).get("size", 1) > 1:
+                self._arrange_party_pets("nhi_kieu", pp)   # chỉ có người ngoài: _loadout_on chưa xếp
+            st.update(phase="run", state="Bắt đầu leo")
+            done, why = tk.Climb(self.c, self.stop, heal_party=self._heal_party,
+                                 max_fails=st["max_fails"], status=st,
+                                 say=lambda m: log.info("[%s] %s" % (self.c._label, m))).run()
+            return done
+        finally:
+            self.c.state.realm_mode = None
+            self._loadout_off("nhi_kieu", pet_switched)
+            self._support(False)
+
+    def _tower2k_enter(self, ev, st):
+        from . import tower2k as tk
+        m = getattr(self.c, "current_map", None)
+        if m in tk.tower_scenes() and m not in (tk.ENTRY_MAP, tk.EXIT_MAP):
+            return True                      # đang trong tháp (chạy lại giữa chừng) -> leo tiếp từ đây
+        if not self.c.go_to_event(ev):
+            st.update(phase="stopped", state="Không vào được tháp 2K (Nhị Kiều chỉ mở Chủ nhật 08:00–23:00)")
+            log.warning("2K: không vào được tháp")
+            return False
+        return True
+
+    def _no_pet_loadout(self):
+        lo = self.s.setdefault("loadouts", {})
+        nk = dict(lo.get("nhi_kieu") or {})
+        nk.update(pet_id=0, party_pets=[], pet_skill=0, pet_buff=0)
+        lo["nhi_kieu"] = nk
+
+    def _tower2k_gather(self, g, st, go, opts, wait_people):
+        from . import party, tower2k as tk
+        auto = opts.get("auto_start", True) is not False
+        limit = float(opts.get("gather_timeout") or 0)
+        t0 = time.time()
+        st["state"] = "Đang mời đội ở điểm tập trung"
+        log.info("[%s] 2K: tập trung ở %s — chờ %s", self.c._label, tk.scene_name(self.c.current_map),
+                 ", ".join([m["name"] for m in g.members()]) or "(đi một mình)")
+        while not self.stop.is_set() and self.c.running:
+            st["members"] = g.members()
+            if not wait_people:
+                break
+            if g.full() and auto:
+                log.info("[%s] 2K: đủ đội -> chạy", self.c._label)
+                break
+            if go.is_set():
+                log.info("[%s] 2K: bấm Chạy luôn -> đi với %d người", self.c._label,
+                         (party.summary(self.c) or {}).get("size", 1))
+                break
+            if limit and time.time() - t0 > limit:
+                log.info("[%s] 2K: chờ quá %d giây -> đi với người đã vào", self.c._label, int(limit))
+                break
+            g.tick()
+            time.sleep(1.0)
+        st["members"] = g.members()
+
     # ---- party ----
     def _heal_party(self):
         """Giữa 2 trận 40 NPC / Nhị Kiều: hồi đầy nhân vật, võ tướng đi theo, võ tướng phụ của mình
@@ -353,7 +457,7 @@ class Runner:
             return True
         return dest <= m <= top
 
-    ALL = ("world_boss", "nhi_kieu", "npc40", "pb_don", "pb_doi")
+    ALL = ("world_boss", "nhi_kieu", "npc40", "pb_don", "pb_doi", "tower2k")
 
     def run(self, names):
         for n in names:

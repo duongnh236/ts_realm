@@ -1,0 +1,496 @@
+"""2K (Nhị Kiều) theo đúng đường người chơi đi tay: tập trung đội ở đầu tháp rồi leo hết 32 tầng.
+
+Lấy từ capture 29/11 15:03–16:09 (PCAPdroid, party 4 người, 12921 -> 12959 -> về 12061):
+
+* Vào tháp: C:077-003 ``03 00 01 00`` (chọn sự kiện) -> 12921 Tháp Luyện -> cổng -> 12922 Thông Đạo.
+  Ngay chỗ hiện ra ở 12922 người chơi mời đội (C:013-007 [entity]) rồi mới đi tiếp -> đây là điểm
+  tập trung. Server chỉ cho mời người đang đứng cùng map và nhìn thấy nhau.
+* Mỗi tầng: đi tới điểm (C:006-001) -> C:020-008 [idx] -> thoại -> đánh; xong 3 trận thì C:020-008
+  [idx cổng] lên tầng. Đường đi + idx từng tầng nằm ở realm/tower2k_route.py (sinh từ capture).
+* Tầng chốt 12934 / 12939 / 12949 / 12954 không có cổng: đánh boss xong nói chuyện NPC
+  C:032-002 ``02 00 08`` + C:020-001 [npc u16] -> thoại -> server hỏi (resultType 6) -> C:020-009 [mã]
+  -> sang tầng sau. 12959 (tầng cuối) cũng vậy nhưng NPC đưa cả đội về 12061 Cửa Thành (thế giới hiện đại).
+* Không dùng pet: thu võ tướng đi theo (C:019-002) rồi cất từng ô vào xe ngựa C:015-010 [ô]
+  (server trả lại S:015-008 bớt 1 con mỗi lần, ô không dồn lại).
+* Đi party: 10 ô trận trừ số người = số ô võ tướng, chia đều, dư thì người đứng trước được thêm
+  (party 3: 3/2/2, party 4: 2/2/1/1 — đếm từ roster trận S:011-005 của 2 capture).
+"""
+from __future__ import annotations
+
+import logging
+import math
+import struct
+import threading
+import time
+import unicodedata
+
+log = logging.getLogger("bot")
+
+START_MAP = 12922          # điểm tập trung: vừa vào Thông Đạo
+ENTRY_MAP = 12921          # Tháp Luyện (sảnh trước cổng)
+EXIT_MAP = 12061           # Cửa Thành — NPC tầng cuối đưa về đây
+PARTY_MAX = 5
+FIELD_SLOTS = 10           # 2 hàng x 5 ô của phe mình
+MAX_FAILS = 10
+STEP_LEN = 140             # client TS Realm đi ~140 đơn vị mỗi gói C:006-001
+STEP_GAP = 0.45            # capture: một gói đi mỗi ~0.42 giây
+INVITE_GAP = 6.0
+
+
+# ---------------------------------------------------------------- tuyến đường
+def route():
+    from .tower2k_route import ROUTE
+    return ROUTE
+
+
+def tower_scenes():
+    return {f["scene"] for f in route()} | {EXIT_MAP}
+
+
+def climb_floors():
+    """Các tầng phải leo (bỏ sảnh 12921: vào tháp do go_to_event của ts_bot lo)."""
+    return [f for f in route() if f["scene"] != ENTRY_MAP]
+
+
+def floor_no(scene):
+    """(số tầng, tổng số tầng). 12922/12923 là khu vào = tầng 0; 12924 = tầng 1 như ts_bot."""
+    floors = [f["scene"] for f in climb_floors() if f["scene"] > 12923]
+    n = floors.index(scene) + 1 if scene in floors else 0
+    return n, len(floors)
+
+
+def scene_name(scene):
+    try:
+        from train_bot import config
+        return config.scene_name(scene) or str(scene)
+    except Exception:
+        return str(scene)
+
+
+def floor_label(scene):
+    n, total = floor_no(scene)
+    nm = scene_name(scene)
+    return ("Tầng %d/%d · %s" % (n, total, nm)) if n else ("Khu vào · %s" % nm)
+
+
+# ---------------------------------------------------------------- võ tướng khi đi party
+def pets_per_member(n_players):
+    """Số võ tướng mỗi người ra trận theo thứ tự trong đội (đội trưởng trước)."""
+    n = max(1, min(PARTY_MAX, int(n_players or 1)))
+    free = FIELD_SLOTS - n
+    base, extra = divmod(free, n)
+    return [base + (1 if i < extra else 0) for i in range(n)]
+
+
+def own_pets_in_battle(client):
+    """Số võ tướng của mình đang có trong trận (đếm theo master_id ở roster trận)."""
+    tracker = getattr(client, "battle_tracker", None)
+    me = bytes(getattr(client, "self_entity", b"") or b"")
+    if tracker is None or not me:
+        return None
+    n = 0
+    for u in list((getattr(tracker, "units", None) or {}).values()):
+        if getattr(u, "role_kind", None) == 4 and bytes(getattr(u, "master_id", b"") or b"") == me:
+            n += 1
+    return n
+
+
+def carried_pets(client):
+    """[(ô, mã võ tướng)] đang mang theo (S:015-008, realm/pet_order.py)."""
+    if getattr(client, "_realm_pet_count", None) == 0:
+        return []
+    return list(getattr(client, "_realm_pet_slots", None) or ())
+
+
+def stash_all_pets(client, stop=None, say=None):
+    """Cất hết võ tướng vào xe ngựa như capture: các ô khác trước, thu pet đi theo rồi cất nốt.
+    Trả số con còn mang theo (0 = xong)."""
+    say = say or log.info
+    label = getattr(client, "_label", "")
+    slots = carried_pets(client)
+    if not slots:
+        return 0
+    if getattr(getattr(client, "state", None), "in_battle", False):
+        client._wait_combat_clear(idle=2.0, cap=120.0)
+    follow = int(getattr(client.state, "active_pet_id", 0) or 0)
+    follow_slots = [s for s, p in slots if p == follow]
+    order = [s for s, p in slots if p != follow]
+    for s in order:
+        if stop is not None and stop.is_set():
+            break
+        client.send(0x0F, b"\x0a\x00" + bytes([s & 0xFF]))
+        time.sleep(0.6)
+    if follow_slots and not (stop is not None and stop.is_set()):
+        client.send(0x13, b"\x02\x00")          # C:019-002 thu võ tướng đi theo
+        time.sleep(1.2)
+        for s in follow_slots:
+            client.send(0x0F, b"\x0a\x00" + bytes([s & 0xFF]))
+            time.sleep(0.8)
+    time.sleep(1.0)
+    left = len(carried_pets(client))
+    say("[%s] 2K: đã cất %d võ tướng vào xe ngựa%s" % (label, len(slots) - left,
+                                                       (", còn %d con chưa cất được" % left) if left else ""))
+    return left
+
+
+def patch_client(cls):
+    """Đếm số võ tướng mang theo kể cả khi = 0 (pet_order chỉ giữ danh sách khi có con)."""
+    if getattr(cls, "_realm_tower2k_patched", False):
+        return
+    orig = cls._dispatch
+
+    def _dispatch(self, opcode, pkt):
+        try:
+            if opcode == 0x0F and len(pkt) >= 10 and pkt[7:9] == b"\x08\x00":
+                self._realm_pet_count = pkt[9]
+                if pkt[9] == 0:
+                    self._realm_pet_slots = []
+        except Exception:
+            pass
+        return orig(self, opcode, pkt)
+
+    cls._dispatch = _dispatch
+    cls._realm_tower2k_patched = True
+
+
+def install(client_module):
+    cls = getattr(client_module, "GameClient", None)
+    if cls is not None:
+        patch_client(cls)
+
+
+# ---------------------------------------------------------------- tập trung đội
+def norm(name):
+    return unicodedata.normalize("NFC", str(name or "")).strip().casefold()
+
+
+def find_entity(client, name):
+    """Entity của người chơi tên ``name`` mà mình đã thấy quanh map (S:003-000 / S:039-009)."""
+    want = norm(name)
+    if not want:
+        return None
+    for ent, names in list((getattr(client, "entity_names", None) or {}).items()):
+        if any(norm(n) == want for n in names):
+            return bytes(ent)
+    return None
+
+
+def _party_entities(client):
+    out = {bytes(e) for e in (getattr(client, "party_members", None) or []) if e}
+    lead = getattr(client, "party_leader", None)
+    if lead:
+        out.add(bytes(lead))
+    return out
+
+
+def _visible(client, ent):
+    try:
+        ok, _why = client._entity_is_visible_on_current_scene(ent)
+        return ok
+    except Exception:
+        return True
+
+
+class Gather:
+    """Đội trưởng mời các tab bot + người ngoài (theo tên) tới khi đủ, hoặc bấm 'Chạy luôn'."""
+
+    def __init__(self, client, names=(), bots=(), say=None):
+        self.c = client
+        self.names = [n.strip() for n in names if str(n or "").strip()]
+        self.bots = list(bots)
+        self.say = say or log.info
+        self._last = {}
+
+    def members(self):
+        """[{name, kind, state}] để hiện trên app."""
+        inside = _party_entities(self.c)
+        out = []
+        for b in self.bots:
+            nm = getattr(b, "char_name", None) or getattr(b, "_label", "?")
+            ent = bytes(getattr(b, "self_entity", b"") or b"")
+            if ent and ent in inside:
+                st = "đã vào đội"
+            elif not getattr(b, "running", False):
+                st = "mất kết nối"
+            elif getattr(b, "current_map", None) != getattr(self.c, "current_map", None):
+                st = "đang tới điểm tập trung (map %s)" % getattr(b, "current_map", "?")
+            else:
+                st = "đã mời, chờ vào"
+            out.append({"name": nm, "kind": "bot", "state": st, "ok": st == "đã vào đội"})
+        for nm in self.names:
+            ent = find_entity(self.c, nm)
+            if ent is None:
+                st = "chưa thấy quanh đây (chưa tới điểm tập trung / sai tên)"
+            elif ent in inside:
+                st = "đã vào đội"
+            elif not _visible(self.c, ent):
+                st = "không đứng cùng map"
+            else:
+                st = "đã mời, chờ đồng ý"
+            out.append({"name": nm, "kind": "ngoài", "state": st, "ok": st == "đã vào đội"})
+        return out
+
+    def full(self):
+        return all(m["ok"] for m in self.members())
+
+    def tick(self):
+        """Gửi lời mời cho ai chưa vào (mỗi người cách ``INVITE_GAP`` giây)."""
+        inside = _party_entities(self.c)
+        now = time.time()
+        targets = []
+        for b in self.bots:
+            ent = bytes(getattr(b, "self_entity", b"") or b"")
+            if (ent and ent not in inside and getattr(b, "running", False)
+                    and getattr(b, "current_map", None) == getattr(self.c, "current_map", None)):
+                targets.append((ent, getattr(b, "char_name", None) or "?"))
+        for nm in self.names:
+            ent = find_entity(self.c, nm)
+            if ent is not None and ent not in inside and _visible(self.c, ent):
+                targets.append((ent, nm))
+        for ent, nm in targets:
+            if now - self._last.get(ent, 0) < INVITE_GAP:
+                continue
+            if len(inside) >= PARTY_MAX:
+                break
+            self._last[ent] = now
+            self.say("2K: mời %s vào đội" % nm)
+            self.c.invite_entity(ent)
+            time.sleep(0.8)
+
+
+# ---------------------------------------------------------------- đi đường / tương tác
+def _active(client, stop):
+    return client.running and not stop.is_set()
+
+
+def walk(client, path, stop):
+    """Đi lại đúng các điểm người chơi đã đi (chia nhỏ đoạn dài hơn ``STEP_LEN``)."""
+    for x, y in path or ():
+        if not _active(client, stop):
+            return False
+        if getattr(client.state, "in_battle", False):
+            client._wait_combat_clear(idle=3.0, cap=300.0)
+        cur = getattr(client, "pos", None)
+        pts = [(x, y)]
+        if cur:
+            d = math.hypot(x - cur[0], y - cur[1])
+            n = int(d // STEP_LEN) + 1
+            if n > 1:
+                pts = [(int(round(cur[0] + (x - cur[0]) * i / n)), int(round(cur[1] + (y - cur[1]) * i / n)))
+                       for i in range(1, n + 1)]
+        for px, py in pts:
+            if not _active(client, stop):
+                return False
+            client.move_to(px, py)
+            time.sleep(STEP_GAP)
+    time.sleep(0.4)
+    return True
+
+
+def talk_npc(client, npc, code, to, stop, timeout=45.0):
+    """Nói chuyện NPC chuyển tầng: 032-002 + 020-001 [npc] -> bấm thoại -> 020-009 [code] -> đổi map."""
+    start = client.current_map
+    if getattr(client.state, "in_battle", False) or client.in_combat(idle_secs=1.5):
+        client._wait_combat_clear(idle=3.0, cap=300.0)
+    client._in_scene_gate = True
+    client._gate_choice_pending = False
+    answered = 0
+    try:
+        client.send(0x20, b"\x02\x00\x08")
+        time.sleep(0.3)
+        client.send(0x14, b"\x01\x00" + struct.pack("<H", int(npc)))
+        t0 = time.time()
+        last_press = time.time()
+        while _active(client, stop) and time.time() - t0 < timeout:
+            cm = client.current_map
+            if cm is not None and cm != start:
+                client.pos = None
+                try:
+                    client.scene_resume()
+                except Exception:
+                    pass
+                return cm == to if to else True
+            if getattr(client, "_gate_choice_pending", False):
+                client._gate_choice_pending = False
+                time.sleep(1.0)                 # người thật đọc câu hỏi ~2 giây rồi mới chọn
+                client.send(0x14, b"\x09\x00" + bytes([int(code) & 0xFF]))
+                answered += 1
+                last_press = time.time()
+                time.sleep(1.5)
+                continue
+            if getattr(client.state, "in_battle", False):
+                client._wait_combat_clear(idle=3.0, cap=300.0)
+                continue
+            if getattr(client, "event_dang_mo", False):
+                client.send(0x14, b"\x06\x00")
+                last_press = time.time()
+                time.sleep(0.6)
+                continue
+            if time.time() - last_press > 8.0 and answered == 0:
+                return False                    # NPC không mở thoại (đứng xa / chưa đánh xong)
+            time.sleep(0.3)
+        return False
+    finally:
+        client._in_scene_gate = False
+
+
+def enter_gate(client, step, stop):
+    path = step.get("path") or []
+    x, y = (path[-1] if path else (client.pos or (0, 0)))
+    client._in_scene_gate = True
+    try:
+        return bool(client._enter_gate(int(x), int(y), int(step["idx"]), timeout=60.0,
+                                       expected_map=step.get("to")))
+    finally:
+        client._in_scene_gate = False
+
+
+def fix_pos(client, prev_scene, stop, fallback=None):
+    try:
+        from train_bot import floor_crawl
+        floor_crawl._fix_pos_after_gate(client, prev_scene, stop)
+    except Exception:
+        pass
+    if client.pos is None and fallback:
+        client.pos = tuple(fallback)
+
+
+# ---------------------------------------------------------------- leo tháp
+class Climb:
+    """Leo từ tầng đang đứng tới hết tháp rồi về 12061. ``status`` là dict app đọc mỗi giây."""
+
+    def __init__(self, client, stop, heal_party=None, max_fails=MAX_FAILS, status=None, say=None):
+        self.c = client
+        self.stop = stop
+        self.heal = heal_party
+        self.max_fails = max(1, int(max_fails or MAX_FAILS))
+        self.st = status if status is not None else {}
+        self.say = say or log.info
+        self.st.setdefault("history", [])
+
+    def _set(self, **kw):
+        self.st.update(kw)
+        self.st["at"] = time.time()
+
+    def _floor_done(self, scene, t0, fights):
+        h = self.st.setdefault("history", [])
+        h.append({"scene": scene, "label": floor_label(scene), "fights": fights,
+                  "secs": int(time.time() - t0)})
+        del h[:-40]
+
+    def _lost_check(self):
+        m = getattr(self.c, "current_map", None)
+        return m is not None and m not in tower_scenes()
+
+    def _fight(self, step):
+        from train_bot import floor_crawl
+        return floor_crawl._fight_one(self.c, int(step["idx"]), self.stop, self.heal, self._lost_check)
+
+    def run(self):
+        c = self.c
+        floors = climb_floors()
+        by_scene = {f["scene"]: f for f in floors}
+        c.flee_mode = False
+        c.state.quest_mode = True
+        c._team_dungeon_until = time.time() + 3600
+        why = "dừng"
+        try:
+            while _active(c, self.stop):
+                scene = int(c.current_map or 0)
+                if scene == EXIT_MAP and self.st.get("floor_no"):
+                    why = "xong"
+                    break
+                f = by_scene.get(scene)
+                if f is None:
+                    why = "đang ở map %s, không phải tầng 2K" % scene
+                    break
+                c._team_dungeon_until = time.time() + 3600
+                res = self._do_floor(f)
+                if res != "next":
+                    why = res
+                    break
+                if c.current_map == EXIT_MAP:
+                    why = "xong"
+                    break
+        finally:
+            c.state.quest_mode = False
+            c._team_dungeon_until = 0.0
+            if not c.running:
+                why = "mất kết nối"
+        done = why == "xong"
+        self._set(phase="done" if done else "stopped", why=why,
+                  state=("✅ Xong 2K, đã về %s" % scene_name(EXIT_MAP)) if done else ("Dừng: %s" % why))
+        self.say("2K: %s" % (("XONG — đã về %s" % scene_name(EXIT_MAP)) if done else ("dừng — %s" % why)))
+        return done, why
+
+    def _do_floor(self, f):
+        c = self.c
+        scene = f["scene"]
+        steps = f["steps"]
+        fights_total = sum(1 for s in steps if s["act"] == "fight")
+        n, total = floor_no(scene)
+        t0 = time.time()
+        won = 0
+        self._set(phase="run", scene=scene, floor_no=n, floors=total, name=scene_name(scene),
+                  label=floor_label(scene), fights=fights_total, won=0, fails=0, max_fails=self.max_fails,
+                  state="Đang leo")
+        self.say("2K: %s (%d) — %d trận" % (floor_label(scene), scene, fights_total))
+        fails = 0
+        i = 0
+        while i < len(steps):
+            if not _active(c, self.stop):
+                return "đã bấm dừng" if self.stop.is_set() else "mất kết nối"
+            step = steps[i]
+            act = step["act"]
+            if act == "fight":
+                self._set(state="Đi tới trận %d/%d" % (won + 1, fights_total))
+                walk(c, step.get("path"), self.stop)
+                self._set(state="⚔ Đánh trận %d/%d" % (won + 1, fights_total))
+                res = self._fight(step)
+                if res == "lost":
+                    fails += 1
+                    self._set(fails=fails, state="Thua trận %d/%d — thử lại %d/%d"
+                              % (won + 1, fights_total, fails, self.max_fails))
+                    self.say("2K: %s thua trận (idx %d) — lần %d/%d" % (floor_label(scene), step["idx"],
+                                                                      fails, self.max_fails))
+                    if self._lost_check():
+                        return "bị đưa ra khỏi tháp"
+                    if fails >= self.max_fails:
+                        self._set(state="Thua %d lần ở %s — đứng tại chỗ" % (fails, floor_label(scene)))
+                        return "thua %d lần liền ở %s, đứng tại chỗ" % (fails, floor_label(scene))
+                    if self.heal is not None:
+                        self.heal()
+                    time.sleep(3)
+                    continue                     # đánh lại đúng trận này
+                if res == "won":
+                    won += 1
+                    fails = 0
+                    self._set(won=won, fails=0)
+                i += 1
+                continue
+            # gate / npc: sang tầng sau
+            to = step.get("to")
+            self._set(state="Lên tầng sau" if to != EXIT_MAP else "Về %s" % scene_name(EXIT_MAP))
+            walk(c, step.get("path"), self.stop)
+            if c.current_map != scene:
+                break
+            ok = enter_gate(c, step, self.stop) if act == "gate" else talk_npc(
+                c, step["npc"], step.get("code", 30), to, self.stop)
+            if ok or (c.current_map not in (None, scene)):
+                nxt = next((g for g in route() if g["scene"] == c.current_map), None)
+                first = (nxt["steps"][0].get("path") or [None])[0] if nxt and nxt["steps"] else None
+                fix_pos(c, scene, self.stop, fallback=first)
+                self._floor_done(scene, t0, won)
+                return "next"
+            fails += 1
+            self._set(fails=fails, state="Không qua được tầng — thử lại %d/%d" % (fails, self.max_fails))
+            self.say("2K: %s không qua được (%s) — lần %d/%d, đánh lại các điểm còn sót"
+                     % (floor_label(scene), act, fails, self.max_fails))
+            if fails >= self.max_fails:
+                return "kẹt ở %s %d lần, đứng tại chỗ" % (floor_label(scene), fails)
+            i = 0                                 # còn quái sót -> đi lại cả tầng (trận đã đánh tự bỏ qua)
+            time.sleep(2)
+        if c.current_map != scene and c.current_map is not None:
+            self._floor_done(scene, t0, won)
+            return "next"
+        return "hết bước ở %s mà chưa lên tầng" % floor_label(scene)

@@ -1,0 +1,283 @@
+"""Kiểm tra luồng 2K (realm/tower2k.py) không cần server."""
+import os
+import sys
+import threading
+import unittest
+from types import SimpleNamespace as NS
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from realm import tower2k as tk  # noqa: E402
+from realm.tower2k_route import ROUTE  # noqa: E402
+
+tk.STEP_GAP = 0
+import time as _time  # noqa: E402
+tk.time = NS(time=_time.time, sleep=lambda s: None)   # test chạy ngay, không ngủ (chỉ trong tower2k)
+
+
+class FakeClient:
+    def __init__(self, scene=12924):
+        self.running = True
+        self.current_map = scene
+        self.pos = (170, 1610)
+        self.sent = []
+        self.state = NS(in_battle=False, quest_mode=False, active_pet_id=0, allies={})
+        self.entity_names = {}
+        self.party_members = []
+        self.party_leader = None
+        self.self_entity = b"\x01" * 8
+        self.event_dang_mo = False
+        self._gate_choice_pending = False
+        self._label = "lead"
+        self.flee_mode = True
+        self.on_send = None
+
+    def send(self, op, body):
+        self.sent.append((op, bytes(body)))
+        if self.on_send:
+            self.on_send(op, bytes(body))
+
+    def move_to(self, x, y):
+        self.sent.append((0x06, (x, y)))
+        self.pos = (x, y)
+        return True
+
+    def in_combat(self, idle_secs=1.0):
+        return False
+
+    def _wait_combat_clear(self, idle=1.0, cap=90.0):
+        return True
+
+    def scene_resume(self):
+        pass
+
+    def refresh_server_position(self, m):
+        return False
+
+    def _entity_is_visible_on_current_scene(self, ent):
+        return True, ""
+
+    def invite_entity(self, ent):
+        self.sent.append((0x0D, b"\x07\x00" + ent))
+
+
+class RouteTest(unittest.TestCase):
+    def test_route_is_one_chain_to_city(self):
+        scenes = [f["scene"] for f in ROUTE]
+        self.assertEqual(scenes[0], tk.ENTRY_MAP)
+        self.assertEqual(scenes[-1], 12959)
+        for a, b in zip(ROUTE, ROUTE[1:]):
+            last = a["steps"][-1]
+            self.assertIn(last["act"], ("gate", "npc"))
+            self.assertEqual(last["to"], b["scene"], a["scene"])
+        self.assertEqual(ROUTE[-1]["steps"][-1], dict(ROUTE[-1]["steps"][-1], act="npc", to=tk.EXIT_MAP))
+        self.assertEqual(tk.floor_no(12924), (1, 32))
+        self.assertEqual(tk.floor_no(12959), (32, 32))
+        self.assertEqual(tk.floor_no(12922)[0], 0)
+
+    def test_boss_floors_use_npc_with_choice(self):
+        npc = {f["scene"]: s for f in ROUTE for s in f["steps"] if s["act"] == "npc"}
+        self.assertEqual(sorted(npc), [12934, 12939, 12949, 12954, 12959])
+        self.assertEqual(npc[12934]["npc"], 2)
+        self.assertEqual(npc[12939]["npc"], 4)
+        self.assertTrue(all(s["code"] == 30 for s in npc.values()))
+
+    def test_normal_floor_three_fights_then_gate(self):
+        f = next(f for f in ROUTE if f["scene"] == 12930)
+        self.assertEqual([(s["act"], s["idx"]) for s in f["steps"]],
+                         [("fight", 4), ("fight", 5), ("fight", 6), ("gate", 3)])
+
+
+class PetTest(unittest.TestCase):
+    def test_pets_per_member(self):
+        self.assertEqual(tk.pets_per_member(1), [9])
+        self.assertEqual(tk.pets_per_member(3), [3, 2, 2])      # capture 27/11 party 3
+        self.assertEqual(tk.pets_per_member(4), [2, 2, 1, 1])   # capture 29/11 party 4
+        self.assertEqual(tk.pets_per_member(5), [1] * 5)
+
+    def test_stash_follow_pet_last_after_recall(self):
+        c = FakeClient()
+        c.state.active_pet_id = 45270
+        c._realm_pet_slots = [(1, 45270), (2, 12002), (3, 14748)]
+
+        def on_send(op, body):
+            if op == 0x0F:
+                c._realm_pet_slots = [x for x in c._realm_pet_slots if x[0] != body[2]]
+        c.on_send = on_send
+        left = tk.stash_all_pets(c, say=lambda m: None)
+        self.assertEqual(left, 0)
+        self.assertEqual(c.sent, [(0x0F, b"\x0a\x00\x02"), (0x0F, b"\x0a\x00\x03"),
+                                  (0x13, b"\x02\x00"), (0x0F, b"\x0a\x00\x01")])
+
+    def test_pet_count_zero_clears_slots(self):
+        class Base:
+            def _dispatch(self, op, pkt):
+                pass
+        cls = type("C", (Base,), {})
+        tk.patch_client(cls)
+        c = cls()
+        c._realm_pet_slots = [(1, 5)]
+        c._dispatch(0x0F, b"\xc0\x91\x0a\x00\x00\x00\x0f\x08\x00\x00")
+        self.assertEqual(c._realm_pet_count, 0)
+        self.assertEqual(tk.carried_pets(c), [])
+
+
+class GatherTest(unittest.TestCase):
+    def test_invite_by_name_unicode(self):
+        c = FakeClient(12922)
+        friend = b"\x05" * 8
+        c.entity_names = {friend: {"Vô Kỵ"}}
+        g = tk.Gather(c, ["  vô kỵ ", "Ai Đó"], [])
+        g.tick()
+        self.assertIn((0x0D, b"\x07\x00" + friend), c.sent)
+        st = {m["name"]: m["state"] for m in g.members()}
+        self.assertTrue(st["vô kỵ"].startswith("đã mời"))
+        self.assertTrue(st["Ai Đó"].startswith("chưa thấy"))
+        c.party_members = [c.self_entity, friend]
+        self.assertTrue(g.members()[0]["ok"])
+        self.assertFalse(g.full())
+
+    def test_bot_member_on_other_map_not_invited(self):
+        c = FakeClient(12922)
+        b = NS(char_name="bot2", running=True, current_map=12921, self_entity=b"\x07" * 8)
+        g = tk.Gather(c, [], [b])
+        g.tick()
+        self.assertEqual(c.sent, [])
+        self.assertIn("đang tới", g.members()[0]["state"])
+        b.current_map = 12922
+        g.tick()
+        self.assertEqual(c.sent, [(0x0D, b"\x07\x00" + b"\x07" * 8)])
+
+
+class NpcTest(unittest.TestCase):
+    def test_talk_presses_until_choice_then_answers(self):
+        c = FakeClient(12934)
+        pages = {"n": 0}
+
+        def on_send(op, body):
+            if op == 0x14 and body[:2] == b"\x01\x00":
+                c.event_dang_mo = True
+            elif op == 0x14 and body == b"\x06\x00":
+                assert not c._gate_choice_pending, "bấm thoại lúc server đang hỏi = bị kick"
+                pages["n"] += 1
+                if pages["n"] == 3:
+                    c._gate_choice_pending = True
+            elif op == 0x14 and body[:2] == b"\x09\x00":
+                c.current_map = 12935
+        c.on_send = on_send
+        ok = tk.talk_npc(c, 2, 30, 12935, threading.Event())
+        self.assertTrue(ok)
+        self.assertEqual(c.sent[0], (0x20, b"\x02\x00\x08"))
+        self.assertEqual(c.sent[1], (0x14, b"\x01\x00\x02\x00"))
+        self.assertIn((0x14, b"\x09\x00\x1e"), c.sent)
+        self.assertFalse(c._in_scene_gate)
+
+
+class ClimbTest(unittest.TestCase):
+    def _client(self, scene):
+        c = FakeClient(scene)
+
+        def gate(x, y, idx, timeout=60, expected_map=None):
+            c.current_map = expected_map
+            c.pos = None
+            return True
+        c._enter_gate = gate
+        return c
+
+    def test_retry_lost_fight_then_go_up(self):
+        c = self._client(12958)
+        results = iter(["won", "lost", "lost", "won", "won"] + ["won"] * 10)
+        cl = tk.Climb(c, threading.Event(), heal_party=lambda: None, max_fails=10)
+        cl._fight = lambda step: next(results)
+
+        def npc(client, npc, code, to, stop, timeout=45):
+            client.current_map = to
+            return True
+        orig = tk.talk_npc
+        tk.talk_npc = npc
+        try:
+            done, why = cl.run()
+        finally:
+            tk.talk_npc = orig
+        self.assertTrue(done, why)
+        self.assertEqual(c.current_map, tk.EXIT_MAP)
+        self.assertEqual([h["scene"] for h in cl.st["history"]], [12958, 12959])
+        self.assertEqual(cl.st["phase"], "done")
+
+    def test_stop_after_max_fails(self):
+        c = self._client(12930)
+        cl = tk.Climb(c, threading.Event(), heal_party=lambda: None, max_fails=10)
+        n = {"k": 0}
+
+        def fight(step):
+            n["k"] += 1
+            return "lost"
+        cl._fight = fight
+        done, why = cl.run()
+        self.assertFalse(done)
+        self.assertEqual(n["k"], 10)
+        self.assertIn("đứng tại chỗ", why)
+        self.assertEqual(c.current_map, 12930)      # không đi đâu cả
+
+    def test_gate_fail_rewalks_floor(self):
+        c = self._client(12925)
+        tries = {"n": 0}
+
+        def gate(x, y, idx, timeout=60, expected_map=None):
+            tries["n"] += 1
+            if tries["n"] < 2:
+                return False
+            c.current_map = 12999      # ra khỏi tuyến -> Climb dừng
+            return True
+        c._enter_gate = gate
+        cl = tk.Climb(c, threading.Event(), max_fails=10)
+        fights = []
+        cl._fight = lambda step: fights.append(step["idx"]) or "won"
+        done, why = cl.run()
+        self.assertEqual(tries["n"], 2)
+        self.assertEqual(fights, [3, 4, 5, 3, 4, 5])
+        self.assertFalse(done)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class RunnerTest(unittest.TestCase):
+    def test_leader_gathers_names_then_climbs(self):
+        from realm import features
+        c = FakeClient(12003)
+        c.state.realm_mode = None
+        c.state.support_combat = False
+        friend = b"\x05" * 8
+
+        def go_to_event(ev):
+            c.current_map = 12922
+            c.entity_names = {friend: {"Bạn"}}
+            return True
+        c.go_to_event = go_to_event
+        cfg = NS(event_hom_nay=lambda k: {"dest_map": 12922})
+        stop = threading.Event()
+        r = features.Runner(c, cfg, {"tower2k": {"names": ["Bạn"], "pet_mode": "use"}}, stop)
+        r._loadout_on = lambda mode: False
+        r._loadout_off = lambda mode, sw: None
+        r._heal_party = lambda: None
+        seen = {}
+
+        def fake_run(self):
+            seen["members"] = list(self.st["members"])
+            return True, "xong"
+        orig_run, orig_tick = tk.Climb.run, tk.Gather.tick
+
+        def tick(self):
+            orig_tick(self)
+            c.party_members = [c.self_entity, friend]   # bạn bấm đồng ý
+        tk.Climb.run, tk.Gather.tick = fake_run, tick
+        try:
+            self.assertTrue(r.tower2k())
+        finally:
+            tk.Climb.run, tk.Gather.tick = orig_run, orig_tick
+        self.assertIn((0x0D, b"\x07\x00" + friend), c.sent)
+        self.assertEqual(seen["members"][0]["state"], "đã vào đội")
+        self.assertIsNone(c.state.realm_mode)

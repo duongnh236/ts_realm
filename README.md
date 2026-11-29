@@ -53,6 +53,22 @@ hồi máu / khiên vẫn đứng trước. 40 NPC và Nhị Kiều đổi pet l
 
 Nhiều acc cùng đội không giải trùng một người trong cùng lượt (dùng cơ chế giữ chỗ của ts_bot).
 
+## 2K — tập trung đội rồi leo tháp (`tower2k`)
+
+Lấy từ capture chạy tay 29/11 (party 4 người, 12921 → 12959 → về 12061 Cửa Thành). Đường đi, idx đánh,
+cổng và NPC từng tầng nằm ở `realm/tower2k_route.py`, sinh bằng
+`python3 scripts/gen_tower2k_route.py captures/<file>.pcap` (capture mới thì chạy lại là xong).
+
+- Nút **📍 Tập trung 2K** (app, khung "2K"): vào tháp, đứng ở chỗ hiện ra trong Thông Đạo (12922) mời
+  các tab bot đang rảnh + tối đa 4 tên nhân vật người ngoài (C:013-007, phải đứng cùng map). Đủ người thì
+  tự leo, hoặc bấm **▶ Chạy luôn**.
+- Mỗi tầng đánh đủ các trận rồi qua cổng; tầng chốt (12934/12939/12949/12954) nói chuyện NPC để lên;
+  tầng cuối 12959 NPC đưa cả đội về 12061.
+- Thua thì hồi đầy rồi đánh lại đúng trận đó, thua liền `max_fails` (mặc định 10) lần thì đứng tại chỗ.
+- Võ tướng: "Dùng pet" theo khung Đội hình Nhị Kiều (app ghi party N người thì mỗi người ra mấy con:
+  10 ô trừ số người, chia đều, người đứng trước được thêm). "Không dùng pet": thu pet đi theo
+  (C:019-002) rồi cất hết vào xe ngựa (C:015-010 [ô]). Chưa có gói rút pet ra.
+
 ## Cài và chạy (Mac)
 
 ```bash

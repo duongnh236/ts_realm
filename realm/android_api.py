@@ -6,6 +6,8 @@ Java gọi các hàm cấp module, mọi giá trị trả về là chuỗi JSON 
     run(tab, features_json, opts_json)-> {"ok": true}  features: ["world_boss","npc40","nhi_kieu",...]
     run_party(leader_tab, member_tabs_json, features_json, opts_json) -> 40 NPC / Nhị Kiều theo party
     form_party(leader_tab, member_tabs_json) -> chỉ lập đội (mời các tab cùng map), chạy nền
+    tower2k(leader_tab, member_tabs_json, opts_json) -> nút "Tập trung 2K" (mời tab + tên người ngoài, đủ thì leo)
+    tower2k_go(tab)                   -> đang tập trung: chạy luôn với người đã vào đội
     party_status()                    -> {"ok": true, "tabs": [{tab, user, char, map, busy, leader, members}]}
     stop(tab) / logout(tab)
     status(tab)                       -> {"state": ..., "char": ..., "map": ..., "task": ...}
@@ -114,7 +116,7 @@ class Session:
         d = os.path.join(_SETTINGS.get("runtime_dir") or "runtime", "logs")
         return os.path.join(d, "tab_%s.log" % self.tab)
 
-    NOTE_KEYS = ("40 NPC", "Nhị Kiều", "Party", "party", "Xếp võ tướng", "▶", "■", "Boss TG", "Lỗi", "lỗi",
+    NOTE_KEYS = ("2K", "40 NPC", "Nhị Kiều", "Party", "party", "Xếp võ tướng", "▶", "■", "Boss TG", "Lỗi", "lỗi",
                  "Xong lượt chạy", "Đã bấm dừng")
 
     def add_line(self, line):
@@ -209,6 +211,8 @@ class Session:
                 settings.setdefault(k, {}).update(opts[k])
         if isinstance(opts.get("loadouts"), dict):   # đội hình 40 NPC / Nhị Kiều chọn trong app
             settings["loadouts"] = dict(opts["loadouts"])
+        if isinstance(opts.get("tower2k"), dict):         # 2K: tên người ngoài, pet, số lần thua
+            settings["tower2k"] = dict(opts["tower2k"])
         if "team_dungeon_level" in opts:
             settings["team_dungeon_level"] = int(opts["team_dungeon_level"])
         if isinstance(opts.get("pet_skills"), dict):     # skill mặc định từng võ tướng (app)
@@ -330,6 +334,9 @@ class Session:
                                 "done": getattr(c, "_npc40_summary", None)}
             except Exception:
                 pass
+            tk = self._tower2k_summary(c)
+            if tk:
+                out["tower2k"] = tk
             try:
                 from .loadout import loadout
                 out["loadout"] = loadout(c)
@@ -340,6 +347,26 @@ class Session:
                     out["battle"] = self.view.snapshot()
                 except Exception:
                     pass
+        return out
+
+    def _tower2k_summary(self, c):
+        """Trạng thái 2K cho app: giai đoạn, tầng, thành viên, số võ tướng ra trận."""
+        st = getattr(c, "_tower2k", None)
+        if not st:
+            return None
+        from . import party, tower2k as tk
+        out = {k: v for k, v in st.items() if k != "history"}
+        out["history"] = list(st.get("history") or [])[-8:]
+        size = (party.summary(c) or {}).get("size", 1)
+        per = tk.pets_per_member(size)
+        out["party_size"] = size
+        out["pets_per"] = per
+        out["running"] = bool(self.worker is not None and self.worker.is_alive() and self.task == "tower2k")
+        n = tk.own_pets_in_battle(c) if getattr(c.state, "in_battle", False) else None
+        if n is not None and n >= 0 and (getattr(c.state, "in_battle", False)):
+            st["pets_seen"] = n
+        out["pets_seen"] = st.get("pets_seen")
+        out["carried"] = len(tk.carried_pets(c))
         return out
 
     def _wb_summary(self, c):
@@ -465,6 +492,57 @@ def _run_party(leader_tab, member_tabs_json, features_json, opts_json="{}"):
     else:
         lead.say("Party: đội trưởng, %d thành viên (%s)" % (len(mems), ", ".join(s.label for s in mems)))
     return _json(r)
+
+
+def tower2k(leader_tab, member_tabs_json="[]", opts_json="{}"):
+    """Nút "Tập trung 2K": tab ``leader_tab`` vào tháp, mời các tab trong ``member_tabs_json`` + các tên
+    người ngoài trong opts["tower2k"]["names"], đủ đội thì leo. Các tab thành viên tự vào tháp, nhận
+    lời mời và đi theo."""
+    opts = json.loads(opts_json or "{}")
+    per_tab = opts.pop("_tabs", None) or {}
+    lead = _session(leader_tab)
+    mems = [_session(t) for t in json.loads(member_tabs_json or "[]") if str(t) != str(leader_tab)]
+    for s in [lead] + mems:
+        if s.client is None or not s.client.running:
+            return _json({"ok": False, "error": "tab %s chưa đăng nhập" % s.tab})
+        if s.worker is not None and s.worker.is_alive():
+            return _json({"ok": False, "error": "tab %s đang chạy %s" % (s.tab, s.task)})
+    names = [n for n in ((opts.get("tower2k") or {}).get("names") or []) if str(n or "").strip()]
+    if len(mems) + len(names) > 4:
+        return _json({"ok": False, "error": "party tối đa 5 người: bớt tab hoặc tên (đang %d + %d)"
+                      % (len(mems), len(names))})
+    if not mems:
+        r = lead.run(["tower2k"], opts)
+        if r.get("ok"):
+            lead.say("2K: tập trung — mời %s" % (", ".join(names) or "không ai (đi một mình)"))
+        return _json(r)
+    done = threading.Event()
+    member_opts = dict(opts)
+    for s in mems:
+        o = dict(per_tab.get(s.tab) or member_opts)
+        o["tower2k"] = dict(opts.get("tower2k") or {}, names=[])
+        r = s.run(["tower2k"], o, party={"role": "member", "leader": lead.client, "done": done})
+        if not r.get("ok"):
+            done.set()
+            return _json(r)
+    r = lead.run(["tower2k"], opts, party={"role": "leader", "members": [s.client for s in mems]},
+                 on_end=done.set)
+    if not r.get("ok"):
+        done.set()
+    else:
+        lead.say("2K: tập trung — tab bot %s%s" % (", ".join(s.label or s.tab for s in mems),
+                                                   (" + người ngoài " + ", ".join(names)) if names else ""))
+    return _json(r)
+
+
+def tower2k_go(tab):
+    """Đang tập trung 2K: không chờ thêm ai, chạy luôn với những người đã vào đội."""
+    c = _session(tab).client
+    ev = getattr(c, "_tower2k_go", None) if c is not None else None
+    if ev is None:
+        return _json({"ok": False, "error": "chưa bấm Tập trung 2K"})
+    ev.set()
+    return _json({"ok": True})
 
 
 _DAY = ("T2", "T3", "T4", "T5", "T6", "T7", "CN")
