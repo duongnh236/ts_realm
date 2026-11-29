@@ -457,5 +457,106 @@ class ResumeTest(unittest.TestCase):
         self.assertTrue(c._tower2k["resume"])
 
 
+
+class BossWaitTest(unittest.TestCase):
+    def test_waits_on_team_page_instead_of_giving_up(self):
+        c = FakeClient(12939)
+        clock = {"t": 1000.0}
+        old = tk.time
+        tk.time = NS(time=lambda: clock["t"], sleep=lambda s: clock.__setitem__("t", clock["t"] + s))
+        presses = {"n": 0}
+
+        def on_send(op, body):
+            if body == b"\x06\x00":
+                presses["n"] += 1
+                if presses["n"] == 1:                  # trang 2 = loại 5: chờ cả đội
+                    c._tk_page_type, c._tk_page_at = 5, clock["t"]
+                if clock["t"] > 1030:                  # đội đồng ý sau ~30 s -> vào trận
+                    c.state.in_battle = True
+        c.on_send = on_send
+        try:
+            ok = tk.dialog_until_battle(c, cap_n=15, gap=0.7)
+        finally:
+            tk.time = old
+        self.assertTrue(ok)
+        self.assertGreater(clock["t"], 1030)
+
+    def test_normal_dialog_still_gives_up_after_cap(self):
+        c = FakeClient(12930)
+        old = tk.time
+        tk.time = NS(time=_time.time, sleep=lambda s: None)
+        try:
+            self.assertFalse(tk.dialog_until_battle(c, cap_n=15, gap=0.7))
+        finally:
+            tk.time = old
+        self.assertEqual(len([1 for op, b in c.sent if b == b"\x06\x00"]), 15)
+
+
+
+class AfterFightDialogTest(unittest.TestCase):
+    def _run(self, c, open_until):
+        clock = {"t": 1000.0}
+        old = tk.time
+        tk.time = NS(time=lambda: clock["t"], sleep=lambda s: clock.__setitem__("t", clock["t"] + s))
+
+        def on_send(op, body):
+            if body == b"\x06\x00" and clock["t"] >= open_until:   # animation xong -> 0d đóng thoại
+                tk._track_dialog(c, b"\xc0\x91\x09\x00\x00\x00\x14\x0d\x00")
+        c.on_send = on_send
+        try:
+            return tk.close_dialog(c), clock["t"]
+        finally:
+            tk.time = old
+
+    def test_waits_through_dragon_animation(self):
+        c = FakeClient(12939)
+        tk._track_dialog(c, bytes.fromhex("c0911800000014010000000001010302000000000000e04c"))
+        self.assertTrue(c._tk_dialog_open)
+        ok, t = self._run(c, open_until=1017)          # capture: ~17 s mới bấm qua được
+        self.assertTrue(ok)
+        self.assertFalse(c._tk_dialog_open)
+        self.assertGreaterEqual(t, 1017)
+
+    def test_closed_dialog_returns_at_once(self):
+        c = FakeClient(12939)
+        c._tk_dialog_open = False
+        ok, t = self._run(c, open_until=0)
+        self.assertTrue(ok)
+        self.assertEqual(c.sent, [])
+
+    def test_gives_up_after_wait(self):
+        c = FakeClient(12939)
+        c._tk_dialog_open = True
+        ok, t = self._run(c, open_until=10 ** 9)
+        self.assertFalse(ok)
+        self.assertLessEqual(t, 1000 + tk.AFTER_WAIT + tk.BOSS_PRESS_GAP)
+
+
+class LossTest(unittest.TestCase):
+    def test_own_side_dead(self):
+        c = FakeClient()
+        c.state.char = NS(hp=0, hp_max=2143)
+        c.state.pet = NS(hp=0, hp_max=4240)
+        self.assertTrue(tk.own_side_dead(c))
+        c.state.pet.hp = 10
+        self.assertFalse(tk.own_side_dead(c))
+
+    def test_next_point_closed_means_previous_lost_then_retry(self):
+        c = ClimbTest()._client(12938)
+        cl = tk.Climb(c, threading.Event(), heal_party=lambda: None, max_fails=10)
+        calls = []
+        # log 29/11: idx5 "won" (thật ra thua) -> idx4 không mở -> đánh lại idx5 -> thắng thật
+        script = iter(["won", None, "won", "won", "won"])
+
+        def fight(step):
+            calls.append(step["idx"])
+            return next(script)
+        cl._fight = fight
+        f = next(x for x in tk.climb_floors() if x["scene"] == 12938)
+        why = cl._do_floor(f)
+        self.assertEqual(calls, [5, 4, 5, 4, 3])
+        self.assertEqual(why, "next")
+
+
 if __name__ == "__main__":
     unittest.main()

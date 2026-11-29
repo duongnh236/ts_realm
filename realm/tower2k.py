@@ -179,8 +179,71 @@ def _track_dialog(client, pkt):
     sub = bytes(pkt[7:9])
     if sub in (b"\x01\x00", b"\x10\x00", b"\x0d\x00"):
         client._last_dialog_evt = time.time()
+        if sub == b"\x01\x00" and len(pkt) >= 14:
+            client._tk_page_type = pkt[13]          # loại trang thoại (5 = chờ cả đội vào trận boss)
+            client._tk_page_at = time.time()
+            client._tk_dialog_open = True
+        elif sub == b"\x0d\x00":
+            client._tk_dialog_open = False          # server đóng thoại
     elif sub == b"\x08\x00" and len(pkt) >= 10 and pkt[9] in (0x03, 0x04):
         client._genuine_end_seen = time.time()
+
+
+BOSS_WAIT = 120.0          # giây chờ tối đa ở trang "chờ đồng đội" trước trận boss
+BOSS_PRESS_GAP = 2.0
+AFTER_WAIT = 60.0          # giây chờ tối đa để đóng thoại sau trận (animation hoá rồng...)
+
+
+def close_dialog(client, stop=None, wait=AFTER_WAIT, gap=BOSS_PRESS_GAP, say=None):
+    """Bấm 0x14 ``06 00`` tới khi server đóng thoại (S 0x14 ``0d 00``) hoặc vào trận.
+
+    Capture 12939: thắng Long Thái Tử (bản người, idx 3) xong server mở trang thoại và chạy
+    animation hoá rồng; người chơi đứng ~17 s mới bấm được trang tiếp -> ``0d 00`` đóng thoại,
+    rồi mới đi tới idx 2 đánh bản rồng. ts_bot chỉ bấm thoại tổng kết tới khi im 1.5 s nên có thể
+    bỏ đi lúc thoại vẫn mở -> gửi idx kế lúc thoại đang mở thì server lờ đi / đá ra.
+    Trả True nếu thoại đã đóng."""
+    t0 = time.time()
+    told = False
+    while (getattr(client, "_tk_dialog_open", False) and client.running
+           and getattr(client, "current_map", None) in tower_scenes()):
+        if client.state.in_battle or (stop is not None and stop.is_set()):
+            return False
+        if time.time() - t0 >= wait:
+            log.info("2K: thoại sau trận vẫn mở sau %ds -> đi tiếp", int(wait))
+            return False
+        if not told and time.time() - t0 >= gap * 2:
+            told = True
+            log.info("2K: thoại sau trận còn mở (animation?) -> chờ rồi bấm tiếp")
+            if say:
+                say("Chờ thoại/animation sau trận")
+        client.send(0x14, b"\x06\x00")
+        time.sleep(gap)
+    return True
+
+
+def dialog_until_battle(client, cap_n=15, gap=0.7):
+    """Thay ``client._dialog_until_battle`` khi leo tháp: bấm thoại tới khi vào trận.
+
+    Trận boss (Long Thái Tử… - idx 2 ở 12934 / 12939 trong capture) có trang thoại loại 5
+    (``01 00 | 00 00 00 | trang | 05 ...``): server chờ CẢ ĐỘI bấm đồng ý vào trận. Capture: người
+    chơi đứng ở trang này 16 s (12934) và 30 s (12939) rồi mới sang trang sau -> vào trận.
+    ts_bot chỉ bấm 15 lần (~13 s) rồi bỏ -> đồng đội vào trận hết còn bot đã bỏ đi, kẹt luôn
+    (log 29/11 tối). Ở trang loại 5 thì bấm chậm (2 s/lần) và chờ tới ``BOSS_WAIT`` giây."""
+    import random
+    t0 = time.time()
+    presses = 0
+    while client.running:
+        if client.state.in_battle or getattr(client, "_genuine_end_seen", 0) > t0:
+            return True
+        waiting = (getattr(client, "_tk_page_type", None) == 5
+                   and getattr(client, "_tk_page_at", 0) >= t0 - 1
+                   and time.time() - t0 < BOSS_WAIT)
+        if not waiting and presses >= cap_n:
+            break
+        client.send(0x14, b"\x06\x00")
+        presses += 1
+        time.sleep(BOSS_PRESS_GAP if waiting else max(0.2, gap + random.uniform(-0.15, 0.4)))
+    return bool(client.state.in_battle)
 
 
 def parse_appear_name(pkt):
@@ -220,6 +283,18 @@ def _remember_appear(client, pkt):
         client.entity_names.setdefault(ent, set()).add(name)
     if ent == bytes(getattr(client, "self_entity", b"") or b"") and getattr(client, "char_name", None) != name:
         client.char_name = name            # ts_bot đọc UTF-16 -> tên mình cũng sai ("ጂ")
+
+
+def own_side_dead(client):
+    """Nhân vật (và võ tướng xuất trận nếu có) của mình đều 0 HP."""
+    st = getattr(client, "state", None)
+    ch = getattr(st, "char", None)
+    if ch is None or not getattr(ch, "hp_max", 0):
+        return False
+    if getattr(ch, "hp", 1) > 0:
+        return False
+    pet = getattr(st, "pet", None)
+    return not (pet is not None and getattr(pet, "hp_max", 0) and getattr(pet, "hp", 0) > 0)
 
 
 def nearby_names(client, limit=6):
@@ -518,8 +593,25 @@ class Climb:
         return m is not None and m not in tower_scenes()
 
     def _fight(self, step):
+        """Đánh 1 điểm. ``_fight_one`` đoán thua bằng ``state.allies`` - ở TS Realm danh sách này
+        rỗng sau trận ("party song 0/0" cả log 29/11) nên trận thua cũng ra "won". Đọc thêm HP
+        nhân vật + võ tướng của mình NGAY trước lúc hồi máu: cả hai 0 HP = coi như thua."""
         from train_bot import floor_crawl
-        return floor_crawl._fight_one(self.c, int(step["idx"]), self.stop, self.heal, self._lost_check)
+        seen = {}
+
+        def heal():
+            seen["dead"] = own_side_dead(self.c)
+            if self.heal is not None:
+                self.heal()
+            else:
+                self.c.heal_full(force=True)
+        res = floor_crawl._fight_one(self.c, int(step["idx"]), self.stop, heal, self._lost_check)
+        if res is not None:
+            close_dialog(self.c, self.stop, say=lambda t: self._set(state=t))
+        if res == "won" and seen.get("dead"):
+            log.info("2K: idx %d - nhân vật + võ tướng đều 0 HP sau trận -> tính là THUA", step["idx"])
+            return "lost"
+        return res
 
     def run(self):
         c = self.c
@@ -528,6 +620,7 @@ class Climb:
         c.flee_mode = False
         c.state.quest_mode = True
         c._team_dungeon_until = time.time() + 3600
+        c._dialog_until_battle = lambda cap_n=15, gap=0.7: dialog_until_battle(c, cap_n, gap)
         why = "dừng"
         try:
             while _active(c, self.stop):
@@ -550,6 +643,7 @@ class Climb:
         finally:
             c.state.quest_mode = False
             c._team_dungeon_until = 0.0
+            c.__dict__.pop("_dialog_until_battle", None)
             if not c.running:
                 why = "mất kết nối"
         done = why == "xong"
@@ -571,6 +665,8 @@ class Climb:
                   state="Đang leo")
         self.say("2K: %s (%d) — %d trận" % (floor_label(scene), scene, fights_total))
         fails = 0
+        redo = 0                 # lần đánh lại vì "điểm sau không mở" (không reset khi thắng)
+        last_won = None
         i = 0
         while i < len(steps):
             if not _active(c, self.stop):
@@ -600,8 +696,27 @@ class Climb:
                 if res == "won":
                     won += 1
                     fails = 0
+                    last_won = i
                     self._set(won=won, fails=0)
                 elif res is None:
+                    prev = steps[i - 1] if i > 0 else None
+                    if prev is not None and prev["act"] == "fight" and last_won == i - 1:
+                        # Quái theo thứ tự: điểm sau không mở = điểm trước chưa chết thật (thua
+                        # mà không biết) -> quay lại đánh điểm trước, khỏi đi tới cổng rồi mới biết.
+                        redo += 1
+                        won = max(0, won - 1)
+                        last_won = None
+                        self._set(won=won, fails=redo, state="Trận trước chưa qua — đánh lại %d/%d"
+                                  % (redo, self.max_fails))
+                        self.say("2K: %s idx %d chưa mở -> idx %d trước đó chưa thắng thật, đánh lại (%d/%d)"
+                                 % (floor_label(scene), step["idx"], prev["idx"], redo, self.max_fails))
+                        if redo >= self.max_fails:
+                            self._set(state="Thua %d lần ở %s — đứng tại chỗ" % (redo, floor_label(scene)))
+                            return "thua %d lần liền ở %s, đứng tại chỗ" % (redo, floor_label(scene))
+                        if self.heal is not None:
+                            self.heal()
+                        i -= 1
+                        continue
                     log.info("2K: %s điểm idx %d không ra trận (server không mở thoại) -> bỏ qua",
                              floor_label(scene), step["idx"])
                 i += 1
@@ -626,7 +741,7 @@ class Climb:
                      % (floor_label(scene), act, fails, self.max_fails))
             if fails >= self.max_fails:
                 return "kẹt ở %s %d lần, đứng tại chỗ" % (floor_label(scene), fails)
-            i = 0                                 # còn quái sót -> đi lại cả tầng (trận đã đánh tự bỏ qua)
+            i, last_won = 0, None                                # còn quái sót -> đi lại cả tầng (trận đã đánh tự bỏ qua)
             time.sleep(2)
         if c.current_map != scene and c.current_map is not None:
             self._floor_done(scene, t0, won)
