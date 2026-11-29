@@ -34,7 +34,7 @@ import java.util.List;
 import java.util.Locale;
 
 /** Một tab = một tài khoản: khung đăng nhập, chọn hoạt động, nút Chạy/Dừng và bảng trạng thái trận. */
-class AccountPanel extends ScrollView {
+class AccountPanel extends LinearLayout {
     interface Listener {
         void onStateChanged(AccountPanel p);
         /** Tuỳ chọn chạy (đội hình, boss...) của tab khác, để thành viên party dùng đội hình của chính nó. */
@@ -84,7 +84,6 @@ class AccountPanel extends ScrollView {
         this.listener = listener;
         this.prefs = c.getSharedPreferences("tab_" + tab, Context.MODE_PRIVATE);
         serverIds.addAll(servers);
-        setFillViewport(true);
         setBackgroundColor(Ui.BG);
         build(c);
         restore();
@@ -92,25 +91,120 @@ class AccountPanel extends ScrollView {
     }
 
     // ---------- giao diện ----------
-    private void build(Context c) {
-        LinearLayout root = new LinearLayout(c);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int p = Ui.dp(c, 12);
-        root.setPadding(p, p, p, p);
-        addView(root, new LayoutParams(-1, -2));
+    /** Các mục (tab con) của một tài khoản: chỉ hiện một mục, khỏi phải kéo dài. */
+    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "👤 Tài khoản"};
+    private static final int SEC_RUN = 0, SEC_2K = 1, SEC_LO = 2, SEC_FIGHT = 3, SEC_CB = 4, SEC_ACC = 5;
+    private final LinearLayout[] secViews = new LinearLayout[SECTIONS.length];
+    private final TextView[] secChips = new TextView[SECTIONS.length];
+    private int curSec = -1;
+    private ScrollView bodyScroll;
+    private TextView btnLogout, fightMini;
+    private final LinearLayout[] loViews = new LinearLayout[4];
+    private final TextView[] loChips = new TextView[4];
 
-        // trạng thái
+    private LinearLayout section(Context c, LinearLayout body, int idx) {
+        LinearLayout s = new LinearLayout(c);
+        s.setOrientation(LinearLayout.VERTICAL);
+        s.setVisibility(GONE);
+        body.addView(s, new LinearLayout.LayoutParams(-1, -2));
+        secViews[idx] = s;
+        return s;
+    }
+
+    private TextView chip(Context c, String label, View.OnClickListener click) {
+        TextView t = Ui.text(c, label, 14, Ui.TEXT);
+        t.setGravity(android.view.Gravity.CENTER);
+        t.setSingleLine(true);
+        int h = Ui.dp(c, 12), v = Ui.dp(c, 7);
+        t.setPadding(h, v, h, v);
+        t.setOnClickListener(click);
+        return t;
+    }
+
+    private static void paint(Context c, TextView chip, boolean on) {
+        chip.setBackground(Ui.round(c, on ? Ui.ACCENT : Ui.FIELD, 16));
+        chip.setTextColor(on ? 0xFFFFFFFF : Ui.DIM);
+        chip.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+    }
+
+    void showSection(int idx) {
+        if (idx == curSec) return;
+        curSec = idx;
+        for (int i = 0; i < secViews.length; i++) {
+            secViews[i].setVisibility(i == idx ? VISIBLE : GONE);
+            paint(getContext(), secChips[i], i == idx);
+        }
+        if (idx != SEC_ACC) prefs.edit().putInt("section", idx).apply();
+        if (bodyScroll != null) bodyScroll.scrollTo(0, 0);
+    }
+
+    private void showLoadout(int idx) {
+        for (int i = 0; i < loViews.length; i++) {
+            loViews[i].setVisibility(i == idx ? VISIBLE : GONE);
+            paint(getContext(), loChips[i], i == idx);
+        }
+        prefs.edit().putInt("lo_tab", idx).apply();
+    }
+
+    private void build(Context c) {
+        setOrientation(VERTICAL);
+        int p = Ui.dp(c, 10);
+
+        // trạng thái (luôn ở trên, không cuộn)
         LinearLayout head = Ui.card(c, null);
+        head.setPadding(Ui.dp(c, 12), Ui.dp(c, 10), Ui.dp(c, 12), Ui.dp(c, 10));
+        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(-1, -2);
+        hl.setMargins(p, p, p, Ui.dp(c, 6));
+        head.setLayoutParams(hl);
+        LinearLayout hr = Ui.row(c);
         stateLine = Ui.text(c, "● Chưa đăng nhập", 16, Ui.OFF);
         stateLine.setTypeface(Typeface.DEFAULT_BOLD);
+        hr.addView(stateLine, new LinearLayout.LayoutParams(0, -2, 1f));
+        btnLogout = Ui.text(c, "Đăng xuất", 13, Ui.DIM);
+        btnLogout.setPadding(Ui.dp(c, 10), Ui.dp(c, 4), Ui.dp(c, 10), Ui.dp(c, 4));
+        btnLogout.setBackground(Ui.round(c, Ui.FIELD, 12));
+        btnLogout.setOnClickListener(v -> Py.call(r -> poll(), "logout", tab));
+        hr.addView(btnLogout);
         charLine = Ui.text(c, "", 13, Ui.DIM);
         partyLine = Ui.text(c, "", 13, Ui.ACCENT);
+        fightMini = Ui.text(c, "", 13, Ui.OK);
+        fightMini.setVisibility(GONE);
         noteLine = Ui.text(c, "", 12, Ui.DIM);
-        head.addView(stateLine);
+        noteLine.setSingleLine(true);
+        noteLine.setEllipsize(TextUtils.TruncateAt.END);
+        head.addView(hr);
         head.addView(charLine);
         head.addView(partyLine);
+        head.addView(fightMini);
         head.addView(noteLine);
-        root.addView(head);
+        addView(head);
+
+        // thanh mục
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(c);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout bar = new LinearLayout(c);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setPadding(p, 0, p, Ui.dp(c, 6));
+        for (int i = 0; i < SECTIONS.length; i++) {
+            final int idx = i;
+            secChips[i] = chip(c, SECTIONS[i], v -> showSection(idx));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.rightMargin = Ui.dp(c, 6);
+            bar.addView(secChips[i], lp);
+        }
+        hs.addView(bar);
+        addView(hs, new LinearLayout.LayoutParams(-1, -2));
+
+        bodyScroll = new ScrollView(c);
+        bodyScroll.setFillViewport(true);
+        LinearLayout body = new LinearLayout(c);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(p, 0, p, p);
+        bodyScroll.addView(body, new ScrollView.LayoutParams(-1, -2));
+        addView(bodyScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        LinearLayout secRun = section(c, body, SEC_RUN), sec2k = section(c, body, SEC_2K),
+                secLo = section(c, body, SEC_LO), secFight = section(c, body, SEC_FIGHT),
+                secCb = section(c, body, SEC_CB), secAcc = section(c, body, SEC_ACC);
 
         // đăng nhập
         loginCard = Ui.card(c, "Tài khoản");
@@ -144,50 +238,45 @@ class AccountPanel extends ScrollView {
         btnLogin.setOnClickListener(v -> onLoginClick());
         lr.addView(btnLogin);
         loginCard.addView(lr);
-        root.addView(loginCard);
+        secAcc.addView(loginCard);
 
         // hoạt động
         actCard = Ui.card(c, "Hoạt động");
-        cWb = Ui.check(c, "Boss Thế Giới  (10:00–23:00)", true);
+        cWb = Ui.check(c, "Boss Thế Giới  ·  10:00–23:00", true);
         LinearLayout wbOpts = indent(c);
         cWbTickets = Ui.check(c, "Hết 5 lượt free thì dùng vé trong túi", true);
         wbGoal = Ui.number(c, "Dừng khi dame hôm nay đạt", "5000000");
-        cWbBuy = Ui.check(c, "Hết vé thì tự mua vé shop (mỗi trận 1 vé, đủ dame thì thôi)", false);
+        cWbBuy = Ui.check(c, "Hết vé thì tự mua vé shop", false);
         wbOpts.addView(cWbTickets);
         wbOpts.addView(cWbBuy);
         wbOpts.addView(label(c, "Dừng khi dame hôm nay ≥"));
         wbOpts.addView(wbGoal);
-        loWb = new LoadoutBox(c, wbOpts, "Đội hình đánh boss", "lo_", false);
-        cNk = Ui.check(c, "Nhị Kiều (2k)  (Chủ nhật 08:00–23:00)", false);
-        LinearLayout nkOpts = indent(c);
-        loNk = new LoadoutBox(c, nkOpts, "Đội hình Nhị Kiều", "lo_nk_");
-        cNpc = Ui.check(c, "40 NPC  (T2/T4/T6 12:00–23:00)", false);
+        cNk = Ui.check(c, "Nhị Kiều (leo tháp kiểu cũ)  ·  CN 08:00–23:00", false);
+        cNpc = Ui.check(c, "40 NPC  ·  T2/T4/T6 12:00–23:00", false);
         LinearLayout npcOpts = indent(c);
         npcLosses = Ui.number(c, "0 = thua thì hồi máu/mana rồi đánh tiếp", "0");
-        npcOpts.addView(label(c, "Thua liên tiếp mấy trận thì dừng (0 = không dừng, hồi rồi đánh tiếp)"));
+        npcOpts.addView(label(c, "Thua liên tiếp mấy trận thì dừng (0 = không dừng)"));
         npcOpts.addView(npcLosses);
-        loNpc = new LoadoutBox(c, npcOpts, "Đội hình 40 NPC", "lo_npc40_");
         cPbDon = Ui.check(c, "Phó bản đơn", false);
         cPbDoi = Ui.check(c, "Phó bản đội", false);
         LinearLayout pbOpts = indent(c);
         pbLevel = Ui.number(c, "Cấp phòng (20/50/80/110)", "50");
-        pbOpts.addView(label(c, "Cấp phòng phó bản đội (20/50/80/110)"));
+        pbOpts.addView(label(c, "Cấp phòng (20/50/80/110)"));
         pbOpts.addView(pbLevel);
 
         actCard.addView(cWb);
         actCard.addView(wbOpts);
-        actCard.addView(cNk);
-        actCard.addView(nkOpts);
         actCard.addView(cNpc);
         actCard.addView(npcOpts);
+        actCard.addView(cNk);
         actCard.addView(cPbDon);
         actCard.addView(cPbDoi);
         actCard.addView(pbOpts);
         bindToggle(cWb, wbOpts);
-        bindToggle(cNk, nkOpts);
         bindToggle(cNpc, npcOpts);
         bindToggle(cPbDoi, pbOpts);
-        actCard.addView(Ui.text(c, "Chạy lần lượt theo thứ tự trên; cái nào ngoài giờ thì bỏ qua.", 12, Ui.DIM));
+        actCard.addView(Ui.text(c, "Chạy lần lượt từ trên xuống, ngoài giờ thì bỏ qua. 2K leo tháp có tab riêng 🗼; "
+                + "pet / skill chỉnh ở tab ⚔ Đội hình.", 12, Ui.DIM));
 
         LinearLayout ar = Ui.row(c);
         ar.setPadding(0, Ui.dp(c, 8), 0, 0);
@@ -198,27 +287,49 @@ class AccountPanel extends ScrollView {
         ar.addView(btnRun);
         ar.addView(btnStop);
         actCard.addView(ar);
-        btnParty = Ui.button(c, "👥  Chạy party (tab này làm đội trưởng)", Ui.ACCENT);
+        btnParty = Ui.button(c, "👥  Chạy party (40 NPC / Nhị Kiều)", Ui.ACCENT);
         btnParty.setOnClickListener(v -> onPartyClick());
         LinearLayout pr = Ui.row(c);          // Ui.button rộng 0 + weight: phải nằm trong hàng ngang
         pr.addView(btnParty);
         actCard.addView(pr);
-        actCard.addView(Ui.text(c, "Party: chỉ 40 NPC / Nhị Kiều. Đội trưởng mở trận, các tab chọn làm "
-                + "thành viên tự vào đội và đánh theo. Mọi tab phải đăng nhập, đứng rảnh.", 12, Ui.DIM));
-        root.addView(actCard);
+        secRun.addView(actCard);
 
-        root.addView(build2k(c));
+        sec2k.addView(build2k(c));
 
-        // skill mặc định từng võ tướng
-        LinearLayout psCard = Ui.card(c, "Skill mặc định từng võ tướng");
-        psCard.addView(Ui.text(c, "Võ tướng dùng skill này khi đánh (đủ SP), cho cả pet ra trận lẫn võ tướng phụ khi đi "
-                + "party. 'Tự động': con có skill giải thì đi giải khi đồng đội dính khống chế, con có skill "
-                + "khống chế thì khống chế con nguy hiểm, còn lại đánh skill dame cao nhất.", 12, Ui.DIM));
+        // đội hình theo chế độ: mỗi lần một khung
+        LinearLayout loCard = Ui.card(c, "Đội hình theo chế độ");
+        LinearLayout lbar = new LinearLayout(c);
+        lbar.setOrientation(LinearLayout.HORIZONTAL);
+        lbar.setPadding(0, 0, 0, Ui.dp(c, 4));
+        String[] lt = {"Boss TG", "40 NPC", "Nhị Kiều · 2K", "Skill võ tướng"};
+        for (int i = 0; i < lt.length; i++) {
+            final int idx = i;
+            loChips[i] = chip(c, lt[i], v -> showLoadout(idx));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.rightMargin = Ui.dp(c, 6);
+            lbar.addView(loChips[i], lp);
+        }
+        android.widget.HorizontalScrollView lhs = new android.widget.HorizontalScrollView(c);
+        lhs.setHorizontalScrollBarEnabled(false);
+        lhs.addView(lbar);
+        loCard.addView(lhs);
+        for (int i = 0; i < loViews.length; i++) {
+            loViews[i] = new LinearLayout(c);
+            loViews[i].setOrientation(LinearLayout.VERTICAL);
+            loCard.addView(loViews[i], new LinearLayout.LayoutParams(-1, -2));
+        }
+        loWb = new LoadoutBox(c, loViews[0], "Đánh boss", "lo_", false);
+        loNpc = new LoadoutBox(c, loViews[1], "40 NPC", "lo_npc40_");
+        loNk = new LoadoutBox(c, loViews[2], "Nhị Kiều và 2K", "lo_nk_");
+        loViews[3].addView(Ui.text(c, "Võ tướng dùng skill này khi đủ SP (cả pet ra trận lẫn võ tướng phụ khi đi party). "
+                + "'Tự động': có skill giải thì đi giải, có skill khống chế thì khống chế con nguy hiểm, còn lại đánh dame cao nhất.",
+                12, Ui.DIM));
         petSkBox = new LinearLayout(c);
         petSkBox.setOrientation(LinearLayout.VERTICAL);
+        petSkBox.setPadding(0, Ui.dp(c, 6), 0, 0);
         petSkBox.addView(Ui.text(c, "Đăng nhập để thấy danh sách võ tướng", 12, Ui.DIM));
-        psCard.addView(petSkBox);
-        root.addView(psCard);
+        loViews[3].addView(petSkBox);
+        secLo.addView(loCard);
 
         // hợp vật phẩm
         cbCard = Ui.card(c, "Hợp vật phẩm");
@@ -235,20 +346,14 @@ class AccountPanel extends ScrollView {
         cbQty = Ui.number(c, "Số lượng mỗi ô", "40");
         cbSlots = Ui.number(c, "Số ô (1–3)", "3");
         cbRounds = Ui.number(c, "0 = hợp tới khi hết", "0");
-        cbCard.addView(label(c, "Số lượng mỗi ô"));
-        cbCard.addView(cbQty);
-        cbCard.addView(label(c, "Số ô nguyên liệu (1–3)"));
-        cbCard.addView(cbSlots);
+        cbCard.addView(pairFields(c, "Số lượng mỗi ô", cbQty, "Số ô (1–3)", cbSlots));
         cbCard.addView(label(c, "Số lần hợp (0 = tới khi hết nguyên liệu)"));
         cbCard.addView(cbRounds);
-        cbBreak = Ui.check(c, "Hợp xong phân giải luôn đồ vừa hợp ra (không đụng đồ cũ trong túi)", true);
+        cbBreak = Ui.check(c, "Hợp xong phân giải luôn đồ vừa hợp ra (không đụng đồ cũ)", true);
         cbCard.addView(cbBreak);
         cbKeepVal = Ui.number(c, "0 = tắt", "27");
         cbKeepLv = Ui.number(c, "0 = tắt", "0");
-        cbCard.addView(label(c, "Giữ lại đồ có giá trị từ ... trở lên (Kiệt Tác = 28; 0 = tắt)"));
-        cbCard.addView(cbKeepVal);
-        cbCard.addView(label(c, "Giữ lại đồ từ cấp ... trở lên (0 = tắt)"));
-        cbCard.addView(cbKeepLv);
+        cbCard.addView(pairFields(c, "Giữ đồ giá trị ≥ (Kiệt Tác 28)", cbKeepVal, "Giữ đồ cấp ≥", cbKeepLv));
         LinearLayout cr = Ui.row(c);
         cr.setPadding(0, Ui.dp(c, 8), 0, 0);
         cbGo = Ui.button(c, "⚗  Hợp", Ui.OK);
@@ -261,7 +366,7 @@ class AccountPanel extends ScrollView {
         cbLine = Ui.text(c, "", 13, Ui.TEXT);
         cbLine.setVisibility(GONE);
         cbCard.addView(cbLine);
-        root.addView(cbCard);
+        secCb.addView(cbCard);
 
         // trạng thái trận (nhật ký đầy đủ chỉ xuất ra file)
         LinearLayout fight = Ui.card(c, "Trận đấu");
@@ -297,16 +402,34 @@ class AccountPanel extends ScrollView {
         exp.setOnClickListener(v -> exportLog());
         er.addView(exp);
         fight.addView(er);
-        root.addView(fight);
+        secFight.addView(fight);
+
+        showLoadout(Math.max(0, Math.min(3, prefs.getInt("lo_tab", 2))));
+        showSection(SEC_ACC);
+    }
+
+    /** Hai ô số cạnh nhau, mỗi ô có nhãn riêng (gọn hơn xếp dọc). */
+    private LinearLayout pairFields(Context c, String la, EditText a, String lb, EditText b) {
+        LinearLayout r = new LinearLayout(c);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < 2; i++) {
+            LinearLayout col = new LinearLayout(c);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.addView(label(c, i == 0 ? la : lb));
+            col.addView(i == 0 ? a : b);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+            if (i == 1) lp.leftMargin = Ui.dp(c, 8);
+            r.addView(col, lp);
+        }
+        return r;
     }
 
     // ---------- 2K: tập trung đội rồi leo tháp ----------
     private LinearLayout build2k(Context c) {
         tkCard = Ui.card(c, "2K — Tập trung đội rồi leo tháp");
-        tkCard.addView(Ui.text(c, "Bấm \"Tập trung 2K\": bot vào tháp, đứng ở điểm đầu (Thông Đạo) mời đội. "
-                + "Đủ người thì tự leo hết 32 tầng, xong NPC tầng cuối đưa cả đội về Cửa Thành. "
-                + "Đội hình / skill lấy ở khung \"Đội hình Nhị Kiều\" phía trên.", 12, Ui.DIM));
-        tkCard.addView(label(c, "Người ngoài: nhập tên nhân vật (tối đa 4, party 5 người)"));
+        tkCard.addView(Ui.text(c, "Vào tháp → mời đội ở Thông Đạo → đủ người tự leo 32 tầng → về Cửa Thành. "
+                + "Skill / pet lấy ở ⚔ Đội hình › Nhị Kiều · 2K.", 12, Ui.DIM));
+        tkCard.addView(label(c, "Người ngoài (tên nhân vật, tối đa 4)"));
         for (int i = 0; i < tkNames.length; i += 2) {
             LinearLayout r = Ui.row(c);
             for (int j = i; j < i + 2; j++) {
@@ -323,16 +446,16 @@ class AccountPanel extends ScrollView {
             }
             tkCard.addView(r);
         }
-        tkBots = Ui.check(c, "Mời cả các tab bot đang đăng nhập (đang rảnh)", true);
-        tkAuto = Ui.check(c, "Đủ người thì tự chạy (không thì bấm \"Chạy luôn\")", true);
+        tkBots = Ui.check(c, "Mời cả các tab bot đang online", true);
+        tkAuto = Ui.check(c, "Đủ người thì tự chạy", true);
         tkCard.addView(tkBots);
         tkCard.addView(tkAuto);
         tkCard.addView(label(c, "Võ tướng"));
         android.widget.RadioGroup rg = new android.widget.RadioGroup(c);
         tkUsePet = new android.widget.RadioButton(c);
         tkCart = new android.widget.RadioButton(c);
-        tkUsePet.setText("Dùng pet — xuất trận theo khung Đội hình Nhị Kiều");
-        tkCart.setText("Không dùng pet — cất hết pet vào xe ngựa");
+        tkUsePet.setText("Dùng pet (theo Đội hình Nhị Kiều · 2K)");
+        tkCart.setText("Không dùng pet, cất hết vào xe ngựa");
         for (android.widget.RadioButton b : new android.widget.RadioButton[]{tkUsePet, tkCart}) {
             b.setTextColor(Ui.TEXT);
             b.setTextSize(15);
@@ -347,8 +470,14 @@ class AccountPanel extends ScrollView {
         tkPetInfo.setPadding(0, Ui.dp(c, 2), 0, Ui.dp(c, 6));
         tkCard.addView(tkPetInfo);
         tkFails = Ui.number(c, "10", "10");
-        tkCard.addView(label(c, "Thua một trận thì hồi đầy rồi đánh lại, thua liền mấy lần thì đứng tại chỗ"));
-        tkCard.addView(tkFails);
+        LinearLayout fr = Ui.row(c);
+        TextView fl = label(c, "Thua thì hồi đầy đánh lại; thua liền bao nhiêu lần thì đứng tại chỗ");
+        fr.addView(fl, new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(Ui.dp(c, 72), -2);
+        flp.leftMargin = Ui.dp(c, 8);
+        flp.bottomMargin = 0;
+        fr.addView(tkFails, flp);
+        tkCard.addView(fr);
         LinearLayout r1 = Ui.row(c);
         tkGather = Ui.button(c, "📍  Tập trung 2K", Ui.OK);
         tkGo = Ui.button(c, "▶  Chạy luôn", Ui.ACCENT);
@@ -557,13 +686,12 @@ class AccountPanel extends ScrollView {
             if (withSkills) {
                 box.addView(label(c, "Võ tướng xuất chiến khi đi party (theo thứ tự)"));
                 for (Spinner sp : partyPets) box.addView(sp, spLp(c));
-                box.addView(Ui.text(c, "Đánh một mình thì cả 9 võ tướng ra trận. Đi party mỗi người chỉ được vài con: "
-                        + "pet ra trận ở trên + các võ tướng đứng đầu danh sách. Bot đổi chỗ để các con chọn ở đây "
-                        + "lên đầu trước khi đánh.", 12, Ui.DIM));
+                box.addView(Ui.text(c, "Đi party mỗi người chỉ ra vài con (10 ô trừ số người): pet ra trận + các con chọn ở đây.",
+                        12, Ui.DIM));
             }
             box.addView(Ui.text(c, withSkills
-                    ? "Skill chưa học / thiếu SP thì bot tự đánh như cũ. Hồi sinh, giải khống chế, giải buff địch vẫn được ưu tiên trước; hết buff thì buff lại."
-                    : "Đánh bằng skill gây dame tốn SP cao nhất còn đủ SP. Ưu tiên: giải Đẩu Chuyển, hồi sinh, giải khống chế, giải buff boss (cả Kim Chung Tráo), buff; không dùng skill hồi máu trong trận, ai SP dưới 30% thì dùng skill hồi SP, không có skill thì nhân vật cho uống thuốc SP trong túi; boss có Kim Chung Tráo mà chưa giải được thì phòng thủ chờ. Trước mỗi trận hồi đầy HP/SP, hết thuốc thì dừng (không đốt vé); trận treo 90 giây thì ngắt.", 12, Ui.DIM));
+                    ? "Thiếu SP / chưa học thì bot tự đánh. Hồi sinh, giải khống chế, giải buff địch luôn ưu tiên trước."
+                    : "Tự đánh skill dame tốn SP cao nhất. Ưu tiên giải Đẩu Chuyển, hồi sinh, giải khống chế, giải buff boss; SP dưới 30% thì hồi SP. Hồi đầy trước mỗi trận, hết thuốc thì dừng.", 12, Ui.DIM));
             String[] tg = {"lên Pet", "lên Nhân vật"};
             setItems(charBuffTgt, new long[]{1, 2}, tg, prefs.getLong(prefix + "char_buff_tgt", 1));
             setItems(petBuffTgt, new long[]{1, 2}, tg, prefs.getLong(prefix + "pet_buff_tgt", 1));
@@ -1054,6 +1182,7 @@ class AccountPanel extends ScrollView {
             partyLine.setText(ps.toString());
         }
         noteLine.setText(s.optString("note", ""));
+        applyMini(s.optJSONObject("battle"), s.optJSONObject("tower2k"), task);
         applyBattle(s.optJSONObject("wb"), s.optJSONObject("battle"));
         applyNpc40(s.optJSONObject("npc40"), "npc40".equals(task));
         applyCombine(s.optJSONObject("combine"));
@@ -1062,9 +1191,29 @@ class AccountPanel extends ScrollView {
         for (LoadoutBox b : new LoadoutBox[]{loWb, loNpc, loNk}) b.apply(lo);
         applyPetSkills(lo);
         if (changed) {
+            boolean in = "online".equals(st) || "running".equals(st);
+            if (in && curSec == SEC_ACC) showSection(Math.max(0, Math.min(SEC_ACC - 1, prefs.getInt("section", SEC_RUN))));
+            if (!in && !"logging_in".equals(st)) showSection(SEC_ACC);
             refreshButtons();
             if (listener != null) listener.onStateChanged(this);
         }
+    }
+
+    /** Một dòng ngắn trên đầu: đang ở tầng 2K nào, đang đánh lượt mấy (khỏi phải mở tab Trận). */
+    private void applyMini(JSONObject b, JSONObject t, String task) {
+        StringBuilder sb = new StringBuilder();
+        if (t != null && "tower2k".equals(task)) {
+            if (t.has("floor_no")) sb.append("🗼 ").append(t.optString("label")).append(" · trận ")
+                    .append(t.optInt("won")).append("/").append(t.optInt("fights"));
+            else sb.append("🗼 ").append(t.optString("state"));
+        }
+        if (b != null && b.optBoolean("active")) {
+            if (sb.length() > 0) sb.append("   ");
+            sb.append("⚔ Đang đánh");
+            if (b.optInt("turn") > 0) sb.append(" · lượt ").append(b.optInt("turn"));
+        }
+        fightMini.setText(sb.toString());
+        fightMini.setVisibility(sb.length() == 0 ? GONE : VISIBLE);
     }
 
     // ---------- hợp vật phẩm ----------
@@ -1261,6 +1410,7 @@ class AccountPanel extends ScrollView {
         btnLogin.setBackground(Ui.round(getContext(), in ? Ui.FIELD : Ui.ACCENT, 10));
         btnLogin.setEnabled(true);
         for (View v : new View[]{user, pass, server, remember, rememberPw}) v.setEnabled(!in && !busy);
+        btnLogout.setVisibility(in ? VISIBLE : GONE);
         btnRun.setEnabled("online".equals(state));
         btnRun.setAlpha("online".equals(state) ? 1f : 0.4f);
         btnParty.setEnabled("online".equals(state));
