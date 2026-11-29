@@ -33,7 +33,9 @@ PARTY_MAX = 5
 FIELD_SLOTS = 10           # 2 hàng x 5 ô của phe mình
 MAX_FAILS = 10
 STEP_LEN = 140             # client TS Realm đi ~140 đơn vị mỗi gói C:006-001
-STEP_GAP = 0.45            # capture: một gói đi mỗi ~0.42 giây
+STEP_GAP = 0.45            # capture: một gói đi mỗi ~0.42 giây (0 = test, không chờ)
+WALK_SPEED = 330.0         # đơn vị/giây, đo từ capture 29/11 (trung vị 332)
+STEP_LEAD = 1.0            # chờ đúng thời gian đi hết đoạn (nhanh hơn người thật dễ bị server nghi)
 INVITE_GAP = 6.0
 
 
@@ -148,6 +150,11 @@ def patch_client(cls):
         except Exception:
             pass
         ret = orig(self, opcode, pkt)
+        if opcode == 0x14:
+            try:
+                _track_dialog(self, pkt)
+            except Exception:
+                pass
         if opcode == 0x03:
             try:
                 _remember_appear(self, pkt)
@@ -157,6 +164,23 @@ def patch_client(cls):
 
     cls._dispatch = _dispatch
     cls._realm_tower2k_patched = True
+
+
+def _track_dialog(client, pkt):
+    """Ghi mốc thoại 0x14 khi đang trong tháp 2K.
+
+    ``floor_crawl._fight_one`` biết điểm còn quái nhờ ``_last_dialog_evt`` đổi sau khi gửi
+    0x14 ``08 00 idx``. ts_bot chỉ ghi mốc này khi ``in_team_dungeon()`` - bản trong app giờ đọc
+    map thật và chỉ nhận 4 map PB đội (62002/62011-13) -> ở 129xx không bao giờ ghi -> bot tưởng
+    điểm nào cũng hết quái, đi qua hết mà không đánh trận nào (log 29/11 18:00–18:10, kẹt tầng 15).
+    Không sửa ``in_team_dungeon`` vì nó còn quyết định dịch chuyển / thoát PB."""
+    if len(pkt) < 9 or getattr(client, "current_map", None) not in tower_scenes():
+        return
+    sub = bytes(pkt[7:9])
+    if sub in (b"\x01\x00", b"\x10\x00", b"\x0d\x00"):
+        client._last_dialog_evt = time.time()
+    elif sub == b"\x08\x00" and len(pkt) >= 10 and pkt[9] in (0x03, 0x04):
+        client._genuine_end_seen = time.time()
 
 
 def parse_appear_name(pkt):
@@ -319,27 +343,46 @@ def _active(client, stop):
     return client.running and not stop.is_set()
 
 
+def resample(start, path, step=STEP_LEN):
+    """Gộp đường đi thành các điểm cách đều ~``step`` dọc theo đường gấp khúc.
+
+    Capture có nhiều điểm sát nhau (5–40 đơn vị, 102/477 gói) do người chơi đổi hướng; gửi
+    từng điểm rồi chờ cố định 0.45 s thì nhân vật đi một mẩu rồi đứng -> bot đi khựng."""
+    pts = [tuple(p) for p in (path or ())]
+    if not pts:
+        return []
+    out, cur, acc = [], (tuple(start) if start else pts[0]), 0.0
+    for nxt in pts:
+        seg = math.hypot(nxt[0] - cur[0], nxt[1] - cur[1])
+        while seg > 0 and acc + seg >= step:
+            k = (step - acc) / seg
+            cur = (cur[0] + (nxt[0] - cur[0]) * k, cur[1] + (nxt[1] - cur[1]) * k)
+            out.append((int(round(cur[0])), int(round(cur[1]))))
+            seg = math.hypot(nxt[0] - cur[0], nxt[1] - cur[1])
+            acc = 0.0
+        acc += seg
+        cur = nxt
+    end = (int(pts[-1][0]), int(pts[-1][1]))
+    if not out or out[-1] != end:
+        out.append(end)
+    return out
+
+
 def walk(client, path, stop):
-    """Đi lại đúng các điểm người chơi đã đi (chia nhỏ đoạn dài hơn ``STEP_LEN``)."""
-    for x, y in path or ():
+    """Đi lại đường người chơi đã đi: điểm cách đều ~``STEP_LEN``, chờ đúng thời gian nhân vật
+    đi hết đoạn (tốc độ đo từ capture ~330 đơn vị/giây) rồi gửi điểm kế -> đi liền, không khựng."""
+    cur = getattr(client, "pos", None)
+    for px, py in resample(cur, path):
         if not _active(client, stop):
             return False
         if getattr(client.state, "in_battle", False):
             client._wait_combat_clear(idle=3.0, cap=300.0)
-        cur = getattr(client, "pos", None)
-        pts = [(x, y)]
-        if cur:
-            d = math.hypot(x - cur[0], y - cur[1])
-            n = int(d // STEP_LEN) + 1
-            if n > 1:
-                pts = [(int(round(cur[0] + (x - cur[0]) * i / n)), int(round(cur[1] + (y - cur[1]) * i / n)))
-                       for i in range(1, n + 1)]
-        for px, py in pts:
-            if not _active(client, stop):
-                return False
-            client.move_to(px, py)
-            time.sleep(STEP_GAP)
-    time.sleep(0.4)
+            cur = getattr(client, "pos", None) or cur
+        d = math.hypot(px - cur[0], py - cur[1]) if cur else STEP_LEN
+        client.move_to(px, py)
+        cur = (px, py)
+        time.sleep(max(0.08, d / WALK_SPEED * STEP_LEAD) if STEP_GAP else 0)
+    time.sleep(0.25 if STEP_GAP else 0)
     return True
 
 
@@ -558,6 +601,9 @@ class Climb:
                     won += 1
                     fails = 0
                     self._set(won=won, fails=0)
+                elif res is None:
+                    log.info("2K: %s điểm idx %d không ra trận (server không mở thoại) -> bỏ qua",
+                             floor_label(scene), step["idx"])
                 i += 1
                 continue
             # gate / npc: sang tầng sau

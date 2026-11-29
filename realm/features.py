@@ -349,7 +349,11 @@ class Runner:
         from . import tower2k as tk
         m = getattr(self.c, "current_map", None)
         if m in tk.tower_scenes() and m not in (tk.ENTRY_MAP, tk.EXIT_MAP):
-            return True                      # đang trong tháp (chạy lại giữa chừng) -> leo tiếp từ đây
+            # Đang trong tháp (đã dừng giữa chừng) -> tập trung NGAY tầng này rồi leo tiếp từ đây,
+            # không quay về điểm đầu. Party còn nguyên thì đủ đội luôn, chạy ngay.
+            st.update(resume=m != tk.START_MAP, state="Tập trung tại %s" % tk.floor_label(m))
+            log.info("[%s] 2K: đang ở %s -> tập trung và leo tiếp từ đây", self.c._label, tk.floor_label(m))
+            return True
         seq0 = int(getattr(self.c, "realm_notice_seq", 0) or 0)
         # go_to_event của ts_bot chỉ chắc tới sảnh 12921 (bản APK thiếu cổng 12921->12922) ->
         # đứng ở sảnh rồi thì tự đi cổng theo capture. Đã ở sảnh sẵn thì khỏi chọn lại sự kiện.

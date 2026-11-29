@@ -325,7 +325,8 @@ class EnterFailTest(unittest.TestCase):
         c._event_gate = event_gate
         self.assertTrue(r._tower2k_enter({"dest_map": 12922}, {}))
         self.assertEqual(gates, [(384, 420, 2, 12922)])
-        self.assertIn((0x06, (610, 1183)), c.sent)          # đi đúng đường capture từ chỗ spawn sảnh
+        moves = [b for op, b in c.sent if op == 0x06]
+        self.assertEqual(moves[-1], (384, 420))             # tới đúng cổng trong capture
 
     def test_already_in_lobby_skips_event_select(self):
         c, r = self._runner()
@@ -374,6 +375,86 @@ class NameTest(unittest.TestCase):
         self.assertIn((0x0D, b"\x07\x00" + friend), c.sent)
         st = {m["name"]: m["state"] for m in g.members()}
         self.assertIn("bot đang thấy: Vô Kỵ", st["Ai Đó"])
+
+
+
+class WalkTest(unittest.TestCase):
+    def test_resample_merges_tiny_steps_and_keeps_hops_short(self):
+        path = [[1484, 489], [1422, 480], [1417, 478], [1395, 472], [1390, 473], [1300, 484], [1295, 482]]
+        pts = tk.resample((1484, 489), path)
+        self.assertEqual(pts[-1], (1295, 482))
+        self.assertLess(len(pts), len(path))                # 7 điểm (có điểm cách 5) -> 2 bước
+        prev = (1484, 489)
+        for p in pts:
+            self.assertLessEqual(((p[0] - prev[0]) ** 2 + (p[1] - prev[1]) ** 2) ** .5, tk.STEP_LEN + 1)
+            prev = p
+
+    def test_walk_waits_by_distance(self):
+        c = FakeClient()
+        c.pos = (0, 0)
+        slept = []
+        old_time, old_gap = tk.time, tk.STEP_GAP
+        tk.time, tk.STEP_GAP = NS(time=_time.time, sleep=slept.append), 0.45
+        try:
+            tk.walk(c, [[140, 0], [280, 0], [300, 0]], threading.Event())
+        finally:
+            tk.time, tk.STEP_GAP = old_time, old_gap
+        self.assertAlmostEqual(slept[0], 140 / tk.WALK_SPEED, places=2)
+        self.assertAlmostEqual(slept[2], max(0.08, 20 / tk.WALK_SPEED), places=2)
+
+
+
+class DialogTrackTest(unittest.TestCase):
+    def test_dialog_packets_in_tower_update_fight_marker(self):
+        class Base:
+            def _dispatch(self, op, pkt):
+                pass
+        cls = type("C3", (Base,), {})
+        tk.patch_client(cls)
+        c = cls()
+        c.current_map = 12938
+        c._last_dialog_evt = 0.0
+        c._dispatch(0x14, b"\xc0\x91\x0b\x00\x00\x00\x14\x01\x00\x00\x00")
+        self.assertGreater(c._last_dialog_evt, 0)
+        c.current_map = 12001                     # ngoài tháp: để ts_bot tự lo
+        c._last_dialog_evt = 0.0
+        c._dispatch(0x14, b"\xc0\x91\x0b\x00\x00\x00\x14\x01\x00\x00\x00")
+        self.assertEqual(c._last_dialog_evt, 0.0)
+
+
+
+class ResumeTest(unittest.TestCase):
+    def test_stopped_on_floor_gathers_there_and_climbs_from_there(self):
+        from realm import features
+        c = FakeClient(12938)
+        c.state.realm_mode = None
+        c.state.support_combat = False
+        friend = b"\x05" * 8
+        c.entity_names = {friend: {"Bạn"}}
+        c.go_to_event = lambda ev: self.fail("đang trong tháp thì không về điểm đầu")
+        cfg = NS(event_hom_nay=lambda k: {"dest_map": 12922})
+        r = features.Runner(c, cfg, {"tower2k": {"names": ["Bạn"]}}, threading.Event())
+        r._loadout_on = lambda mode: False
+        r._loadout_off = lambda mode, sw: None
+        r._heal_party = lambda: None
+        seen = {}
+
+        def fake_run(self):
+            seen["map"] = self.c.current_map
+            return True, "xong"
+        orig_run, orig_tick = tk.Climb.run, tk.Gather.tick
+
+        def tick(self):
+            orig_tick(self)
+            c.party_members = [c.self_entity, friend]
+        tk.Climb.run, tk.Gather.tick = fake_run, tick
+        try:
+            self.assertTrue(r.tower2k())
+        finally:
+            tk.Climb.run, tk.Gather.tick = orig_run, orig_tick
+        self.assertEqual(seen["map"], 12938)
+        self.assertIn((0x0D, b"\x07\x00" + friend), c.sent)   # mời ngay tại tầng 15
+        self.assertTrue(c._tower2k["resume"])
 
 
 if __name__ == "__main__":
