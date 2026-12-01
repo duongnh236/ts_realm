@@ -277,6 +277,56 @@ class ClimbTest(unittest.TestCase):
         self.assertIn("đứng tại chỗ", why)
         self.assertEqual(c.current_map, 12930)      # không đi đâu cả
 
+    def _climb_two(self, answer):
+        """Leo 12927 -> 12928; ``answer(map, idx)`` trả kết quả từng lần bấm điểm."""
+        c = self._client(12927)
+        c.resumes = 0
+        c.gates = []
+
+        def gate(x, y, idx, timeout=60, expected_map=None):
+            c.gates.append(c.current_map)
+            c.current_map = expected_map if c.current_map == 12927 else 12999
+            return True
+
+        def resume():
+            c.resumes += 1
+        c._enter_gate, c.scene_resume = gate, resume
+        cl = tk.Climb(c, threading.Event(), max_fails=10)
+        log = []
+        cl._fight = lambda step: log.append((c.current_map, step["idx"])) or answer(c, step["idx"])
+        cl.run()
+        return c, [i for m, i in log if m == 12928]
+
+    def test_fresh_floor_point_not_open_resumes_and_retries_in_place(self):
+        c, seen = self._climb_two(lambda c, idx: None if c.current_map == 12928 and not c.resumes else "won")
+        self.assertEqual(seen, [3, 3, 4, 5])           # bấm lại tại chỗ, không bỏ qua
+        self.assertEqual(c.gates, [12927, 12928])      # không thử cổng hụt lần nào
+
+    def test_fresh_floor_without_any_fight_does_not_wait_at_gate(self):
+        state = {"n": 0}
+
+        def answer(c, idx):
+            if c.current_map != 12928:
+                return "won"
+            state["n"] += 1
+            return None if state["n"] <= 5 else "won"  # cả vòng đầu không mở (3 lần điểm đầu + 2 điểm sau)
+        c, seen = self._climb_two(answer)
+        self.assertEqual(seen, [3, 3, 3, 4, 5, 3, 4, 5])
+        self.assertEqual(c.gates, [12927, 12928])
+
+    def test_resumed_mid_floor_still_skips_cleared_points(self):
+        c = self._client(12927)
+        seen = []
+
+        def gate(x, y, idx, timeout=60, expected_map=None):
+            c.current_map = 12999
+            return True
+        c._enter_gate = gate
+        cl = tk.Climb(c, threading.Event(), max_fails=10)
+        cl._fight = lambda step: seen.append(step["idx"])
+        cl.run()
+        self.assertEqual(seen, [3, 4, 5])              # chạy lại giữa tầng: điểm đã đánh thì bỏ qua ngay
+
     def test_gate_fail_rewalks_floor(self):
         c = self._client(12925)
         tries = {"n": 0}

@@ -32,6 +32,9 @@ EXIT_MAP = 12061           # Cửa Thành — NPC tầng cuối đưa về đây
 PARTY_MAX = 5
 FIELD_SLOTS = 10           # 2 hàng x 5 ô của phe mình
 MAX_FAILS = 10
+OPEN_TRIES = 3             # điểm chưa đánh mà không ra trận: làm lại tại chỗ từng này lần
+OPEN_GAP = 3.0             # giây chờ giữa 2 lần
+GATE_TIMEOUT = 25.0        # cổng bình thường mở sau 4-5 giây; 60 giây chỉ phí khi còn quái sót
 STEP_LEN = 140             # client TS Realm đi ~140 đơn vị mỗi gói C:006-001
 STEP_GAP = 0.45            # capture: một gói đi mỗi ~0.42 giây (0 = test, không chờ)
 WALK_SPEED = 330.0         # đơn vị/giây, đo từ capture 29/11 (trung vị 332)
@@ -177,6 +180,9 @@ def _track_dialog(client, pkt):
     if len(pkt) < 9 or getattr(client, "current_map", None) not in tower_scenes():
         return
     sub = bytes(pkt[7:9])
+    trace = client.__dict__.setdefault("_tk_trace", [])
+    trace.append((time.time(), bytes(pkt[7:31]).hex()))
+    del trace[:-24]
     if sub in (b"\x01\x00", b"\x10\x00", b"\x0d\x00"):
         client._last_dialog_evt = time.time()
         if sub == b"\x01\x00" and len(pkt) >= 14:
@@ -187,6 +193,12 @@ def _track_dialog(client, pkt):
             client._tk_dialog_open = False          # server đóng thoại
     elif sub == b"\x08\x00" and len(pkt) >= 10 and pkt[9] in (0x03, 0x04):
         client._genuine_end_seen = time.time()
+
+
+def dialog_trace(client, since):
+    """Các gói 0x14 server gửi từ mốc ``since`` (để log biết vì sao điểm quái không ra trận)."""
+    got = [("+%.1fs %s" % (t - since, h)) for t, h in list(getattr(client, "_tk_trace", None) or ()) if t >= since]
+    return " | ".join(got) or "(không có gói 0x14 nào)"
 
 
 BOSS_WAIT = 120.0          # giây chờ tối đa ở trang "chờ đồng đội" trước trận boss
@@ -541,7 +553,7 @@ def enter_gate(client, step, stop):
     x, y = (path[-1] if path else (client.pos or (0, 0)))
     client._in_scene_gate = True
     try:
-        return bool(client._enter_gate(int(x), int(y), int(step["idx"]), timeout=60.0,
+        return bool(client._enter_gate(int(x), int(y), int(step["idx"]), timeout=GATE_TIMEOUT,
                                        expected_map=step.get("to")))
     finally:
         client._in_scene_gate = False
@@ -641,8 +653,34 @@ class Climb:
             return "lost"
         return res
 
+    def _open_fight(self, step, tries):
+        """Đánh 1 điểm; không ra trận thì gửi lại chuỗi "đã vào map" (0x0c 01 + 0x14 06), đi lại điểm đó
+        rồi bấm lại. Log 01/12: vừa lên tầng 4/7/8/10/11/15 điểm đầu hụt (điểm sau không mở vì điểm đầu
+        chưa đánh), đi cổng hụt 71 giây rồi quay lại thì vào trận ngay. Gốc chưa rõ: tầng 11 không qua
+        chuỗi cổng (0x0c 01) mà bấm lại vẫn được, nên có thể chỉ cần bấm lại."""
+        c = self.c
+        for n in range(1, max(1, tries) + 1):
+            t0 = time.time()
+            res = self._fight(step)
+            if res is not None or not _active(c, self.stop):
+                return res
+            log.info("2K: map %s điểm idx %d không ra trận (lần %d/%d) gói 0x14: %s", c.current_map,
+                     step["idx"], n, tries, dialog_trace(c, t0))
+            if n >= tries or getattr(c.state, "in_battle", False):
+                return None
+            self._set(state="Điểm quái chưa mở — bấm lại %d/%d" % (n + 1, tries))
+            time.sleep(OPEN_GAP if STEP_GAP else 0)
+            if getattr(c.state, "in_battle", False):
+                return None
+            resume = getattr(c, "scene_resume", None)
+            if resume is not None:
+                resume()
+            walk(c, (step.get("path") or [])[-2:], self.stop)
+        return None
+
     def run(self):
         c = self.c
+        self._fresh = False            # tầng này do chính lượt chạy này leo lên (chưa ai đánh điểm nào)
         floors = climb_floors()
         by_scene = {f["scene"]: f for f in floors}
         c.flee_mode = False
@@ -665,6 +703,7 @@ class Climb:
                 if res != "next":
                     why = res
                     break
+                self._fresh = True
                 if c.current_map == EXIT_MAP:
                     why = "xong"
                     break
@@ -695,6 +734,9 @@ class Climb:
         fails = 0
         redo = 0                 # lần đánh lại vì "điểm sau không mở" (không reset khi thắng)
         last_won = None
+        fresh = bool(getattr(self, "_fresh", False))
+        beaten = set()           # idx đã thắng trên tầng này
+        early = 0                # lần quay lại vì chưa đánh đủ mà đã tới cổng
         i = 0
         while i < len(steps):
             if not _active(c, self.stop):
@@ -705,7 +747,10 @@ class Climb:
                 self._set(state="Đi tới trận %d/%d" % (won + 1, fights_total))
                 walk(c, step.get("path"), self.stop)
                 self._set(state="⚔ Đánh trận %d/%d" % (won + 1, fights_total))
-                res = self._fight(step)
+                need = fresh and step["idx"] not in beaten
+                # chỉ điểm ĐẦU của tầng mới thử nhiều lần: nó không mở thì điểm sau cũng vậy
+                tries = OPEN_TRIES if need and not beaten and not any(x["act"] == "fight" for x in steps[:i]) else 1
+                res = self._open_fight(step, tries)
                 if res == "lost":
                     fails += 1
                     self._set(fails=fails, state="Thua trận %d/%d — thử lại %d/%d"
@@ -725,6 +770,7 @@ class Climb:
                     won += 1
                     fails = 0
                     last_won = i
+                    beaten.add(step["idx"])
                     self._set(won=won, fails=0)
                 elif res is None:
                     prev = steps[i - 1] if i > 0 else None
@@ -733,6 +779,7 @@ class Climb:
                         # mà không biết) -> quay lại đánh điểm trước, khỏi đi tới cổng rồi mới biết.
                         redo += 1
                         won = max(0, won - 1)
+                        beaten.discard(prev["idx"])
                         last_won = None
                         self._set(won=won, fails=redo, state="Trận trước chưa qua — đánh lại %d/%d"
                                   % (redo, self.max_fails))
@@ -751,6 +798,13 @@ class Climb:
                 continue
             # gate / npc: sang tầng sau
             to = step.get("to")
+            if fresh and fights_total and not beaten and early < 2:
+                early += 1
+                self.say("2K: %s chưa đánh được trận nào -> quay lại điểm đầu, không ra cổng (%d/2)"
+                         % (floor_label(scene), early))
+                i, last_won = 0, None
+                time.sleep(OPEN_GAP if STEP_GAP else 0)
+                continue
             self._set(state="Lên tầng sau" if to != EXIT_MAP else "Về %s" % scene_name(EXIT_MAP))
             walk(c, step.get("path"), self.stop)
             if c.current_map != scene:
