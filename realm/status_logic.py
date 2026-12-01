@@ -15,6 +15,10 @@ Nguon status: ``state.status_by_kind`` {(row, col): {kind: skill_id}} tu S2C 0x3
 # skill_id -> (loai, ten). loai: chaos | sleep | freeze | lock | soft | poison | debuff
 CC_KIND = {
     10004: ('lock', 'Cây Tinh'),
+    10016: ('miss', 'Nham quái'),
+    10017: ('miss', 'Gọi tiểu trung nham'),
+    10018: ('miss', 'Gọi trung nham'),
+    10019: ('miss', 'Gọi đại nham'),
     10025: ('soft', 'Thổ Băng'),
     10033: ('lock', 'Bộc Cầm'),
     11014: ('freeze', 'Băng Phong'),
@@ -151,7 +155,8 @@ def ally_ladder_rank(is_player, element=None):
 
 
 # Loai khong che dang ton mot luot de giai, theo thu tu uu tien.
-CLEANSE_PRIORITY = ("chaos", "freeze", "lock", "sleep", "poison")
+# "miss" (Nham quái: trượt 50%, ra đòn sau cùng) chỉ đáng giải cho con gây nhiều dame - combat_rules.try_cleanse lọc.
+CLEANSE_PRIORITY = ("chaos", "freeze", "lock", "sleep", "poison", "miss")
 
 # Skill giai cho phe ta: skill_id -> (cac loai giai duoc, so muc tieu: 1 = don, 3 = vung, 6 = ca doi)
 CLEANSE_SKILLS = {
@@ -160,11 +165,11 @@ CLEANSE_SKILLS = {
     14007: ({"sleep"}, 1),                                           # Giai Me
     11015: ({"freeze"}, 1),                                          # Tan Bang
     14014: ({"poison"}, 1),                                          # Giai Doc
-    11012: ({"chaos", "freeze", "lock", "sleep", "poison", "debuff"}, 1),  # Giai Tru
-    20019: ({"chaos", "freeze", "lock", "sleep", "poison", "debuff"}, 1),  # Giai Thoat
-    11025: ({"chaos", "freeze", "lock", "sleep", "poison", "debuff"}, 3),  # Trang Giai
-    11040: ({"chaos", "freeze", "lock", "sleep", "poison", "debuff"}, 3),  # C.Giai Tru
-    11031: ({"chaos", "freeze", "lock", "sleep", "poison", "debuff"}, 6),  # Giai Thuat
+    11012: ({"chaos", "freeze", "lock", "sleep", "poison", "miss", "debuff"}, 1),  # Giai Tru
+    20019: ({"chaos", "freeze", "lock", "sleep", "poison", "miss", "debuff"}, 1),  # Giai Thoat
+    11025: ({"chaos", "freeze", "lock", "sleep", "poison", "miss", "debuff"}, 3),  # Trang Giai
+    11040: ({"chaos", "freeze", "lock", "sleep", "poison", "miss", "debuff"}, 3),  # C.Giai Tru
+    11031: ({"chaos", "freeze", "lock", "sleep", "poison", "miss", "debuff"}, 6),  # Giai Thuat
 }
 
 # Skill pha buff tren nguoi dich: skill_id -> tap buff pha duoc (None = moi buff)
@@ -193,6 +198,21 @@ def _statuses(status_by_kind, pos):
     return [int(s) for s in (status_by_kind.get(pos) or {}).values() if s]
 
 
+HARD_KIND = 1      # ô trạng thái 1 của S:053-001 = mất lượt (capture 29/11: Băng Phong, Cây Tinh, Gọi đại long, Huyền Kích)
+
+
+def _cc_statuses(status_by_kind, pos):
+    """[(loại khống chế, skill)] của 1 ô; skill chưa có trong bảng mà nằm ở ô trạng thái 1 = trói cứng."""
+    out = []
+    for kind, sid in (status_by_kind.get(pos) or {}).items():
+        if not sid:
+            continue
+        k = cc_kind(sid) or ("lock" if kind == HARD_KIND and int(sid) not in BOSS_BUFFS else None)
+        if k:
+            out.append((k, int(sid)))
+    return out
+
+
 def ally_cc(status_by_kind, ally_rows, alive=None):
     """{(row, col): (loai uu tien nhat, skill_id)} cho moi o phe ta dang dinh khong che dang giai."""
     out = {}
@@ -202,8 +222,7 @@ def ally_cc(status_by_kind, ally_rows, alive=None):
         if alive is not None and pos not in alive:
             continue
         best = None
-        for sid in _statuses(status_by_kind, pos):
-            k = cc_kind(sid)
+        for k, sid in _cc_statuses(status_by_kind, pos):
             if k in CLEANSE_PRIORITY:
                 rank = CLEANSE_PRIORITY.index(k)
                 if best is None or rank < best[0]:
@@ -215,7 +234,7 @@ def ally_cc(status_by_kind, ally_rows, alive=None):
 
 def is_hard_locked(status_by_kind, pos):
     """O nay dang bi khoa lenh (khong che cung / hon loan) -> lenh cua o nay luot nay vo dung."""
-    return any(cc_kind(s) in ("chaos", "freeze", "lock", "sleep") for s in _statuses(status_by_kind, pos))
+    return any(k in ("chaos", "freeze", "lock", "sleep") for k, _s in _cc_statuses(status_by_kind or {}, pos))
 
 
 def pick_cleanse(learned, sp, cost_of, victims, priority_rows=(), rank_of=None):
@@ -286,6 +305,18 @@ def avoid_damage_targets(status_by_kind, enemy_rows):
     """O dich dang co Ket Gioi -> khong danh vao (cho giai). Tra set((row, col))."""
     return {pos for pos in status_by_kind or {}
             if pos[0] in enemy_rows and any(x in DAMAGE_AVOID_BUFFS for x in _statuses(status_by_kind, pos))}
+
+
+# Tàng hình: địch không chọn làm mục tiêu chính được (lệnh bị bỏ, mất lượt), chỉ trúng khi đòn lan từ ô kề.
+# Log 30/11 tầng 38 lượt 5-7 và 9: cả đội nhắm vào con Vô Hình, không ra được đòn nào.
+# Phản nhẹ: chỉ dội 30% dame về người đánh, không giết (wiki). Không nhắm thẳng, nhưng để đòn lan trúng được.
+SOFT_REFLECT = frozenset((12024,))
+STEALTH_BUFFS = frozenset((13025, 13005, 13042))
+
+
+def stealth_targets(status_by_kind, enemy_rows):
+    return {pos for pos in (status_by_kind or {})
+            if pos[0] in enemy_rows and any(x in STEALTH_BUFFS for x in _statuses(status_by_kind, pos))}
 
 
 def reflect_targets(status_by_kind, enemy_rows):

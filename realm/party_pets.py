@@ -77,6 +77,7 @@ def _try_cleanse(client, combat, row, col, skills, sp):
     from . import status_logic as sl
     st = client.state
     victims = sl.ally_cc(getattr(st, "status_by_kind", None) or {}, getattr(st, "ally_rows", (2, 3)))
+    victims = {p: v for p, v in victims.items() if v[0] != "miss"}      # Nham quái: để nhân vật lo
     if not victims:
         return None
     pick = sl.pick_cleanse(skills, sp, combat._skill_cost, victims,
@@ -158,7 +159,8 @@ def decide(client, combat, row, col, unit, skill_pref=None):
     pos = combat._lowest_hp_enemy(st, cols)
     if pos is None:
         pos = enemy[0]
-    return combat.Decision(row, col, pos % 10, sk, b=pos // 10)
+    d = combat.Decision(row, col, pos % 10, sk, b=pos // 10)
+    return combat_rules.spread(combat, st, d, cols, bytes(getattr(unit, "role_id", b"") or b"").hex())
 
 
 def patch_client(cls) -> None:
@@ -167,6 +169,10 @@ def patch_client(cls) -> None:
     orig = cls._make_decisions
 
     def _make_decisions(self, expected_key=None, available_snapshot=None):
+        try:
+            _log_turn(self)
+        except Exception:
+            pass
         r = orig(self, expected_key, available_snapshot)
         try:
             _send_extras(self, expected_key)
@@ -175,7 +181,67 @@ def patch_client(cls) -> None:
         return r
 
     cls._make_decisions = _make_decisions
+    if hasattr(cls, "_prepare_tracker_turn"):
+        orig_prep = cls._prepare_tracker_turn
+
+        def _prepare_tracker_turn(self):
+            key = self._combat_turn_key()
+            if getattr(self, "_realm_noopt_key", None) == key and not _main_alive(self):
+                return None                # lượt này nhân vật + pet đều chết: khỏi tính lại (log lặp 13 lần/lượt)
+            r = orig_prep(self)
+            try:
+                _arm_extras_only(self, key)
+            except Exception as exc:
+                log.warning("[%s] hẹn lệnh võ tướng phụ lỗi: %s", getattr(self, "_label", ""), exc)
+            return r
+
+        cls._prepare_tracker_turn = _prepare_tracker_turn
     cls._realm_party_pets_patched = True
+
+
+def _log_turn(client):
+    """Mỗi lượt 1 dòng (40 NPC / Nhị Kiều): địch còn gì, phe ta ai bị khống chế - để xem log biết vì sao thua."""
+    st, tr = client.state, client.battle_tracker
+    key = client._combat_turn_key()
+    if getattr(st, "realm_mode", None) not in ("npc40", "nhi_kieu") or getattr(client, "_realm_logged_turn", None) == key:
+        return
+    client._realm_logged_turn = key
+    from . import status_logic as sl
+    sbk = getattr(st, "status_by_kind", None) or {}
+    units = sorted((getattr(tr, "units", None) or {}).items())
+    from . import npc_danger
+    foe = ["%d%d:%s(%d/%d)" % (r, c, "/".join(str(t) for t in npc_danger.enemy_tids(st, r * 10 + c)) or "?", u.hp, u.hp_max) for (r, c), u in units
+           if r in st.enemy_rows and u.hp > 0]
+    own = ["%d%d:%d/%d%s" % (r, c, u.hp, u.hp_max, " KHOÁ" if sl.is_hard_locked(sbk, (r, c)) else "")
+           for (r, c), u in units if r in st.ally_rows]
+    buff = ["%d%d:%s" % (p[0], p[1], "+".join(sl.skill_label(s) for s in v.values() if s))
+            for p, v in sorted(sbk.items()) if p[0] in st.enemy_rows and any(v.values())]
+    log.info("[%s] TRẬN g=%d t=%d | địch %s | buff địch %s | ta %s", client._label, key[0], key[1],
+             " ".join(foe), " ".join(buff) or "-", " ".join(own))
+
+
+def _main_alive(client):
+    """Nhân vật hoặc pet đi theo của mình còn sống trong trận."""
+    st, tr = getattr(client, "state", None), getattr(client, "battle_tracker", None)
+    units = getattr(tr, "units", None) or {}
+    at = getattr(st, "my_atype", None)
+    return any(getattr(units.get((row, at)), "alive", False) for row in getattr(st, "ally_rows", (2, 3)))
+
+
+EXTRAS_DELAY = 0.4
+
+
+def _arm_extras_only(client, key):
+    """Nhân vật + pet chết hết thì ts_bot không hẹn ra lệnh nữa -> võ tướng phụ còn sống (hoặc vừa được
+    hồi sinh) đứng chờ hết 90 giây mỗi lượt (log 30/11 tầng 38 lượt 6: ô (3,0)). Tự hẹn lệnh cho chúng."""
+    if not getattr(client, "auto_combat", False) or not getattr(client.battle_tracker, "active", False):
+        return
+    if not key[1] or _main_alive(client):
+        return
+    client._realm_noopt_key = key
+    worker = getattr(client, "_turn_worker", None)
+    if worker is not None and own_extra_units(client):
+        worker.schedule(EXTRAS_DELAY, lambda: _send_extras(client, key))
 
 
 def _send_extras(client, expected_key):

@@ -429,9 +429,47 @@ def patch_battle_tracker(tracker_cls) -> None:
             offset = cursor
         return units
 
+    # Hết trận server cho từng ô RỜI sân (S:011-001) quanh gói kết trận -> ``units`` trống trước khi kịp hồi
+    # máu. Giữ lại unit đã rời (role_id -> unit) để party_heal còn biết HP võ tướng phụ (log 30/11 tầng
+    # 38: không có dòng "Hồi võ tướng phụ" nào, 3/4 con vào trận sau với 1 HP rồi chết ngay lượt 1).
+    orig_exit, orig_create = getattr(tracker_cls, "_exit", None), getattr(tracker_cls, "_create", None)
+    if orig_exit is not None and orig_create is not None:
+        def _create(self, data):
+            events = orig_create(self, data)
+            if events:
+                self._realm_gone = {}
+            return events
+
+        def _exit(self, data):
+            unit = self.units.get(tuple(data)) if len(data) == 2 else None
+            events = orig_exit(self, data)
+            if events and unit is not None:
+                self.__dict__.setdefault("_realm_gone", {})[bytes(unit.role_id)] = unit
+            return events
+
+        tracker_cls._create, tracker_cls._exit = _create, _exit
+
+    # Học dame thật của từng unit phe ta (chia mục tiêu: combat_rules.spread)
+    orig_apply = getattr(tracker_cls, "apply", None)
+    if orig_apply is not None:
+        def apply(self, opcode, body):
+            events = orig_apply(self, opcode, body)
+            if opcode == 0x32 and events:
+                try:
+                    from . import combat_rules
+                    combat_rules.note_actions(self, events)
+                except Exception:
+                    pass
+            return events
+
+        tracker_cls.apply = apply
+
     tracker_cls._parse_name = staticmethod(_parse_name)
     tracker_cls._parse_roles = classmethod(_parse_roles)
     tracker_cls._realm_roles_patched = True
+
+
+TURN_SETTLE = 0.35        # giây chờ đọc hết 053-001 + 051-001 đầu lượt trước khi ra lệnh
 
 
 def patch_turn_order(cls) -> None:
@@ -440,10 +478,27 @@ def patch_turn_order(cls) -> None:
     TS Realm gửi ``053-001`` (lệnh được phép) TRƯỚC ``052-001`` (bắt đầu lượt):
     ``053-001 x3, 073-004, 052-001, 051-001`` (capture 26/11 + log trận 14:42). ts_bot nhận 053-001
     ở lượt cũ -> tính lệnh, rồi 052-001 tăng lượt -> tính lại; lần sau pet tưởng hết quái và bỏ
-    lệnh, server phải chờ hết giờ lượt (~90s). Giữ 053-001 lại tới khi có 052-001 rồi mới chuyển."""
+    lệnh, server phải chờ hết giờ lượt (~90s). Giữ 053-001 lại tới khi có 052-001 rồi mới chuyển.
+
+    052-001 tới là ts_bot hẹn ra lệnh NGAY (submit_delay 0) trong khi 053-001 của 10-20 ô (ai đang bị khống
+    chế, địch nào đang phản dame) và 051-001 (HP thật) còn chưa đọc xong -> giải / đánh theo trạng thái
+    lượt trước (log 30/11 tầng 38 lượt 2: nhân vật bị đóng băng mà lại đi giải cho pet). Chờ đọc xong rồi
+    mới tính lệnh (``TURN_SETTLE`` giây)."""
     if getattr(cls, "_realm_order_patched", False):
         return
     orig = cls._dispatch
+
+    def _rearm(self):
+        """Tính lại lệnh lượt này (chưa gửi) bằng trạng thái / HP vừa nhận."""
+        prep = getattr(self, "_prepare_tracker_turn", None)
+        key = getattr(self, "_combat_turn_key", None)
+        if prep is None or key is None or not getattr(self, "auto_combat", False):
+            return
+        if getattr(self, "_acted_turn", False) or not getattr(getattr(self, "battle_tracker", None), "active", False):
+            return
+        if not key()[1] or getattr(self, "_realm_order_key", None) != key():
+            return
+        prep()
 
     def _flush(self):
         pending = self.__dict__.pop("_realm_pending_35", None)
@@ -457,13 +512,22 @@ def patch_turn_order(cls) -> None:
         pending = self.__dict__.get("_realm_pending_35")
         if pending and opcode == 0x49:
             return orig(self, opcode, pkt)       # 073-004 nằm giữa, không liên quan thứ tự
-        if pending and opcode == 0x34:
-            orig(self, opcode, pkt)
-            _flush(self)
-            return
+        if opcode == 0x34:
+            if getattr(self, "submit_delay", TURN_SETTLE) < TURN_SETTLE:
+                self.submit_delay = TURN_SETTLE
+            r = orig(self, opcode, pkt)
+            key = getattr(self, "_combat_turn_key", None)
+            self._realm_order_key = key() if key is not None else None
+            if pending:
+                _flush(self)
+                _rearm(self)
+            return r
         if pending:
             _flush(self)
-        return orig(self, opcode, pkt)
+        r = orig(self, opcode, pkt)
+        if opcode == 0x33 and len(pkt) >= 9 and pkt[7:9] == b"\x01\x00":
+            _rearm(self)
+        return r
 
     cls._dispatch = _dispatch
     cls._realm_order_patched = True

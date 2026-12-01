@@ -20,6 +20,7 @@ import time
 log = logging.getLogger("bot")
 
 MAX_RETRY = 3
+MAX_BATTLE_WAITS = 10  # trận vẫn chạy thì chờ tối đa chừng ấy lần 180 giây
 AFTER_END = 1.0      # giây chờ sau khi hết trận (nhận thưởng) rồi mới mở NPC lại
 
 
@@ -30,8 +31,21 @@ def _battles(client):
 
 def _wait_end(client, npc40, prompt_seq, battles, stop_event, sleep_fn, poll_interval):
     """Chờ hết trận: "prompt" (hộp thoại đánh tiếp như ts_bot), "end" (trận đã kết thúc mà không có
-    hộp thoại - TS Realm), None = hết thời gian / dừng."""
-    for _ in range(int(getattr(npc40, "CHECK_CHO_PROMPT", 450))):
+    hộp thoại - TS Realm), None = hết thời gian / dừng.
+
+    Giờ chờ chỉ tính khi trận KHÔNG có gì mới: trận tầng cao 7-8 lượt dài hơn 180 giây, trước đây bot báo
+    "trận bị kẹt" rồi mở lại NPC giữa trận (log 30/11 19:36, lượt 6 tầng 38)."""
+    idle, total, last = 0, 0, None
+    limit = int(getattr(npc40, "CHECK_CHO_PROMPT", 450))
+    while idle < limit and total < limit * MAX_BATTLE_WAITS:
+        total += 1
+        tr = getattr(client, "battle_tracker", None)
+        now = (getattr(tr, "generation", 0), getattr(tr, "revision", 0)) if tr is not None else None
+        if now != last and getattr(tr, "active", False):
+            idle = 0
+        else:
+            idle += 1
+        last = now
         if not (client.running and not stop_event.is_set()):
             return None
         if client._npc40_prompt_seq > prompt_seq:
@@ -85,6 +99,12 @@ def run_loop(client, point, stop_event, on_loss, before_repeat=None, window_open
     sleep_fn(3.0)
     if not active():
         return "dừng"
+    if before_repeat is not None:
+        # Trận đầu cũng phải hồi đầy: log 30/11 19:31 vào tầng 38 với nhân vật + pet 1 HP -> thua ngay.
+        try:
+            before_repeat()
+        except Exception as exc:
+            log.warning("[%s] 40NPC: lỗi hồi phục trước trận đầu: %s", lbl, exc)
     client.rearm_ready()
 
     prompt_seq = client._npc40_prompt_seq
@@ -196,10 +216,12 @@ def run_loop(client, point, stop_event, on_loss, before_repeat=None, window_open
 
 def start(client, point, on_loss, before_repeat, window_open, max_consec_losses):
     """Chạy ``run_loop`` trong thread riêng, dùng cờ dừng ``client._npc40_stop`` như ts_bot."""
-    stop = getattr(client, "_npc40_stop", None)
-    if stop is None:
-        stop = client._npc40_stop = threading.Event()
-    stop.clear()
+    # Mỗi lượt một cờ dừng RIÊNG. Dùng lại cờ cũ rồi clear() thì vòng trước (bấm Dừng lúc đang đi bộ nên
+    # chưa thoát) sống dậy -> 2 vòng chạy song song, hồi máu 2 lần (log 30/11 19:54-19:59).
+    old = getattr(client, "_npc40_stop", None)
+    if old is not None:
+        old.set()
+    stop = client._npc40_stop = threading.Event()
     client._npc40_started = True
     client._npc40_prompt_pending = False
     client._npc40_prompt_pending_at = 0.0
@@ -214,7 +236,8 @@ def start(client, point, on_loss, before_repeat, window_open, max_consec_losses)
             log.exception("[%s] 40NPC: vòng lặp lỗi: %s", getattr(client, "_label", "?"), exc)
             result["why"] = "lỗi: %s" % exc
         finally:
-            client._npc40_started = False
+            if client._npc40_stop is stop:          # vòng cũ thoát muộn không được tắt cờ của vòng mới
+                client._npc40_started = False
 
     t = threading.Thread(target=_chay, daemon=True, name="realm-npc40")
     client._npc40_thread = t

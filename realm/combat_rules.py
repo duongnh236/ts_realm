@@ -12,7 +12,9 @@ Theo Battle AI của TS Manager (APK + bản PC):
 """
 from __future__ import annotations
 
+import json
 import logging
+import os
 import threading
 
 from . import npc_danger
@@ -61,6 +63,14 @@ RULES = {"cleanse": True, "dispel": True, "dispel_mode": "worthy", "avoid_barrie
          # cùng mức thì con ít máu. danger_min_tier: 1 = cả skill đánh toàn phe, 2 = khống chế mềm /
          # Kết Giới trở lên, 3 = chỉ phản dame + khống chế cứng diện rộng.
          "danger_first": True, "danger_min_tier": 1,
+         # Con địch còn rất ít máu (<= finish_hp, hoặc <= finish_ratio máu tối đa) -> kết liễu trước cả con
+         # nguy hiểm (log 30/11 tầng 38: Ngô Cương còn 183/10359 HP sống suốt 7 lượt, trói liên tục).
+         "finish_first": True, "finish_hp": 1500, "finish_ratio": 0.12,
+         # Chia dame: mục tiêu đã có đủ người đánh để chết trong lượt này thì người sau đánh con khác.
+         "spread_damage": True,
+         # Địch còn >= anti_cc_min con biết khống chế: nhân vật có Linh Kính + skill giải/hồi sinh tự soi
+         # Linh Kính lên mình trước (khống chế bị dội về người tung), để còn người đi giải.
+         "anti_cc_mirror": True, "anti_cc_min": 2,
          # Chế độ (ngoài boss) mà bước đánh tự động chọn skill theo dame wiki (auto_attack) thay cho ts_bot.
          # Skill đánh chọn trong app vẫn được ưu tiên. Thêm chế độ phó bản tuần vào đây khi có.
          "damage_modes": ["npc40", "nhi_kieu"],
@@ -100,6 +110,248 @@ def _owner(combat, state, unit, tag):
 def _group(state):
     g = getattr(state, "party_idx", None)
     return state.label if g is None else g
+
+
+def _unit_pos(combat, state, unit):
+    row = combat._hang_cua(state, unit) if hasattr(combat, "_hang_cua") else (
+        getattr(state, "char_row", 3) if unit == combat.config.UNIT_CHAR else 2)
+    return row, state.my_atype
+
+
+def self_locked(combat, state, unit):
+    """Ô của mình đang bị khống chế cứng -> server bỏ lệnh lượt này (không có ACK)."""
+    return sl.is_hard_locked(getattr(state, "status_by_kind", None) or {}, _unit_pos(combat, state, unit))
+
+
+_support_ids = set()     # role_id (hex) của unit phe ta có skill giải / hồi sinh -> được giải khống chế trước
+
+
+def _role_of(state, pos):
+    return str(getattr((getattr(state, "allies", None) or {}).get(pos), "name", "") or "")
+
+
+def note_support(combat, state, unit, skills):
+    role = _role_of(state, _unit_pos(combat, state, unit))
+    if role and (any(s in sl.CLEANSE_SKILLS for s in skills or ()) or _revive_skill(combat, skills) is not None):
+        _support_ids.add(role)
+
+
+# ---- chia dame theo mục tiêu ----
+_dmg_seen = {}        # role_id hex -> dame 1 mục tiêu gần đây (trung bình trượt)
+_reserved = {}        # (nhóm, thế hệ, lượt) -> {ô địch: dame đã hẹn}
+DMG_UNKNOWN = 3000    # chưa thấy unit này đánh bao giờ
+
+
+_team_dmg = {}        # role_id hex -> tổng dame 1 lượt gần đây (mọi mục tiêu), để chọn ai đáng hồi sinh
+
+# Hệ: 1 Địa, 2 Thủy, 3 Hỏa, 4 Phong. Địa khắc Thủy, Thủy khắc Hỏa, Hỏa khắc Phong, Phong khắc Địa.
+BEATS = {1: 2, 2: 3, 3: 4, 4: 1}
+
+
+def element_factor(src, dst):
+    """Hệ số dame theo hệ, ước từ trận tầng 38 (Phần Dã hệ Hỏa: Phong 3484, Hỏa 2502, Thủy 1254)."""
+    if BEATS.get(src) == dst:
+        return 1.25
+    if BEATS.get(dst) == src:
+        return 0.65
+    return 1.0
+
+
+def skill_element(sid):
+    try:
+        e = int(sid) // 1000
+    except (TypeError, ValueError):
+        return 0
+    return e - 9 if 10 <= e <= 13 else 0       # 10xxx Địa, 11xxx Thủy, 12xxx Hỏa, 13xxx Phong
+
+
+def _learn_path():
+    try:
+        from train_bot import _appdir
+        return os.path.join(_appdir.app_dir(), "battle_learn.json")
+    except Exception:
+        return None
+
+
+def load_learned():
+    path = _learn_path()
+    if path and os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                db = json.load(f)
+            _dmg_seen.update(db.get("dmg") or {})
+            _team_dmg.update(db.get("team") or {})
+        except (OSError, ValueError):
+            pass
+
+
+def save_learned():
+    """Nhớ dame từng unit ra file (cuối mỗi trận) để trận đầu lần chạy sau đã biết chia mục tiêu."""
+    path = _learn_path()
+    if not path:
+        return
+    with _lock:
+        db = {"dmg": {k: round(v) for k, v in _dmg_seen.items()},
+              "team": {k: round(v) for k, v in _team_dmg.items()}}
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(db, f)
+    except OSError:
+        pass
+
+
+def note_damage(role, dmg):
+    if role and dmg > 0:
+        with _lock:
+            old = _dmg_seen.get(role)
+            _dmg_seen[role] = dmg if old is None else 0.5 * old + 0.5 * dmg
+
+
+def note_actions(tracker, events):
+    """Học dame của từng unit phe ta từ S:050-001 (gọi sau mỗi ``tracker.apply``); dame 1 mục tiêu quy về
+    cùng hệ."""
+    units = getattr(tracker, "units", None) or {}
+    total = {}
+    for e in events or ():
+        if getattr(e, "kind", None) != "action" or not e.source or not e.position:
+            continue
+        if e.source[0] not in (2, 3) or e.position[0] not in (0, 1):
+            continue
+        u, v = units.get(tuple(e.source)), units.get(tuple(e.position))
+        payload = e.payload
+        loss = sum(-c[1] for c in (payload[3] if len(payload) > 3 else ()) if c[0] == 25 and c[1] < 0)
+        if u is not None and loss:
+            role = bytes(u.role_id).hex()
+            note_damage(role, loss / element_factor(skill_element(e.skill_id), getattr(v, "element", 0)))
+            total[role] = total.get(role, 0) + loss
+    for role, dmg in total.items():
+        with _lock:
+            _team_dmg[role] = max(dmg, 0.7 * _team_dmg.get(role, 0))
+
+
+THREAT = {0: 1.0, 1: 2.0, 2: 3.5, 3: 5.0}     # mức nguy hiểm -> giá trị khi hạ được con đó
+
+
+def _area(sid, p):
+    """Các ô trúng khi nhắm ô ``p`` (hàng*10+cột): 3 mục tiêu = cột trái/phải cùng hàng (khớp gói 30/11 của
+    Cường Chấn Điện, Địa Nha Tùng Sinh), 5 cùng hàng = cả hàng, 10 = toàn đội."""
+    n = skill_power.targets(sid)
+    row = p // 10
+    if n >= 10:
+        return [r * 10 + c for r in (0, 1) for c in range(5)]
+    if n == 5:
+        return [row * 10 + c for c in range(5)]
+    if n == 3:
+        return [row * 10 + c for c in (p % 10 - 1, p % 10, p % 10 + 1) if 0 <= c <= 4]
+    return [p]
+
+
+def _target_value(state, sid, p, hp, dmg, booked):
+    """Giá trị nhắm ô ``p``: tổng (mức nguy hiểm x phần máu còn lại mà đòn này lấy được); đòn hạ được hẳn
+    con đó thì thêm nửa giá trị."""
+    units = getattr(getattr(state, "tracker", None), "units", None) or {}
+    src = skill_element(sid)
+    out = 0.0
+    for q in _area(sid, p):
+        left = hp.get(q, 0) - booked.get(q, 0)
+        if hp.get(q, 0) <= 0 or left <= 0:
+            continue
+        u = units.get((q // 10, q % 10))
+        est = dmg * element_factor(src, getattr(u, "element", 0))
+        worth = THREAT.get(npc_danger.danger_of(state, q), 1.0)
+        out += worth * (min(1.0, est / left) + (0.5 if est >= left else 0.0))
+    return out
+
+
+def spread(combat, state, d, offered, role):
+    """Chọn lại mục tiêu cho đòn đánh: con nào hạ / gần hạ được mà nguy hiểm nhất (tính cả hệ khắc và dame đồng
+    đội đã hẹn lượt này). Giữ nguyên skill. Ghi dame đã hẹn để tab khác biết."""
+    if d is None or not RULES.get("spread_damage", True) or not hasattr(combat, "_col_reachable"):
+        return d
+    if getattr(state, "realm_mode", None) not in tuple(RULES.get("damage_modes") or ()):
+        return d
+    sid = getattr(d, "skill", None)
+    if getattr(d, "b", None) not in getattr(state, "enemy_rows", (0, 1)) or not isinstance(sid, int):
+        return d
+    if tuple(getattr(state, "enemy_rows", (0, 1))) != (0, 1):
+        return d                          # loạn đấu đứng phe kia: để nguyên
+    normal = getattr(combat.config, "SKILL_NORMAL", 10000)
+    if sid != normal and not combat._is_attack(sid):
+        return d
+    hp = {p: h for p, h in (getattr(state, "enemy_hp", None) or {}).items() if h > 0}
+    pos = d.b * 10 + d.target
+    if pos not in hp:
+        return d
+    dmg = float(_dmg_seen.get(role) or DMG_UNKNOWN)
+    key = (_group(state),) + _fight_key(state)
+    off, avoid, hidden = set(offered or ()), avoided(state), stealthed(state)
+    if hidden and all((p // 10, p % 10) in hidden for p in hp):
+        log.info("[%s] địch còn lại đều tàng hình -> phòng thủ chờ hiện", getattr(state, "label", ""))
+        return combat.Decision(d.unit, d.atype, d.atype, getattr(combat.config, "SKILL_DEFEND", 17001), b=d.unit)
+    with _lock:
+        for k in [k for k in _reserved if k[0] == key[0] and k != key]:
+            _reserved.pop(k, None)
+        booked = _reserved.setdefault(key, {})
+        hard = avoid - soft_reflect(state)
+        cand = [p for p in hp if (p // 10, p % 10) not in hidden and (p // 10, p % 10) not in avoid
+                and not any((q // 10, q % 10) in hard for q in _area(sid, p) if q in hp)
+                and (not off or combat._col_reachable(p % 10, off))]
+        if not cand:            # chỉ còn con phản dame / Kết Giới là thấy được: giữ mục tiêu, miễn không tàng hình
+            cand = [p for p in hp if (p // 10, p % 10) not in hidden and p == pos]
+        best = max(cand, key=lambda p: (round(_target_value(state, sid, p, hp, dmg, booked), 4), p == pos, -p),
+                   default=None)
+        if best is not None and best != pos and _target_value(state, sid, best, hp, dmg, booked) > 0:
+            log.info("[%s] đổi mục tiêu ô %d -> %d (skill %s)", getattr(state, "label", ""), pos, best, sid)
+            pos = best
+            d = combat.Decision(d.unit, d.atype, pos % 10, sid, b=pos // 10)
+        units = getattr(getattr(state, "tracker", None), "units", None) or {}
+        for q in _area(sid, pos):
+            if q in hp:
+                u = units.get((q // 10, q % 10))
+                booked[q] = booked.get(q, 0) + dmg * element_factor(skill_element(sid), getattr(u, "element", 0))
+    return d
+
+
+def _finishable(state, pos, hp):
+    if not RULES.get("finish_first", True) or hp <= 0:
+        return False
+    if hp <= float(RULES.get("finish_hp", 1500)):
+        return True
+    u = (getattr(getattr(state, "tracker", None), "units", None) or {}).get((pos // 10, pos % 10))
+    mx = int(getattr(u, "hp_max", 0) or 0)
+    return bool(mx) and hp <= mx * float(RULES.get("finish_ratio", 0.12))
+
+
+MIRROR_SKILLS = (10040, 10026)      # Thuẫn Thổ Linh Kính, Linh Kính
+
+
+def try_mirror(combat, state, unit, skills, stat):
+    """Địch nhiều con khống chế: nhân vật hỗ trợ (có skill giải / hồi sinh) soi Linh Kính lên chính mình."""
+    if not RULES.get("anti_cc_mirror", True) or unit != combat.config.UNIT_CHAR or _dead(stat):
+        return None
+    if getattr(state, "realm_mode", None) not in tuple(RULES.get("damage_modes") or ()):
+        return None
+    sk = next((s for s in MIRROR_SKILLS if s in (skills or ()) and stat.sp >= combat._skill_cost(s)), None)
+    if sk is None or not (any(s in sl.CLEANSE_SKILLS for s in skills) or _revive_skill(combat, skills) is not None):
+        return None
+    casters = [p for p, hp in (getattr(state, "enemy_hp", None) or {}).items()
+               if hp > 0 and npc_danger.is_cc_caster(state, p)
+               and not sl.is_hard_locked(getattr(state, "status_by_kind", None) or {}, (p // 10, p % 10))]
+    if len(casters) < int(RULES.get("anti_cc_min", 2)):
+        return None
+    pos = _unit_pos(combat, state, unit)
+    on = (getattr(state, "status_by_kind", None) or {}).get(pos) or {}
+    if any(int(s) in npc_danger.REFLECT_CC for s in on.values()):
+        return None
+    gen, turn = _fight_key(state)
+    ck = (_group(state), "mirror", pos[0], pos[1], gen)
+    with _lock:
+        last = _buff_cast.get(ck)
+        if last is not None and 0 <= turn - last[1] < 2:      # vừa soi lượt trước, server chưa báo trạng thái
+            return None
+        _buff_cast[ck] = (gen, turn)
+    log.info("[%s] địch còn %d con biết khống chế -> soi Linh Kính lên mình", state.label, len(casters))
+    return combat.Decision(unit, state.my_atype, pos[1], sk, b=pos[0])
 
 
 def _dead(stat):
@@ -154,18 +406,29 @@ def try_cleanse(combat, state, unit, skills, stat, options):
         return None
     char_row = getattr(state, "char_row", 3)
     allies = getattr(state, "allies", None) or {}
+    victims = {p: v for p, v in victims.items()
+               if v[0] != "miss" or _team_dmg.get(_role_of(state, p), 0) >= float(RULES.get("cleanse_miss_dmg", 8000))}
+    if not victims:
+        return None
 
     def rank_of(pos):
+        # người có skill giải / hồi sinh trước, rồi nhân vật khác, rồi tướng nhiều máu
         u = allies.get(pos)
-        return sl.ally_ladder_rank(pos[0] == char_row, getattr(u, "element", None))
+        if str(getattr(u, "name", "") or "") in _support_ids:
+            return -1
+        r = sl.ally_ladder_rank(pos[0] == char_row, getattr(u, "element", None))
+        return r if pos[0] == char_row else r + 1 - min(int(getattr(u, "hp_max", 0) or 0), 999999) / 1e6
 
-    pick = sl.pick_cleanse(skills, stat.sp, combat._skill_cost, victims, rank_of=rank_of)
-    if pick is None:
-        return None
-    skill, (row, col) = pick
-    if not combat._claim_target(state, "cleanse", (row, col), _owner(combat, state, unit, "cleanse"),
+    victims = dict(victims)
+    while True:
+        pick = sl.pick_cleanse(skills, stat.sp, combat._skill_cost, victims, rank_of=rank_of)
+        if pick is None:
+            return None
+        skill, (row, col) = pick
+        if combat._claim_target(state, "cleanse", (row, col), _owner(combat, state, unit, "cleanse"),
                                 _claims, _lock, _group(state)):
-        return None
+            break
+        victims.pop((row, col))          # đồng đội khác đã nhận giải ô này -> giải ô kế tiếp
     kind, sid = victims[(row, col)]
     log.info("[%s] giải khống chế: ô %d/%d dính %s (%s) -> %s", state.label, row, col,
              sl.skill_label(sid), kind, CLEANSE_NAMES.get(skill, skill))
@@ -329,6 +592,15 @@ def danger_target(combat, state, offered, pos):
     cand = [(p, hp) for p, hp in (getattr(state, "enemy_hp", None) or {}).items()
             if hp > 0 and (combat._row(p), combat._col(p)) not in avoid
             and combat._col_reachable(combat._col(p), off)]
+    hidden = stealthed(state)
+    seen = [c for c in cand if (c[0] // 10, c[0] % 10) not in hidden]
+    if seen:
+        cand = seen
+        if (pos // 10, pos % 10) in hidden:
+            pos = min(seen, key=lambda x: x[1])[0]
+    dying = [(p, hp) for p, hp in cand if _finishable(state, p, hp)]
+    if dying and getattr(state, "realm_mode", None) in tuple(RULES.get("damage_modes") or ()):
+        return min(dying, key=lambda x: (-npc_danger.danger_of(state, x[0]), x[1]))[0]
     new = npc_danger.pick(state, cand, int(RULES.get("danger_min_tier", 1)))
     if new is None or new == pos:
         return pos
@@ -405,8 +677,14 @@ def tsm_decide(combat, state, unit, skills, stat, options, tag, spam, fire_min, 
     hồi SP party -> đánh (tránh con có Kết Giới, ưu tiên con ít máu)."""
     if attack is None:
         def attack():
-            return combat._combat_attack(state, unit, skills, stat, options, spam, fire_min)
+            d = combat._combat_attack(state, unit, skills, stat, options, spam, fire_min)
+            return spread(combat, state, d, combat._offered_targets(options, state.my_atype),
+                          _role_of(state, _unit_pos(combat, state, unit)))
     if getattr(stat, "hp_max", 0) > 0 and getattr(stat, "hp", 0) <= 0:
+        return combat._combat_attack(state, unit, skills, stat, options, spam, fire_min)
+    note_support(combat, state, unit, skills)
+    if self_locked(combat, state, unit):
+        # Đang bị khoá lệnh: không giữ chỗ hồi sinh / giải của đồng đội khác, lệnh này server cũng bỏ.
         return combat._combat_attack(state, unit, skills, stat, options, spam, fire_min)
     no_heal = "heal" in skip or getattr(state, "realm_mode", None) in tuple(RULES.get("skip_heal_modes") or ())
     heal = (lambda: None) if no_heal else (lambda: _party_heal(combat, state, unit, skills, stat, tag))
@@ -444,6 +722,7 @@ def tsm_decide(combat, state, unit, skills, stat, options, tag, spam, fire_min, 
         revive,
         heal,
         lambda: try_cleanse(combat, state, unit, skills, stat, options),
+        lambda: try_mirror(combat, state, unit, skills, stat),
         damage_first,
         lambda: combat._try_protect(state, unit, skills, stat) if _guard_first(state, stat) else None,
         lambda: combat._try_cc(state, unit, skills, stat, options, "high"),
@@ -539,6 +818,22 @@ def avoided(state):
                                    getattr(state, "enemy_rows", (0, 1)))
 
 
+def soft_reflect(state):
+    """Ô địch chỉ mang buff phản nhẹ (Hỏa Hộ Thân 30%): không nhắm thẳng nhưng đòn lan trúng không sao."""
+    sbk = getattr(state, "status_by_kind", None) or {}
+    out = set()
+    for pos in avoided(state):
+        bad = {s for s in sl._statuses(sbk, pos) if s in sl.DAMAGE_AVOID_BUFFS}
+        if bad and bad <= sl.SOFT_REFLECT:
+            out.add(pos)
+    return out
+
+
+def stealthed(state):
+    """Các ô địch đang tàng hình (không chọn làm mục tiêu chính được)."""
+    return sl.stealth_targets(getattr(state, "status_by_kind", None) or {}, getattr(state, "enemy_rows", (0, 1)))
+
+
 def attackable(combat, state, offered):
     """Còn con địch sống, đánh tới được mà KHÔNG mang buff phản dame / Kết Giới."""
     avoid = avoided(state)
@@ -553,7 +848,7 @@ def attackable(combat, state, offered):
 
 def reflect_alive(combat, state):
     """Có con địch còn sống đang phản dame / Kết Giới -> chỉ đánh skill 1 mục tiêu (skill lan sẽ trúng nó)."""
-    avoid = avoided(state)
+    avoid = avoided(state) - soft_reflect(state)
     return any(hp > 0 and (p // 10, p % 10) in avoid
                for p, hp in (getattr(state, "enemy_hp", None) or {}).items())
 
@@ -649,6 +944,7 @@ def install(combat, rules: dict = None):
     if _installed:
         return
     _installed = True
+    load_learned()
     orig_char, orig_pet, orig_protect = combat.decide_char, combat.decide_pet, combat._try_protect
     orig_low, orig_pos = combat._lowest_hp_enemy, combat._enemy_target_pos
     orig_rules, orig_attack = getattr(combat, "_battle_rules", None), getattr(combat, "_combat_attack", None)
@@ -744,5 +1040,31 @@ def install(combat, rules: dict = None):
 
     combat.decide_char, combat.decide_pet, combat._try_protect = decide_char, decide_pet, _try_protect
     combat._lowest_hp_enemy, combat._enemy_target_pos = _lowest_hp_enemy, _enemy_target_pos
+    orig_dead_key = getattr(combat, "_dead_target_sort_key", None)
+    if orig_dead_key is not None:
+        def _dead_target_sort_key(state, party_idx, target):
+            """40 NPC / Nhị Kiều: hồi sinh con gây nhiều dame trước (log 30/11: cứu con chỉ đánh thường vì nó
+            nhiều máu nhất, bỏ Bàng Thống 17k dame / lượt)."""
+            key = tuple(orig_dead_key(state, party_idx, target))
+            if not _use_tsm(state) or getattr(state, "realm_mode", None) not in tuple(RULES.get("damage_modes") or ()):
+                return key
+            dmg = _team_dmg.get(_role_of(state, (target[0], target[1])), 0)
+            return key[:1] + (-round(dmg, -3),) + key[1:]
+        combat._dead_target_sort_key = _dead_target_sort_key
+    orig_rev = getattr(combat, "_revive_decision_for_skill", None)
+    if orig_rev is not None:
+        def _revive_decision_for_skill(state, unit, stat, rev):
+            """Con bị đánh bay (S:053-003) không hồi sinh được: bỏ khỏi danh sách (log 30/11 tầng 40 phí 2 lượt)."""
+            gone = {pos for pos, u in (getattr(getattr(state, "tracker", None), "units", None) or {}).items()
+                    if getattr(u, "state", "") == "flyout"}
+            if not gone:
+                return orig_rev(state, unit, stat, rev)
+            real = state.dead_allies
+            state.dead_allies = lambda: [x for x in real() if (x[0], x[1]) not in gone]
+            try:
+                return orig_rev(state, unit, stat, rev)
+            finally:
+                state.__dict__.pop("dead_allies", None)
+        combat._revive_decision_for_skill = _revive_decision_for_skill
     if orig_rules is not None and orig_attack is not None:
         combat._battle_rules, combat._combat_attack = _battle_rules, _combat_attack

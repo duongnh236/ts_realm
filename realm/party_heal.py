@@ -11,12 +11,15 @@ giống pet đi theo dùng ``active_pet_slot``).
 """
 from __future__ import annotations
 
+import json
 import logging
+import os
 import threading
 
 log = logging.getLogger("bot")
 
 PET_KINDS = (4,)
+PARTY_MARKERS = 3         # đi party chỉ các võ tướng đứng đầu danh sách ra trận (realm/pet_order.py)
 
 
 class _Stat:
@@ -52,8 +55,12 @@ def own_generals(client):
     active = int(getattr(st, "active_pet_id", 0) or 0)
     markers = _markers(client)
     out = []
-    for (row, col), u in list((getattr(tracker, "units", None) or {}).items()):
-        if row not in getattr(st, "ally_rows", (2, 3)):
+    units = list((getattr(tracker, "units", None) or {}).values())
+    here = {bytes(getattr(u, "role_id", b"") or b"") for u in units}
+    # ô đã rời sân lúc kết trận (S:011-001) - realm_login.patch_battle_tracker giữ lại
+    units += [u for rid, u in list((getattr(tracker, "_realm_gone", None) or {}).items()) if rid not in here]
+    for u in units:
+        if getattr(u, "row", 2) not in getattr(st, "ally_rows", (2, 3)):
             continue
         if getattr(u, "role_kind", None) not in PET_KINDS:
             continue
@@ -67,6 +74,54 @@ def own_generals(client):
             continue
         out.append((marker, pid, u))
     return sorted(out)
+
+
+_MAX = {}          # "entity:pid" -> [hp_max, sp_max] thấy trong trận (nhớ ra file để trận đầu lần sau hồi đủ)
+
+
+def _max_path():
+    try:
+        from train_bot import _appdir
+        return os.path.join(_appdir.app_dir(), "general_max.json")
+    except Exception:
+        return None
+
+
+def _load_max():
+    path = _max_path()
+    if path and not _MAX and os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                _MAX.update(json.load(f))
+        except (OSError, ValueError):
+            pass
+    return _MAX
+
+
+def _key(client, pid):
+    return "%s:%d" % (bytes(getattr(client, "self_entity", b"") or b"").hex(), pid)
+
+
+def remember_max(client):
+    """Ghi HP/SP tối đa thật (tính cả đồ) của võ tướng phụ theo roster trận vừa xong."""
+    db, changed = _load_max(), False
+    seen = [(pid, u) for _m, pid, u in own_generals(client)]
+    st = getattr(client, "state", None)
+    if getattr(st, "active_pet_id", 0) and getattr(st, "pet", None) is not None:
+        seen.append((int(st.active_pet_id), st.pet))          # võ tướng đi theo: HP tối đa thật lấy từ trận
+    for pid, u in seen:
+        val = [int(getattr(u, "hp_max", 0) or 0), int(getattr(u, "sp_max", 0) or 0)]
+        old = db.get(_key(client, pid))
+        if val[0] and (old is None or val != old):
+            db[_key(client, pid)] = val
+            changed = True
+    path = _max_path()
+    if changed and path:
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(db, f)
+        except OSError:
+            pass
 
 
 def heal_generals(client):
@@ -83,6 +138,10 @@ def heal_generals(client):
     if heal is None:
         return 0
     n = 0
+    try:
+        remember_max(client)
+    except Exception as exc:
+        log.debug("nhớ HP tối đa võ tướng lỗi: %s", exc)
     for marker, pid, u in own_generals(client):
         hp_max, sp_max = int(getattr(u, "hp_max", 0) or 0), int(getattr(u, "sp_max", 0) or 0)
         # Chết trong trận thì hết trận server hồi về 1 HP
@@ -106,21 +165,91 @@ def heal_generals(client):
     return n
 
 
+def heal_generals_from_list(client):
+    """Trước trận ĐẦU TIÊN (chưa có roster trận nào): HP võ tướng phụ lấy từ danh sách võ tướng S:015-008.
+    HP tối đa tính từ chỉ số gốc (chưa đủ đồ / thời trang) nên chỉ là mức tối thiểu cần hồi."""
+    recs = getattr(client, "pet_login_records", None) or {}
+    heal = getattr(client, "_heal_unit", None)
+    st = getattr(client, "state", None)
+    if not recs or heal is None or st is None or getattr(st, "in_battle", False):
+        return 0
+    try:
+        from train_bot import client as tb_client, pet_login_stats
+        data = tb_client._load_pet_stat_data()
+    except Exception:
+        return 0
+    active = int(getattr(st, "active_pet_id", 0) or 0)
+    n = 0
+    for marker, rec in sorted(recs.items()):
+        pid = int(rec.get("pid") or rec.get("id") or 0)
+        if not pid or pid == active or not 1 <= int(marker) <= PARTY_MARKERS:
+            continue
+        try:
+            hp_max, sp_max = pet_login_stats.calculate(rec, data)
+        except Exception:
+            continue
+        known = _load_max().get(_key(client, pid))
+        if known:
+            hp_max, sp_max = known
+        hp, sp = int(rec.get("hp") or 0), int(rec.get("sp") or 0)
+        if hp >= hp_max and sp >= sp_max:
+            continue
+        stat = _Stat(max(1, hp), hp_max, sp, sp_max)
+        log.info("[%s] Hồi võ tướng phụ 0x%04x (ô %d) trước trận đầu: HP %d/%d SP %d/%d", client._label, pid,
+                 marker, hp, hp_max, sp, sp_max)
+        try:
+            heal(marker, stat, "vo tuong 0x%04x" % pid, "hp_pet", "hp", thr_override=1.0, force=True)
+            heal(marker, stat, "vo tuong 0x%04x" % pid, "sp_pet", "sp", thr_override=1.0, force=True)
+            n += 1
+        except Exception as exc:
+            log.warning("[%s] Hồi võ tướng phụ 0x%04x lỗi: %s", client._label, pid, exc)
+    return n
+
+
+def fix_active_pet_max(client):
+    """Trước trận đầu ts_bot chỉ biết HP tối đa gốc của võ tướng đi theo (Triệu Vân 2342, thật 5240) nên hồi
+    thiếu một nửa (log 30/11 20:31). Đã thấy HP tối đa thật trong trận trước thì dùng số đó."""
+    st = getattr(client, "state", None)
+    pet, pid = getattr(st, "pet", None), int(getattr(st, "active_pet_id", 0) or 0)
+    known = _load_max().get(_key(client, pid)) if pid and pet is not None else None
+    if known:
+        pet.hp_max = max(int(getattr(pet, "hp_max", 0) or 0), int(known[0]))
+        pet.sp_max = max(int(getattr(pet, "sp_max", 0) or 0), int(known[1]))
+
+
 def heal_one(client):
     """Nhân vật + võ tướng đi theo (ts_bot) rồi tới võ tướng phụ."""
+    first = not int(getattr(getattr(client, "battle_tracker", None), "generation", 0) or 0)
+    try:
+        if first:
+            fix_active_pet_max(client)
+    except Exception as exc:
+        log.debug("HP tối đa võ tướng đi theo: %s", exc)
     try:
         client.heal_npc40_between_battles()
     except Exception as exc:
         log.warning("[%s] hồi máu lỗi: %s", getattr(client, "_label", "?"), exc)
     try:
-        heal_generals(client)
+        if first:
+            heal_generals_from_list(client)
+        else:
+            heal_generals(client)
     except Exception as exc:
         log.warning("[%s] hồi võ tướng phụ lỗi: %s", getattr(client, "_label", "?"), exc)
+
+
+def _save_learned():
+    try:
+        from . import combat_rules
+        combat_rules.save_learned()
+    except Exception as exc:
+        log.debug("nhớ dame lỗi: %s", exc)
 
 
 def heal_party(leader, members=(), timeout=20.0):
     """Đội trưởng hồi cho mình và cho mọi thành viên (mỗi tab một luồng, chạy song song) trước khi
     mở trận kế tiếp."""
+    _save_learned()
     others = [m for m in (members or ()) if m is not leader and getattr(m, "running", False)]
     threads = [threading.Thread(target=heal_one, args=(m,), daemon=True, name="realm-heal") for m in others]
     for t in threads:

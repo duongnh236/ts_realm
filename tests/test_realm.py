@@ -505,7 +505,7 @@ class Npc40LoopTest(unittest.TestCase):
         why, c, heals = self.run_loop(["win", "lose", "lose", "win", "lose", "lose", "lose", "win"])
         self.assertIn("thua 3 trận liên tiếp", why)
         self.assertEqual(c.results, ["win"])          # dừng ngay sau thua liên tiếp thứ 3
-        self.assertEqual(len(heals), 6)               # hồi đầy sau mỗi trận chưa dừng
+        self.assertEqual(len(heals), 7)               # hồi trước trận đầu + sau mỗi trận chưa dừng
 
     def test_two_losses_not_enough(self):
         why, c, _ = self.run_loop(["lose", "lose", "win", "lose", "lose"])
@@ -519,7 +519,7 @@ class Npc40LoopTest(unittest.TestCase):
         why, c, heals = self.run_loop(["end_no_prompt", "end_no_prompt", "win"])
         self.assertNotIn("không vào lại", why)
         self.assertEqual(c.log.count("end_no_prompt"), 2)
-        self.assertEqual(len(heals), 3)                # mỗi trận xong là hồi rồi mở tiếp, không coi là kẹt
+        self.assertEqual(len(heals), 4)                # trước trận đầu + mỗi trận xong là hồi rồi mở tiếp, không coi là kẹt
 
     def test_stuck_dead_counts_as_loss(self):
         why, c, _ = self.run_loop(["lose", "stuck_dead", "lose", "win"])
@@ -543,7 +543,7 @@ class Npc40LoopTest(unittest.TestCase):
                                   npc40=FakeNpc40Mod)
         self.assertNotIn("liên tiếp", why)
         self.assertEqual(c.results, [])                # đánh hết, không dừng vì thua
-        self.assertEqual(len(heals), 7)                # hồi đầy sau mỗi trận, kể cả trận thua
+        self.assertEqual(len(heals), 8)                # hồi trước trận đầu + sau mỗi trận, kể cả trận thua
 
     def test_floor_from_bag_and_stop_at_40(self):
         from realm import npc40_loop, npc40_progress as pg
@@ -1590,6 +1590,37 @@ class RealmTurnOrderTest(unittest.TestCase):
         c._dispatch(0x0b, fr(0x0b, 0))
         self.assertEqual(seen[-2:], [(0x35, 1), (0x0b, 0)])
 
+    def test_decision_waits_for_status_and_hp(self):
+        from realm import realm_login
+        ev = []
+
+        class Cli:
+            submit_delay, auto_combat, _acted_turn, t = 0.0, True, False, 0
+            battle_tracker = NS(active=True)
+
+            def _dispatch(self, opcode, pkt):
+                if opcode == 0x34:
+                    self.t += 1
+                    self._prepare_tracker_turn()
+                else:
+                    ev.append(opcode)
+
+            def _prepare_tracker_turn(self):
+                ev.append("prep")
+
+            def _combat_turn_key(self):
+                return (1, self.t)
+        realm_login.patch_turn_order(Cli)
+        c = Cli()
+        fr = lambda op, sub: b"\xc0\x91\x0b\x00\x00\x00" + bytes([op, sub, 0, 0])
+        for op, sub in ((0x35, 1), (0x34, 1), (0x33, 1)):
+            c._dispatch(op, fr(op, sub))
+        self.assertEqual(ev, ["prep", 0x35, "prep", 0x33, "prep"])
+        self.assertEqual(c.submit_delay, realm_login.TURN_SETTLE)
+        c._acted_turn = True
+        c._dispatch(0x33, fr(0x33, 1))                                   # đã ra lệnh: không tính lại
+        self.assertEqual(ev[-1], 0x33)
+
 
 class BattleViewTest(unittest.TestCase):
     def test_actions_become_readable_lines(self):
@@ -2384,6 +2415,194 @@ class Npc40Floor38FixTest(unittest.TestCase):
 
     def test_dau_chuyen_target_avoided(self):
         self.assertIn((1, 0), sl.avoid_damage_targets({(1, 0): {"b": 13021}}, (0, 1)))
+
+
+class Floor38Log3011Test(unittest.TestCase):
+    """Log 30/11: 2 trận thua tầng 38 của party 3 người."""
+
+    def setUp(self):
+        TsmDecideTest.setUp(self)
+        cr._dmg_seen.clear(), cr._reserved.clear(), cr._support_ids.clear(), cr._buff_cast.clear()
+
+    st = TsmDecideTest.st
+
+    def test_locked_unit_does_not_claim(self):
+        cb = self.cb
+        cb._combat_attack = lambda *a: "HIT"
+        calls = []
+        cb._try_revive = lambda *a: calls.append(1) or "REVIVE"
+        st = self.st(skills_char=[11012, 11013], status_by_kind={(3, 1): {1: 11014}, (2, 1): {1: 11014}})
+        d = cr.tsm_decide(cb, st, CHAR, st.skills_char, st.char, [(1, 0)], "char", "char_spam", 0)
+        self.assertEqual((d, calls), ("HIT", []))
+
+    def test_unknown_kind1_status_is_hard_cc(self):
+        sbk = {(3, 1): {1: 13018}, (3, 2): {3: 12032}, (2, 1): {2: 10015}}
+        self.assertEqual(sl.ally_cc(sbk, (2, 3)), {(3, 1): ("lock", 13018)})
+        self.assertTrue(sl.is_hard_locked(sbk, (3, 1)))
+        self.assertFalse(sl.is_hard_locked(sbk, (3, 2)))
+
+    def test_cleanse_support_first_then_next_when_claimed(self):
+        cb = self.cb
+        cr._support_ids.add("cc")
+        al = {(3, 1): NS(name="aa", hp=9, hp_max=9), (3, 2): NS(name="cc", hp=9, hp_max=9),
+              (3, 3): NS(name="dd", hp=9, hp_max=9)}
+        sbk = {(3, 1): {1: 11014}, (3, 2): {1: 11014}}
+        a = fake_state(label="a", my_atype=3, allies=al, status_by_kind=sbk, party_idx=1)
+        b = fake_state(label="b", my_atype=4, allies=al, status_by_kind=sbk, party_idx=1)
+        d1 = cr.try_cleanse(cb, a, CHAR, [11012], a.char, [])
+        d2 = cr.try_cleanse(cb, b, CHAR, [11012], b.char, [])
+        self.assertEqual([(d1.b, d1.target), (d2.b, d2.target)], [(3, 2), (3, 1)])
+
+    def test_finish_dying_enemy_first(self):
+        tr = NS(generation=1, turn=2, units={(0, 0): NS(template_id=27023, hp=183, hp_max=10359),
+                                            (0, 2): NS(template_id=15231, hp=13303, hp_max=13303)})
+        st = self.st(enemy_hp={0: 183, 2: 13303}, tracker=tr)
+        self.assertEqual(cr.danger_target(self.cb, st, [0, 1, 2], 2), 0)
+
+    def test_spread_when_target_already_covered(self):
+        cb = self.cb
+        cb._is_attack = lambda s: True
+        st = self.st(enemy_hp={4: 10000, 0: 9000}, tracker=NS(generation=1, turn=1, units={}))
+        cr._dmg_seen.update(lubo=9500, kia=3000)
+        hit = lambda role: cr.spread(cb, st, _Dec(PET, 1, 4, 12037, b=0), [0, 1, 2, 3, 4], role)
+        self.assertEqual([hit("lubo").target, hit("kia").target], [0, 4])     # 9500 hạ được con 9000, người sau đánh con kia
+
+    def test_spread_uses_element_and_danger(self):
+        cb = self.cb
+        cb._is_attack = lambda s: True
+        U = lambda tid, el: NS(template_id=0, role_kind=7, role_id=tid.to_bytes(2, "little") + b"\0" * 6, element=el,
+                               hp=1, hp_max=1)
+        units = {(1, 2): U(14225, 2), (1, 4): U(14252, 1), (1, 0): U(14560, 4)}      # Tả Từ, Từ Phúc, Lý Ý
+        st = self.st(enemy_hp={12: 11724, 14: 10001, 10: 11073}, tracker=NS(generation=1, turn=1, units=units))
+        cr._dmg_seen.update(dia=4100)
+        d = cr.spread(cb, st, _Dec(CHAR, 1, 4, 10028, b=1), [0, 1, 2, 3, 4], "dia")     # Hồn Phủ (Địa) khắc Thủy
+        self.assertEqual((d.b, d.target), (1, 2))
+
+    def test_miss_debuff_cleansed_only_for_big_hitters(self):
+        al = {(2, 2): NS(name="tv", hp=9, hp_max=9), (2, 0): NS(name="yeu", hp=9, hp_max=9)}
+        st = fake_state(allies=al, status_by_kind={(2, 0): {3: 10019}, (2, 2): {3: 10019}})
+        cr._team_dmg.clear()
+        self.assertIsNone(cr.try_cleanse(self.cb, st, CHAR, [11012], st.char, []))
+        cr._team_dmg["tv"] = 20000
+        d = cr.try_cleanse(self.cb, st, CHAR, [11012], st.char, [])
+        self.assertEqual((d.b, d.target), (2, 2))
+
+    def test_soft_reflect_allows_splash_not_direct(self):
+        cb = self.cb
+        cb._is_attack = lambda s: True
+        st = self.st(enemy_hp={2: 9000, 3: 9000}, status_by_kind={(0, 3): {2: 12024}},
+                     tracker=NS(generation=1, turn=1, units={}))
+        self.assertFalse(cr.reflect_alive(cb, st))
+        d = cr.spread(cb, st, _Dec(PET, 1, 3, 12032, b=0), [0, 1, 2, 3, 4], "x")
+        self.assertEqual((d.b, d.target, d.skill), (0, 2, 12032))
+        st.status_by_kind = {(0, 3): {2: 13021}}                       # Đẩu Chuyển: phản nặng, cấm cả đòn lan
+        self.assertTrue(cr.reflect_alive(cb, st))
+
+    def test_stealth_not_main_target(self):
+        cb = self.cb
+        cb._is_attack = lambda s: True
+        cb.config.SKILL_DEFEND = 17001
+        sbk = {(1, 2): {2: 13025}, (1, 1): {2: 13025}}
+        st = self.st(enemy_hp={11: 2397, 12: 6722, 13: 8143}, status_by_kind=sbk, tracker=NS(generation=1, turn=5, units={}))
+        d = cr.spread(cb, st, _Dec(PET, 1, 2, 13043, b=1), [0, 1, 2, 3, 4], "x")
+        self.assertEqual((d.b, d.target), (1, 3))                       # nhắm con thấy được, đòn lan trúng ô 12
+        self.assertEqual(cr.danger_target(cb, st, [0, 1, 2, 3, 4], 11), 13)
+        st.status_by_kind[(1, 3)] = {2: 13042}
+        self.assertEqual(cr.spread(cb, st, _Dec(PET, 1, 2, 13043, b=1), [0, 1, 2, 3, 4], "x").skill, 17001)
+
+    def test_area_skill_aims_at_best_group(self):
+        cb = self.cb
+        cb._is_attack = lambda s: True
+        U = lambda tid, el: NS(template_id=0, role_kind=7, role_id=tid.to_bytes(2, "little") + b"\0" * 6, element=el,
+                               hp=1, hp_max=1)
+        units = {(0, c): U(27012, 1) for c in (0, 2, 4)}
+        units.update({(0, 1): U(15088, 3), (0, 3): U(15052, 2)})
+        st = self.st(enemy_hp={0: 7268, 1: 11527, 2: 7268, 3: 11724, 4: 7268}, tracker=NS(generation=1, turn=1, units=units))
+        cr._dmg_seen.update(tv=5700)
+        d = cr.spread(cb, st, _Dec(PET, 1, 1, 13043, b=0), [0, 1, 2, 3, 4], "tv")       # 3 ô: 02 03 04
+        self.assertEqual((d.b, d.target), (0, 3))
+
+    def test_mirror_when_many_cc_casters(self):
+        tr = NS(generation=1, turn=1, units={(0, 0): NS(template_id=27023), (0, 1): NS(template_id=12205)})
+        st = self.st(skills_char=[10026, 11012, 10028], enemy_hp={0: 9000, 1: 9000}, tracker=tr)
+        d = cr.try_mirror(self.cb, st, CHAR, st.skills_char, st.char)
+        self.assertEqual((d.skill, d.b, d.target), (10026, 3, 1))
+        self.assertIsNone(cr.try_mirror(self.cb, st, CHAR, st.skills_char, st.char))          # vừa soi
+        st.tracker.turn = 3
+        st.status_by_kind = {(3, 1): {2: 10026}}
+        self.assertIsNone(cr.try_mirror(self.cb, st, CHAR, st.skills_char, st.char))          # còn Linh Kính
+        st2 = self.st(skills_char=[10026, 11012], enemy_hp={0: 9000}, tracker=tr, label="b")
+        self.assertIsNone(cr.try_mirror(self.cb, st2, CHAR, st2.skills_char, st2.char))       # chỉ 1 con
+
+    def test_long_battle_is_not_stuck(self):
+        from realm import npc40_loop
+
+        class Tr:
+            active, generation, n = True, 1, 0
+
+            @property
+            def revision(self):
+                Tr.n += 1
+                return Tr.n // 2
+        c = FakeNpcClient([])
+        c.battle_tracker = Tr()
+        steps = []
+
+        def sleep(s):
+            steps.append(s)
+            if len(steps) == 12:
+                c.exp_stats_battles = 1
+        c.state = NS(in_battle=False)
+        self.assertEqual(npc40_loop._wait_end(c, FakeNpc40Mod, 0, 0, threading.Event(), sleep, 0.4), "end")
+
+    def test_restart_does_not_revive_old_loop(self):
+        from unittest import mock
+        from realm import npc40_loop
+        seen = []
+        c = NS(_label="a", _npc40_stop=None)
+        with mock.patch.object(npc40_loop, "run_loop", lambda cl, p, stop, *a: seen.append(stop) or stop.wait(2)):
+            t1, _ = npc40_loop.start(c, (1, 1), None, None, None, 0)
+            t2, _ = npc40_loop.start(c, (1, 1), None, None, None, 0)
+            t1.join(1)
+            self.assertFalse(t1.is_alive())               # vòng cũ thoát, vòng mới vẫn chạy
+            self.assertTrue(t2.is_alive() and c._npc40_started)
+            c._npc40_stop.set()
+            t2.join(1)
+        self.assertIsNot(seen[0], seen[1])
+
+    def test_exited_generals_still_healed(self):
+        from realm import party_heal
+        u = PartyHealTest._u(0xb0a5, 0, 5000)
+        u.row = 2
+        c, healed = PartyHealTest._client(self, {})
+        c.battle_tracker._realm_gone = {bytes(u.role_id): u}
+        party_heal.heal_one(c)
+        self.assertEqual(healed, ["main", (1, "hp", 1), (1, "sp", 1)])
+
+    def test_dead_owner_still_orders_extras(self):
+        from realm import party_pets as pp
+        runs = []
+
+        class Cli:
+            def _make_decisions(self, k=None, a=None):
+                pass
+
+            def _prepare_tracker_turn(self):
+                runs.append("prep")
+
+            def _combat_turn_key(self):
+                return (1, 6)
+        pp.patch_client(Cli)
+        c, me = Cli(), b"M" * 8
+        c.self_entity, c.auto_combat, c._label = me, True, "a"
+        c.state = NS(my_atype=1, char_row=3, ally_rows=(2, 3), enemy_rows=(0, 1))
+        mk = lambda kind, hp: NS(role_id=b"\x65\x56" + b"\0" * 6, master_id=me, role_kind=kind, hp=hp, alive=hp > 0)
+        c.battle_tracker = NS(active=True, units={(3, 1): mk(1, 0), (2, 1): mk(4, 0), (3, 0): mk(4, 500)})
+        jobs = []
+        c._turn_worker = NS(schedule=lambda t, fn: jobs.append(t))
+        c._prepare_tracker_turn()
+        c._prepare_tracker_turn()
+        self.assertEqual((runs, len(jobs)), (["prep"], 1))
 
 
 class PartyHealTest(unittest.TestCase):
