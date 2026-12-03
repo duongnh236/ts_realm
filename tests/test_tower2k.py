@@ -714,3 +714,58 @@ class LossTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RoundResetTest(unittest.TestCase):
+    """Reset lượt 2 ở NPC Bắc Đẩu Tinh Quân (capture 03/12 16:36)."""
+
+    def _client(self, notice):
+        c = FakeClient(tk.ENTRY_MAP)
+        c.realm_notices, c.realm_notice_seq = [], 0
+
+        def say(text):
+            c.realm_notice_seq += 1
+            c.realm_notices.append((c.realm_notice_seq, 0.0, text))
+        c.say = say
+        if notice:
+            say(notice)
+        menu = bytes.fromhex("13000101012100020297") + "Lượt 1 đang ở tầng 33/33. Đi tiếp lượt 1 Đi lại từ đầu".encode()
+
+        def on_send(op, body):
+            if op == 0x14 and body == b"\x01\x00\x01\x00":
+                c._tk_menu = (_time.time(), menu)
+            if op == 0xE0:
+                say("Đã sang lượt 2/2, tiến độ về tầng 1.")
+        c.on_send = on_send
+        return c
+
+    def test_finished_round_one_resets_at_npc(self):
+        c = self._client("Bạn đang ở lượt 1/2 (tầng 33/33, tính cả sảnh...")
+        self.assertIsNone(tk.prepare_round(c, threading.Event(), 0))
+        self.assertIn((0x14, b"\x01\x00\x01\x00"), c.sent)
+        self.assertIn((0xE0, bytes.fromhex("130001020201")), c.sent)
+
+    def test_unfinished_round_goes_straight_in(self):
+        c = self._client("Bạn đang ở lượt 1/2 (tầng 15/33, ...")
+        self.assertIsNone(tk.prepare_round(c, threading.Event(), 0))
+        self.assertEqual(c.sent, [])
+
+    def test_both_rounds_done_stops(self):
+        c = self._client("Bạn đang ở lượt 2/2 (tầng 33/33, ...")
+        self.assertIn("hết 2/2 lượt", tk.prepare_round(c, threading.Event(), 0))
+        self.assertEqual(c.sent, [])
+
+    def test_no_notice_no_npc(self):
+        c = self._client(None)
+        self.assertIsNone(tk.prepare_round(c, threading.Event(), 0))
+        self.assertEqual(c.sent, [])
+
+    def test_menu_packet_is_remembered(self):
+        class Base:
+            def _dispatch(self, op, pkt):
+                pass
+        cls = type("C9", (Base,), {})
+        tk.patch_client(cls)
+        c = cls()
+        c._dispatch(0xE0, b"\xc0\x91\x0d\x00\x00\x00\xe0\x13\x00\x01\x01\x01")
+        self.assertEqual(c._tk_menu[1][:2], b"\x13\x00")

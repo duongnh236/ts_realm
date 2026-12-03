@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import struct
 import threading
 import time
@@ -159,6 +160,8 @@ def patch_client(cls):
                 _track_dialog(self, pkt)
             except Exception:
                 pass
+        if opcode == 0xE0 and len(pkt) >= 9 and pkt[7:9] == b"\x13\x00":
+            self._tk_menu = (time.time(), bytes(pkt[7:]))      # menu NPC Bắc Đẩu Tinh Quân (S:224-019)
         if opcode == 0x03:
             try:
                 _remember_appear(self, pkt)
@@ -582,7 +585,75 @@ def enter_gate(client, step, stop):
         client._in_scene_gate = False
 
 
-def enter_tower(client, stop=None, tries=2):
+ROUND_RE = re.compile(r"lượt\s*(\d+)\s*/\s*(\d+)\s*\(tầng\s*(\d+)\s*/\s*(\d+)", re.I)
+RESET_NPC = 1                       # Bắc Đẩu Tinh Quân ở sảnh 12921 (capture 03/12 16:36)
+RESET_PICK = bytes.fromhex("130001020201")   # C:224-019 chọn "Đi lại từ đầu" (đúng byte capture)
+
+
+def round_state(client, since_seq=0):
+    """(lượt, số lượt, tầng, số tầng) từ thông báo vào sảnh: "Bạn đang ở lượt 1/2 (tầng 33/33, ...".
+    None nếu chưa thấy (đã đứng sẵn ở sảnh, không chọn sự kiện lại)."""
+    for seq, _t, text in reversed(list(getattr(client, "realm_notices", None) or [])):
+        if seq <= since_seq:
+            break
+        m = ROUND_RE.search(text or "")
+        if m:
+            return tuple(int(x) for x in m.groups())
+    return None
+
+
+def reset_round(client, stop=None, wait=6.0):
+    """Nói chuyện NPC đầu cổng, chọn "Đi lại từ đầu" (dùng lượt 2). Capture 03/12 16:36:
+    C:032-002 ``02 00 08`` + C:020-001 ``01 00 01 00`` -> S:224-019 menu (2 lựa chọn) -> C:224-019
+    ``13 00 01 02 02 01`` -> thông báo "Đã sang lượt 2/2, tiến độ về tầng 1". True nếu đã sang lượt mới."""
+    t0 = time.time()
+    seq0 = int(getattr(client, "realm_notice_seq", 0) or 0)
+    client.send(0x20, b"\x02\x00\x08")
+    time.sleep(0.3)
+    client.send(0x14, b"\x01\x00" + struct.pack("<H", RESET_NPC))
+    while time.time() - t0 < wait and _active(client, stop):
+        menu = getattr(client, "_tk_menu", None)
+        if menu and menu[0] >= t0:
+            break
+        time.sleep(0.2)
+    else:
+        log.warning("2K: NPC đầu cổng không mở menu đi lại -> đi cổng như thường")
+        return False
+    if "Đi lại".encode("utf-8") not in menu[1]:
+        log.warning("2K: menu NPC không có \"Đi lại từ đầu\" -> không chọn gì")
+        return False
+    time.sleep(1.0)                      # người thật đọc menu vài giây rồi mới bấm
+    client.send(0xE0, RESET_PICK)
+    t1 = time.time()
+    while time.time() - t1 < 10.0 and _active(client, stop):
+        said = [t for s, _, t in list(getattr(client, "realm_notices", None) or []) if s > seq0]
+        if any("Đã sang lượt" in t for t in said):
+            log.info("2K: đã reset sang lượt mới ở NPC đầu cổng")
+            return True
+        time.sleep(0.3)
+    log.warning("2K: chọn \"Đi lại từ đầu\" mà không thấy server báo sang lượt mới")
+    return False
+
+
+def prepare_round(client, stop=None, since_seq=0):
+    """Trước khi đi cổng: lượt đang đi đã leo hết thì reset ở NPC để đi lượt kế; hết lượt trong tuần thì
+    trả lý do dừng (chuỗi). None = cứ đi cổng."""
+    got = round_state(client, since_seq)
+    if not got:
+        return None
+    rnd, rmax, floor, fmax = got
+    if floor < fmax:
+        log.info("2K: đang ở lượt %d/%d, tới tầng %d/%d -> đi tiếp lượt này", rnd, rmax, floor, fmax)
+        return None
+    if rnd >= rmax:
+        return "đã đi hết %d/%d lượt 2K tuần này (tầng %d/%d)" % (rnd, rmax, floor, fmax)
+    log.info("2K: lượt %d/%d đã leo hết %d/%d tầng -> reset ở NPC để đi lượt %d", rnd, rmax, floor, fmax, rnd + 1)
+    if not reset_round(client, stop):
+        return "lượt %d đã leo hết, reset ở NPC đầu cổng không được" % rnd
+    return None
+
+
+def enter_tower(client, stop=None, tries=2, since_seq=None):
     """Sảnh 12921 -> điểm tập trung 12922 theo đúng capture 29/11.
 
     ``go_to_event`` của ts_bot chỉ đưa tới sảnh: bản APK không có cổng 12921->12922 trong
@@ -596,6 +667,12 @@ def enter_tower(client, stop=None, tries=2):
         return False
     step = next(s for s in route()[0]["steps"] if s.get("to") == START_MAP)
     x, y = step["path"][-1]
+    client._tk_round_why = None
+    if since_seq is not None:
+        why = prepare_round(client, stop, since_seq)
+        if why:
+            client._tk_round_why = why
+            return False
     for _ in range(max(1, tries)):
         if not _active(client, stop):
             return False

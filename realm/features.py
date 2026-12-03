@@ -340,11 +340,24 @@ class Runner:
             done, why = tk.Climb(self.c, self.stop, heal_party=self._heal_party,
                                  max_fails=st["max_fails"], status=st,
                                  say=lambda m: log.info("[%s] %s" % (self.c._label, m))).run()
+            if done:
+                self._tower2k_disband(bots)
             return done
         finally:
             self.c.state.realm_mode = None
             self._loadout_off("nhi_kieu", pet_switched)
             self._support(False)
+
+    def _tower2k_disband(self, bots):
+        """Leo xong 2K (đã về Cửa Thành): giải tán tổ đội - các tab bot rời đội rồi đội trưởng rời."""
+        time.sleep(2.0)
+        for c in [b for b in bots if getattr(b, "running", False)] + [self.c]:
+            try:
+                c.leave_party()
+                time.sleep(0.5)
+            except Exception as exc:
+                log.warning("2K: rời đội lỗi (%s): %s", getattr(c, "_label", "?"), exc)
+        log.info("[%s] 2K: xong lượt -> đã về thành và giải tán tổ đội", self.c._label)
 
     def _tower2k_enter(self, ev, st):
         from . import tower2k as tk
@@ -362,9 +375,9 @@ class Runner:
             return True
         if getattr(self.c, "current_map", None) == tk.ENTRY_MAP:
             st["state"] = "Đi cổng vào tháp"
-            if tk.enter_tower(self.c, self.stop):
+            if tk.enter_tower(self.c, self.stop, since_seq=seq0):
                 return True
-        why = self._tower2k_enter_fail(seq0, m)
+        why = getattr(self.c, "_tk_round_why", None) or self._tower2k_enter_fail(seq0, m)
         st.update(phase="stopped", state="Không vào được tháp 2K: " + why)
         log.warning("2K: không vào được tháp: %s", why)
         return False
