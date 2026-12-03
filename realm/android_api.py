@@ -101,6 +101,7 @@ class Session:
         self.total = 0
         self._llock = threading.Lock()
         self.view = None
+        self.stage = None
         self.wb_settings = {}
         self.combine_info = None
         self.note = ""              # dòng nhật ký quan trọng gần nhất, hiện trên app
@@ -169,6 +170,12 @@ class Session:
                 except Exception as exc:          # bảng trạng thái hỏng không được chặn đăng nhập
                     self.view = None
                     self.say("Không bật được bảng trạng thái trận: %s" % exc)
+                try:
+                    from .battle_stage import BattleStage
+                    self.stage = BattleStage(c)
+                except Exception as exc:
+                    self.stage = None
+                    self.say("Không bật được sân đấu: %s" % exc)
                 self.state = "online"
                 self.say("Đã vào game: %s" % (getattr(self.client, "char_name", None) or username))
             except BaseException as exc:      # SystemExit từ connect/LoginGuard
@@ -195,6 +202,7 @@ class Session:
             except Exception:
                 pass
         self.view = None
+        self.stage = None
         self.state, self.task = "offline", ""
         self.say("Đã huỷ đăng nhập" if was_logging_in else "Đã đăng xuất")
         return {"ok": True}
@@ -600,6 +608,14 @@ def stop(tab):
 
 def status(tab):
     return _json(_session(tab).status())
+
+
+def battle_stage(tab, since=0):
+    """Tab Sân đấu: các ô trong trận + sự kiện mới hơn ``since`` (chỉ đọc)."""
+    stage = getattr(_session(tab), "stage", None)
+    if stage is None:
+        return _json({"ok": False, "units": [], "events": [], "seq": 0, "active": False})
+    return _json(stage.poll(since))
 
 
 def export_log(tab):

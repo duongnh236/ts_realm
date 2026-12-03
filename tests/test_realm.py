@@ -1689,6 +1689,60 @@ def _realm_pet_list(pets):
     return b"\xc0\x91" + (7 + len(body)).to_bytes(2, "little") + b"\x00\x00\x0f" + body
 
 
+class BattleStageTest(unittest.TestCase):
+    """realm/battle_stage.py: dữ liệu tab Sân đấu."""
+
+    def _make(self):
+        from realm.battle_stage import BattleStage
+        me = b"M" * 8
+        U = lambda pid, kind, hp, master=b"\0" * 8, **kw: NS(
+            role_id=(me if kind == 2 else pid.to_bytes(2, "little") + b"\0" * 6), master_id=master, role_kind=kind,
+            template_id=0, name=kw.get("name", ""), hp=hp, hp_max=1000, sp=50, sp_max=100, level=9, element=3,
+            state=kw.get("state", "active"))
+
+        class Tr:
+            active, generation, turn, terrain = True, 1, 1, 0
+            units = {(3, 2): U(0, 2, 900, name="NV"), (2, 2): U(0xb0a5, 4, 800, me), (0, 1): U(27004, 7, 300)}
+            statuses = {(3, 2): {1: 11014}, (0, 1): {2: 13025}}
+            nxt = ()
+
+            def apply(self, op, pkt):
+                return self.nxt
+        c = NS(battle_tracker=Tr(), self_entity=me, state=NS(ally_rows=(2, 3)), current_map=None)
+        return c, BattleStage(c, {13043: {"name": "Chấn"}}, {27004: "Nhị Lang Thần"}, {0xb0a5: "Triệu Vân rb2"})
+
+    def test_units_and_badges(self):
+        c, st = self._make()
+        us = {(u["row"], u["col"]): u for u in st.poll()["units"]}
+        self.assertEqual([us[k]["name"] for k in ((3, 2), (2, 2), (0, 1))], ["NV", "Triệu Vân", "Nhị Lang Thần"])
+        self.assertEqual([us[k]["mine"] for k in ((3, 2), (2, 2), (0, 1))], [True, True, False])
+        self.assertEqual((us[(3, 2)]["st"][0]["b"], us[(0, 1)]["st"][0]["b"]), ("freeze", "stealth"))
+
+    def test_action_groups_targets_and_since(self):
+        c, st = self._make()
+        ev = lambda pos, d, res=1: NS(kind="action", source=(2, 2), position=pos, skill_id=13043,
+                                      payload=(1, res, 0, ((25, d, 0),) if d else ()))
+        c.battle_tracker.nxt = [ev((0, 1), -700), ev((0, 0), 0, 0)]
+        c.battle_tracker.apply(0x32, b"")
+        p = st.poll(0)
+        self.assertEqual(len(p["events"]), 1)
+        e = p["events"][0]
+        self.assertEqual((e["name"], e["el"], len(e["hits"])), ("Chấn", 4, 2))
+        self.assertEqual((e["hits"][0]["dhp"], e["hits"][0]["hp"], e["hits"][1]["miss"]), (-700, 300, True))
+        self.assertEqual(st.poll(p["seq"])["events"], [])
+
+    def test_rehooks_new_tracker_and_never_breaks_fight(self):
+        c, st = self._make()
+        c2, _ = self._make()
+        c.battle_tracker = type(c2.battle_tracker)()
+        st.ensure()
+        c.battle_tracker.nxt = [NS(kind="action")]            # sự kiện hỏng: bỏ qua, trận vẫn chạy
+        self.assertEqual(len(c.battle_tracker.apply(0x32, b"")), 1)
+        c.battle_tracker.nxt = [NS(kind="turn_start")]
+        c.battle_tracker.apply(0x34, b"")
+        self.assertEqual([e["k"] for e in st.poll()["events"]], ["turn"])
+
+
 class WeaponSkillTest(unittest.TestCase):
     EX = 60001                                  # mã giả cho test
 

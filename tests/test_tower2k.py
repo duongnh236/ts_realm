@@ -13,6 +13,7 @@ from realm.tower2k_route import ROUTE  # noqa: E402
 
 tk.STEP_GAP = 0
 import time as _time  # noqa: E402
+import time  # noqa: E402
 tk.time = NS(time=_time.time, sleep=lambda s: None)   # test chạy ngay, không ngủ (chỉ trong tower2k)
 
 
@@ -231,6 +232,17 @@ class NpcTest(unittest.TestCase):
         self.assertFalse(c._in_scene_gate)
 
 
+def appear(ent, name, scene):
+    """Gói S:003-000 tối giản như ``parse_appear_name`` đọc (tên UTF-8 ở body[46])."""
+    nb = name.encode("utf-8")
+    body = bytearray(47 + len(nb))
+    body[2:10] = ent
+    body[21:23] = int(scene).to_bytes(2, "little")
+    body[46] = len(nb)
+    body[47:] = nb
+    return b"\xc0\x91" + (7 + len(body)).to_bytes(2, "little") + b"\x00\x00\x03" + bytes(body)
+
+
 class ClimbTest(unittest.TestCase):
     def _client(self, scene):
         c = FakeClient(scene)
@@ -326,6 +338,41 @@ class ClimbTest(unittest.TestCase):
         cl._fight = lambda step: seen.append(step["idx"])
         cl.run()
         self.assertEqual(seen, [3, 4, 5])              # chạy lại giữa tầng: điểm đã đánh thì bỏ qua ngay
+
+    def test_waits_for_team_on_new_floor_before_walking(self):
+        c = self._client(12927)
+        a, b = b"A" * 8, b"B" * 8
+        c.party_members = [c.self_entity, a, b]
+        c._realm_names = {a: "Vô Kỵ", b: "mizu"}
+        order = []
+
+        def gate(x, y, idx, timeout=60, expected_map=None):
+            c.current_map = expected_map if c.current_map == 12927 else 12999
+            if c.current_map == 12928:
+                def arrive():
+                    time.sleep(0.3)
+                    order.append("a vào")
+                    tk._remember_appear(c, appear(a, "Vô Kỵ", 12928))
+                    time.sleep(0.3)
+                    order.append("b vào")
+                    tk._remember_appear(c, appear(b, "mizu", 12928))
+                threading.Thread(target=arrive, daemon=True).start()
+            return True
+        c._enter_gate = gate
+        cl = tk.Climb(c, threading.Event(), max_fails=10)
+        cl._fight = lambda step: order.append(("đánh", c.current_map)) or "won"
+        cl.run()
+        i = order.index(("đánh", 12928))
+        self.assertEqual(order[i - 2:i], ["a vào", "b vào"])        # đủ người mới đi đánh
+
+    def test_wait_team_gives_up_and_names_who_is_late(self):
+        c = FakeClient(12930)
+        a = b"A" * 8
+        c.party_members = [c.self_entity, a]
+        c._realm_names = {a: "Vô Kỵ"}
+        self.assertEqual(tk.wait_team(c, 12930, time.time(), timeout=0.3), ["Vô Kỵ"])
+        c.party_members = [c.self_entity]
+        self.assertEqual(tk.wait_team(c, 12930, time.time(), timeout=5), [])
 
     def test_gate_fail_rewalks_floor(self):
         c = self._client(12925)

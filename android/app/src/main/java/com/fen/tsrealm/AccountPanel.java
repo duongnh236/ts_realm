@@ -71,6 +71,9 @@ class AccountPanel extends LinearLayout {
     private Button tkGather, tkGo, tkStop;
     private TextView tkPetInfo, tkLine, tkMembers, tkHist;
     private LinearLayout tkCard;
+    private BattleStageView stage;
+    private CheckBox stageAuto;
+    private boolean stageBusy, inFight;
     private int tkBotsGuess = 0;
     private JSONObject tkLast;
 
@@ -93,8 +96,8 @@ class AccountPanel extends LinearLayout {
 
     // ---------- giao diện ----------
     /** Các mục (tab con) của một tài khoản: chỉ hiện một mục, khỏi phải kéo dài. */
-    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "👤 Tài khoản"};
-    private static final int SEC_RUN = 0, SEC_2K = 1, SEC_LO = 2, SEC_FIGHT = 3, SEC_CB = 4, SEC_ACC = 5;
+    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "👤 Tài khoản"};
+    private static final int SEC_RUN = 0, SEC_2K = 1, SEC_LO = 2, SEC_FIGHT = 3, SEC_CB = 4, SEC_STAGE = 5, SEC_ACC = 6;
     private final LinearLayout[] secViews = new LinearLayout[SECTIONS.length];
     private final TextView[] secChips = new TextView[SECTIONS.length];
     private int curSec = -1;
@@ -137,6 +140,31 @@ class AccountPanel extends LinearLayout {
         }
         if (idx != SEC_ACC) prefs.edit().putInt("section", idx).apply();
         if (bodyScroll != null) bodyScroll.scrollTo(0, 0);
+        if (idx == SEC_STAGE) { removeCallbacks(stageTick); post(stageTick); }
+    }
+
+    /** Chỉ hỏi dữ liệu trận khi tab Sân đấu đang hiện. */
+    private final Runnable stageTick = new Runnable() {
+        @Override public void run() {
+            removeCallbacks(this);
+            if (curSec != SEC_STAGE || stage == null) return;
+            if (isShown() && !stageBusy) {
+                stageBusy = true;
+                Py.call(r -> { stageBusy = false; stage.feed(r); }, "battle_stage", tab, stage.since());
+            }
+            postDelayed(this, isShown() ? 300 : 1000);
+        }
+    };
+
+    /** Vừa vào trận: mở tab Sân đấu (nếu đang xem tab này và không gõ chữ). */
+    private void autoStage(JSONObject b) {
+        boolean on = b != null && b.optBoolean("active");
+        boolean started = on && !inFight;
+        inFight = on;
+        if (!started || !stageAuto.isChecked() || !isShown() || curSec == SEC_STAGE || curSec == SEC_ACC) return;
+        if (Build.VERSION.SDK_INT >= 30 && getRootWindowInsets() != null
+                && getRootWindowInsets().isVisible(android.view.WindowInsets.Type.ime())) return;   // đang gõ chữ
+        showSection(SEC_STAGE);
     }
 
     private void showLoadout(int idx) {
@@ -205,7 +233,7 @@ class AccountPanel extends LinearLayout {
         addView(bodyScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         LinearLayout secRun = section(c, body, SEC_RUN), sec2k = section(c, body, SEC_2K),
                 secLo = section(c, body, SEC_LO), secFight = section(c, body, SEC_FIGHT),
-                secCb = section(c, body, SEC_CB), secAcc = section(c, body, SEC_ACC);
+                secCb = section(c, body, SEC_CB), secStage = section(c, body, SEC_STAGE), secAcc = section(c, body, SEC_ACC);
 
         // đăng nhập
         loginCard = Ui.card(c, "Tài khoản");
@@ -404,6 +432,16 @@ class AccountPanel extends LinearLayout {
         er.addView(exp);
         fight.addView(er);
         secFight.addView(fight);
+
+        // sân đấu: xem trận trực tiếp (hình tự vẽ, chỉ đọc)
+        stage = new BattleStageView(c);
+        secStage.addView(stage, new LinearLayout.LayoutParams(-1, -2));
+        stageAuto = Ui.check(c, "Tự mở Sân đấu khi vào trận", prefs.getBoolean("stage_auto", true));
+        stageAuto.setOnCheckedChangeListener((v, on) -> prefs.edit().putBoolean("stage_auto", on).apply());
+        secStage.addView(stageAuto);
+        secStage.addView(Ui.text(c, "Viền vàng: nhân vật và võ tướng của mình. Màu theo hệ: Địa nâu, Thủy xanh dương, Hỏa đỏ, Phong xanh lá.\n"
+                + "Chấm trạng thái: Đ đóng băng · T trói · H hỗn loạn · N ngủ · X độc · K Kết Giới · L Linh Kính · P phản dame · A ẩn · ↑ buff · ↓ giảm chỉ số",
+                12, Ui.DIM));
 
         showLoadout(Math.max(0, Math.min(3, prefs.getInt("lo_tab", 2))));
         showSection(SEC_ACC);
@@ -1205,6 +1243,7 @@ class AccountPanel extends LinearLayout {
         noteLine.setText(s.optString("note", ""));
         applyMini(s.optJSONObject("battle"), s.optJSONObject("tower2k"), task);
         applyBattle(s.optJSONObject("wb"), s.optJSONObject("battle"));
+        autoStage(s.optJSONObject("battle"));
         applyNpc40(s.optJSONObject("npc40"), "npc40".equals(task));
         applyCombine(s.optJSONObject("combine"));
         apply2k(s.optJSONObject("tower2k"), task);

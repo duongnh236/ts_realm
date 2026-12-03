@@ -34,6 +34,7 @@ FIELD_SLOTS = 10           # 2 hàng x 5 ô của phe mình
 MAX_FAILS = 10
 OPEN_TRIES = 3             # điểm chưa đánh mà không ra trận: làm lại tại chỗ từng này lần
 OPEN_GAP = 3.0             # giây chờ giữa 2 lần
+TEAM_WAIT = 15.0           # giây chờ cả đội hiện ở map mới sau khi qua cổng (capture: người chậm nhất ~2,7 s)
 GATE_TIMEOUT = 25.0        # cổng bình thường mở sau 4-5 giây; 60 giây chỉ phí khi còn quái sót
 STEP_LEN = 140             # client TS Realm đi ~140 đơn vị mỗi gói C:006-001
 STEP_GAP = 0.45            # capture: một gói đi mỗi ~0.42 giây (0 = test, không chờ)
@@ -195,6 +196,27 @@ def _track_dialog(client, pkt):
         client._genuine_end_seen = time.time()
 
 
+def wait_team(client, scene, since, stop=None, timeout=TEAM_WAIT):
+    """Sau khi qua cổng: chờ mọi thành viên trong đội hiện ở ``scene`` (S:003-000 PlayerAppear tới sau
+    ``since``) rồi mới đi. Capture 29/11: tới map mới thì 2 người hiện sau ~1 s, người ngoài sau ~2,7 s.
+    Đội trưởng đi trước một đoạn thì người vào sau phải chạy đuổi (người dùng báo 03/12).
+    Trả danh sách tên còn thiếu khi hết giờ (rỗng = đủ)."""
+    me = bytes(getattr(client, "self_entity", b"") or b"")
+    want = [e for e in party_order(client) if e != me]
+    if not want:
+        return []
+    t0 = time.time()
+    while True:
+        seen = getattr(client, "_tk_appear", None) or {}
+        miss = [e for e in want if not (e in seen and seen[e][0] == scene and seen[e][1] >= since - 1.0)]
+        if not miss or time.time() - t0 >= timeout or not client.running or (stop is not None and stop.is_set()):
+            names = getattr(client, "_realm_names", None) or {}
+            return [names.get(e) or e.hex()[:8] for e in miss]
+        if int(getattr(client, "current_map", 0) or 0) != int(scene):
+            return []
+        time.sleep(0.25)
+
+
 def dialog_trace(client, since):
     """Các gói 0x14 server gửi từ mốc ``since`` (để log biết vì sao điểm quái không ra trận)."""
     got = [("+%.1fs %s" % (t - since, h)) for t, h in list(getattr(client, "_tk_trace", None) or ()) if t >= since]
@@ -284,6 +306,7 @@ def _remember_appear(client, pkt):
     if got is None:
         return
     ent, name, scene = got
+    client.__dict__.setdefault("_tk_appear", {})[ent] = (scene, time.time())
     seen = getattr(client, "_realm_names", None)
     if seen is None:
         seen = client._realm_names = {}
@@ -704,6 +727,7 @@ class Climb:
                     why = res
                     break
                 self._fresh = True
+                self._arrived = time.time()
                 if c.current_map == EXIT_MAP:
                     why = "xong"
                     break
@@ -735,6 +759,12 @@ class Climb:
         redo = 0                 # lần đánh lại vì "điểm sau không mở" (không reset khi thắng)
         last_won = None
         fresh = bool(getattr(self, "_fresh", False))
+        if fresh and getattr(self, "_arrived", None):
+            self._set(state="Chờ cả đội qua cổng")
+            late = wait_team(c, scene, self._arrived, self.stop)
+            if late:
+                log.info("2K: %s chờ %ds vẫn chưa thấy %s ở map mới -> đi tiếp", floor_label(scene),
+                         int(TEAM_WAIT), ", ".join(late))
         beaten = set()           # idx đã thắng trên tầng này
         early = 0                # lần quay lại vì chưa đánh đủ mà đã tới cổng
         i = 0
