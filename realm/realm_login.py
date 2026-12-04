@@ -74,6 +74,8 @@ def install(client_module) -> None:
         patch_pet_list(cls)
         patch_notices(cls)
     patch_potion_data(client_module)
+    from . import char_skills
+    char_skills.install(client_module)     # nhận skill Quang / Ám (22xxx, 23xxx) của nhân vật
     from . import weapon_skills
     weapon_skills.install(client_module)   # sau patch_pet_list: phải đọc vũ khí trước khi cắt ThingData
     from . import pet_order

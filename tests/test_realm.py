@@ -1143,6 +1143,48 @@ class BossTsmTest(unittest.TestCase):
         d = self.cb.decide_char(st, [(1, 2)])
         self.assertEqual((d.skill, d.target, d.b), (103, 2, 0))   # 105 thiếu SP, 104 là khống chế
 
+    def test_last_enemy_single_target_max_sp(self):
+        pw = {101: (3.0, 1.0, 0.0, 1), 102: (1.0, 1.0, 0.0, 1), 103: (5.0, 0.3333, 0.0, 10)}
+        from unittest import mock
+        from realm import skill_power
+        with mock.patch.dict(skill_power.POWER, pw):
+            st = self.st(skills_char=[101, 102, 103], char=NS(sp=350, hp=900, hp_max=1000))
+            self.assertEqual(self.cb.decide_char(st, [(1, 2)]).skill, 102)     # 1 con: đơn mục tiêu SP cao nhất
+            st = self.st(skills_char=[101, 102, 103], char=NS(sp=350, hp=900, hp_max=1000),
+                         enemy_hp={2: 5000, 3: 5000}, enemy_slots=[2, 3])
+            self.assertEqual(self.cb.decide_char(st, [(1, 2), (1, 3)]).skill, 101)   # 2 con: như cũ (dame cao nhất)
+
+    def _boss_tracker(self, element, gen=1, turn=1):
+        return NS(generation=gen, turn=turn, units={(0, 2): NS(hp=5000, hp_max=90000, element=element),
+                                                    (0, 1): NS(hp=900, hp_max=3000, element=element)})
+
+    def test_boss_lock_water_or_earth(self):
+        cr._buff_cast.clear()
+        self.COST[10033] = 40
+        try:
+            for el, want in ((2, 10033), (1, 10033), (3, 103)):
+                cr._buff_cast.clear()
+                st = self.st(skills_char=[103, 10033], char=NS(sp=350, hp=900, hp_max=1000),
+                             tracker=self._boss_tracker(el), enemy_hp={2: 5000, 1: 900}, enemy_slots=[1, 2])
+                d = self.cb.decide_char(st, [(1, 1), (1, 2)])
+                self.assertEqual(d.skill, want, el)
+                if want == 10033:
+                    self.assertEqual((d.target, d.b), (2, 0))                # nhắm boss (máu tối đa lớn nhất)
+            # boss đã dính Bộc Cầm -> đánh dame
+            cr._buff_cast.clear()
+            st = self.st(skills_char=[103, 10033], char=NS(sp=350, hp=900, hp_max=1000), tracker=self._boss_tracker(2),
+                         enemy_hp={2: 5000, 1: 900}, enemy_slots=[1, 2], status_by_kind={(0, 2): {"c": 10033}})
+            self.assertEqual(self.cb.decide_char(st, [(1, 1), (1, 2)]).skill, 103)
+            # cùng lượt: nhân vật đã đánh Bộc Cầm thì pet không đánh trùng
+            cr._buff_cast.clear()
+            st = self.st(skills_char=[10033], pet_skills=[103, 10033], char=NS(sp=350, hp=900, hp_max=1000),
+                         pet=NS(sp=350, hp=900, hp_max=1000), tracker=self._boss_tracker(2),
+                         enemy_hp={2: 5000, 1: 900}, enemy_slots=[1, 2])
+            self.assertEqual(self.cb.decide_char(st, [(1, 1), (1, 2)]).skill, 10033)
+            self.assertEqual(self.cb.decide_pet(st, [(1, 1), (1, 2)]).skill, 103)
+        finally:
+            self.COST.pop(10033, None)
+
     def test_no_sp_normal_attack(self):
         st = self.st(skills_char=[101, 102], char=NS(sp=5, hp=900, hp_max=1000))
         self.assertEqual(self.cb.decide_char(st, [(1, 2)]).skill, 10000)
@@ -2761,3 +2803,44 @@ class CharReflectTest(unittest.TestCase):
                      allies={(3, 2): NS(hp=900, hp_max=1000)})
         d = self.cb.decide_char(st, [(1, 2)])
         self.assertEqual(getattr(d, "skill", d), 11012)                  # giải Kính chứ không đánh / thủ
+
+
+class CharSkillsTest(unittest.TestCase):
+    """Skill Quang (22xxx) / Ám (23xxx) của nhân vật phải vào state.skills_char (ts_bot chỉ nhận <= 0x3fff)."""
+
+    def setUp(self):
+        from realm import char_skills
+        self.cs = char_skills
+
+    @staticmethod
+    def _list(ids):
+        body = len(ids).to_bytes(2, "little") + b"".join(s.to_bytes(2, "little") + b"\x05" for s in ids)
+        return b"\0" * 7 + b"\xff\xff\xff" + body + b"\0\0"
+
+    def test_0x05_keeps_light_dark(self):
+        ids = [10001, 13010, 22016, 23002, 23016]
+        got, lv = self.cs.parse_skill_list(self._list(ids)[7:], {})
+        self.assertEqual(got, ids)
+        self.assertEqual(lv[22016], 5)
+
+    def test_skill_bar_keeps_light_dark(self):
+        payload = b"\x01\x00" + b"\x03\x05" + b"".join(s.to_bytes(2, "little") for s in (10005, 22001, 23026)) + b"\0\0"
+        self.assertEqual(self.cs.parse_skill_bar(payload, {}), [(3, [10005, 22001, 23026])])
+
+    def test_unknown_high_id_only_if_in_skill_info(self):
+        self.assertFalse(self.cs.valid_skill(32001, {}))
+        self.assertTrue(self.cs.valid_skill(32001, {32001: {}}))
+        self.assertFalse(self.cs.valid_skill(9999, {}))
+
+    def test_patch_client_fills_state(self):
+        class C:
+            def _parse_skill_list_0x05(self, pkt): pass
+            def _on_skill_bar(self, pkt): pass
+        self.cs.patch_client(C, None)
+        c = C()
+        c._label, c.char_skill_lv = "t", {}
+        c.state = NS(skills_char=[], pet_skills=[], skills_pet=set())
+        c._parse_skill_list_0x05(self._list([10001, 22016, 23016]))
+        self.assertEqual(c.state.skills_char, [10001, 22016, 23016])
+        c._on_skill_bar(b"\0" * 7 + b"\x01\x00\x03\x05" + (23002).to_bytes(2, "little") + b"\0\0" + b"\0" * 4)
+        self.assertIn(23002, c.state.skills_char)

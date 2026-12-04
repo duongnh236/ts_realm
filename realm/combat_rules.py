@@ -59,6 +59,8 @@ RULES = {"cleanse": True, "dispel": True, "dispel_mode": "worthy", "avoid_barrie
          # Boss TG: bước bỏ qua trong trận ("heal" = skill hồi máu, "sp_restore" = skill hồi SP).
          # Hồi SP trong boss chỉ khi có người SP < boss_sp_below.
          "boss_skip": ["heal"], "boss_sp_below": 0.3,
+         # Boss TG hệ Địa (1) / Thủy (2): ưu tiên Bộc Cầm (10033) khống chế boss (Dương 04/12).
+         "boss_lock_skill": 10033, "boss_lock_elements": [1, 2], "boss_lock_tries": 3,
          # 40 NPC / Nhị Kiều / Boss TG: con có skill nguy hiểm (realm/npc_danger.py) bị đánh trước,
          # cùng mức thì con ít máu. danger_min_tier: 1 = cả skill đánh toàn phe, 2 = khống chế mềm /
          # Kết Giới trở lên, 3 = chỉ phản dame + khống chế cứng diện rộng.
@@ -352,6 +354,65 @@ def try_mirror(combat, state, unit, skills, stat):
         _buff_cast[ck] = (gen, turn)
     log.info("[%s] địch còn %d con biết khống chế -> soi Linh Kính lên mình", state.label, len(casters))
     return combat.Decision(unit, state.my_atype, pos[1], sk, b=pos[0])
+
+
+def boss_pos(state):
+    """Ô (hàng, cột) của boss trong trận Boss TG = con địch còn sống có máu tối đa lớn nhất; và unit của nó."""
+    units = getattr(getattr(state, "tracker", None), "units", None) or {}
+    hp = getattr(state, "enemy_hp", None) or {}
+    rows = tuple(getattr(state, "enemy_rows", (0, 1)))
+    best = None
+    for key, u in units.items():
+        if key[0] not in rows or getattr(u, "hp_max", 0) <= 0:
+            continue
+        if hp.get(key[0] * 10 + key[1], getattr(u, "hp", 0)) <= 0:
+            continue
+        if best is None or u.hp_max > best[1].hp_max:
+            best = (key, u)
+    return best
+
+
+def try_boss_lock(combat, state, unit, skills, stat, options):
+    """Boss TG: boss hệ Thủy / Địa (``boss_lock_elements``) chưa bị khoá -> đánh Bộc Cầm 10033
+    (``boss_lock_skill``) lên boss. Mỗi lượt chỉ 1 unit trong đội làm; mỗi trận thử tối đa
+    ``boss_lock_tries`` lần liền không thấy dính (boss kháng) thì thôi."""
+    if getattr(state, "realm_mode", None) != "boss" or _dead(stat):
+        return None
+    sk = int(RULES.get("boss_lock_skill", 10033))
+    if sk not in (skills or ()) or getattr(stat, "sp", 0) < combat._skill_cost(sk):
+        return None
+    b = boss_pos(state)
+    if b is None:
+        return None
+    pos, u = b
+    if int(getattr(u, "element", 0) or 0) not in tuple(RULES.get("boss_lock_elements", (1, 2))):
+        return None
+    gen, turn = _fight_key(state)
+    ck = (_group(state), "boss_lock", gen)
+    if sl.is_hard_locked(getattr(state, "status_by_kind", None) or {}, pos):
+        with _lock:
+            last = _buff_cast.get(ck)
+            if last is not None:
+                _buff_cast[ck] = (last[0], last[1], 0)    # đã dính: hết khoá thì được thử lại từ đầu
+        return None
+    if pos in avoided(state):
+        return None        # đang Linh Kính / phản dame: khống chế dội ngược
+    with _lock:
+        last = _buff_cast.get(ck)
+        tries = last[2] if last is not None and last[0] == gen else 0
+        if last is not None and last[0] == gen and turn - last[1] < 1:
+            return None    # lượt này đã có unit khác đánh Bộc Cầm
+        if tries >= int(RULES.get("boss_lock_tries", 3)):
+            return None
+        _buff_cast[ck] = (gen, turn, tries + 1)
+    at = state.my_atype
+    offered = combat._offered_targets(options, at)
+    log.info("[%s] boss hệ %s -> %s đánh Bộc Cầm khống chế boss", state.label,
+             {1: "Địa", 2: "Thủy"}.get(int(u.element), u.element), "nhân vật" if unit == combat.config.UNIT_CHAR else "pet")
+    p = pos[0] * 10 + pos[1]
+    if hasattr(combat, "_attack"):
+        return combat._attack(unit, at, p, sk, offered[0] if offered else 1, offered)
+    return combat.Decision(unit, at, pos[1], sk, b=pos[0])
 
 
 def _dead(stat):
@@ -723,6 +784,7 @@ def tsm_decide(combat, state, unit, skills, stat, options, tag, spam, fire_min, 
         heal,
         lambda: try_cleanse(combat, state, unit, skills, stat, options),
         lambda: try_mirror(combat, state, unit, skills, stat),
+        lambda: try_boss_lock(combat, state, unit, skills, stat, options),
         damage_first,
         lambda: combat._try_protect(state, unit, skills, stat) if _guard_first(state, stat) else None,
         lambda: combat._try_cc(state, unit, skills, stat, options, "high"),
@@ -868,6 +930,20 @@ def best_attack_skill(combat, skills, sp, enemies=1, single=False):
                                     -order.index(s)))
 
 
+def single_max_sp_skill(combat, skills, sp):
+    """Skill dame ĐƠN mục tiêu (không phải khống chế) tốn SP cao nhất mà còn đủ SP; không có -> None.
+    Dùng khi địch chỉ còn 1 con (``last_target_max_sp``)."""
+    cc = getattr(combat, "CC_SKILLS", frozenset())
+    normal = getattr(combat.config, "SKILL_NORMAL", 10000)
+    cand = [s for s in (skills or ()) if s != normal and s not in cc and combat._is_attack(s)
+            and combat._skill_cost(s) <= sp and skill_power.targets(s) <= 1]
+    if not cand:
+        return None
+    order = list(skills)
+    return max(cand, key=lambda s: (combat._skill_cost(s), round(skill_power.single_target_score(s), 4),
+                                    -order.index(s)))
+
+
 def _danger_alive(state):
     lv = int(RULES.get("danger_min_tier", 1))
     return any(hp > 0 and npc_danger.danger_of(state, p) >= lv
@@ -912,7 +988,13 @@ def auto_attack(combat, state, unit, skills, stat, options, boss=False):
         sp = 0
     if not boss:
         sp = attack_sp(combat, state, skills, sp)
-    sk = best_attack_skill(combat, skills, sp, enemies, single=single)
+    alive = _alive_count(getattr(state, "enemy_hp", None)) or len(es)
+    sk = None
+    if alive < 2 and RULES.get("last_target_max_sp", True):
+        # còn 1 con: skill đơn mục tiêu tốn SP cao nhất (Dương 04/12)
+        sk = single_max_sp_skill(combat, skills, sp)
+    if sk is None:
+        sk = best_attack_skill(combat, skills, sp, enemies, single=single)
     if enemies > 1 and skill_power.targets(sk) > 1 and hasattr(combat, "_train_target"):
         center = combat._train_target(es, offered)
         if center is not None:

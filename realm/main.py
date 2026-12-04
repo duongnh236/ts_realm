@@ -27,6 +27,8 @@ def connect(train_bot, cfg_mod, settings, account):
         ip, sid = sv["ip"], sv["id"]
     else:
         from train_bot.login import login
+        from . import char_skills
+        char_skills.install(client_mod)    # skill Quang / Ám (server thường cũng cần)
         ip_fn = getattr(cfg_mod, "server_ip", None) or getattr(cfg_mod, "_server_ip")
         id_fn = getattr(cfg_mod, "server_id", None) or getattr(cfg_mod, "_server_id")
         ip, sid = ip_fn(server), id_fn(server)
