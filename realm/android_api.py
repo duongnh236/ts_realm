@@ -635,7 +635,7 @@ def combine(tab, opts_json="{}"):
     return _json(_session(tab).combine(json.loads(opts_json or "{}")))
 
 
-from .lohk_api import lohk_start, lohk_status, lohk_stop  # noqa: E402,F401  (tab Lật ô TS Legend)
+from .lohk_api import lohk_logout, lohk_start, lohk_status, lohk_stop  # noqa: E402,F401  (tab Lật ô TS Legend)
 
 
 def busy_count():

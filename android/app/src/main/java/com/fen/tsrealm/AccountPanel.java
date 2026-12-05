@@ -70,7 +70,7 @@ class AccountPanel extends LinearLayout {
     private EditText tkFails;
     // Lò Hoàng Kim TS Legend (kết nối riêng, không dùng phiên đăng nhập của tab)
     private EditText lkUser, lkPass, lkTarget, lkGold, lkXu, lkPer;
-    private Button lkGo, lkStop;
+    private Button lkGo, lkStop, lkOut;
     private TextView lkState, lkLog;
     private int lkNext;
     private boolean lkRunning, lkPolling;
@@ -479,8 +479,11 @@ class AccountPanel extends LinearLayout {
         lkStop = Ui.button(c, "■  Dừng", Ui.BAD);
         lkGo.setOnClickListener(v -> onLohkStart());
         lkStop.setOnClickListener(v -> Py.call(x -> pollLohk(), "lohk_stop", tab));
+        lkOut = Ui.button(c, "Đăng xuất", Ui.FIELD);
+        lkOut.setOnClickListener(v -> onLohkLogout());
         r.addView(lkGo);
         r.addView(lkStop);
+        r.addView(lkOut);
         card.addView(r);
         lkState = Ui.text(c, "Chưa chạy", 13, Ui.DIM);
         lkState.setTypeface(Typeface.DEFAULT_BOLD);
@@ -514,6 +517,19 @@ class AccountPanel extends LinearLayout {
                 "lohk_start", tab, u, pw, o.toString());
     }
 
+    /** Ngắt kết nối TS Legend + xoá tài khoản/mật khẩu đã nhập trong tab Lật ô. */
+    private void onLohkLogout() {
+        Py.call(x -> {
+            lkRunning = false;
+            lkUser.setText("");
+            lkPass.setText("");
+            prefs.edit().remove("lk_user").apply();
+            lkState.setText("Đã đăng xuất");
+            refreshLohk();
+            pollLohk();
+        }, "lohk_logout", tab);
+    }
+
     private void pollLohk() {
         if (lkPolling) return;
         lkPolling = true;
@@ -532,7 +548,8 @@ class AccountPanel extends LinearLayout {
                 while (it.hasNext()) sb.append(it.next()).append('\n');
                 lkLog.setText(sb.toString());
             }
-            String st = lkRunning ? "● Đang lật" : (lkLines.isEmpty() ? "Chưa chạy" : "● Đã dừng");
+            String st = lkRunning ? "● Đang lật" : (lkLines.isEmpty() ? "Chưa chạy"
+                    : lkLines.peekLast().contains("Đã đăng xuất") ? "Đã đăng xuất" : "● Đã dừng");
             if (!x.isNull("xu_now") && x.has("xu_now")) st += "  ·  Xu đỏ còn " + x.opt("xu_now");
             if (!x.isNull("gold_now") && x.has("gold_now")) st += "  ·  Vàng còn " + x.opt("gold_now");
             lkState.setText(st);

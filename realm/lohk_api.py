@@ -2,6 +2,7 @@
 
     lohk_start(tab, user, pw, opts_json) -> {"ok": true}   opts: {target, gold, xu, per_board, want}
     lohk_stop(tab)                       -> {"ok": true}
+    lohk_logout(tab)                     -> {"ok": true}  dừng + ngắt kết nối ngay
     lohk_status(tab, since)              -> {"running", "next", "lines", "summary", "got", "xu_now", ...}
 """
 from __future__ import annotations
@@ -102,6 +103,21 @@ def lohk_stop(tab):
         c = r.client
         if c is not None:                          # đang chờ server thì cắt luôn
             threading.Timer(3.0, lambda: r.running and c.close()).start()
+    return _j({"ok": True})
+
+
+def lohk_logout(tab):
+    """Nút Đăng xuất: dừng + cắt kết nối TS Legend ngay (không chờ lần lật đang dở)."""
+    r = _RUNS.get(str(tab))
+    if r:
+        r.stop.set()
+        c = r.client
+        if c is not None:
+            try:
+                c.close()
+            except Exception:
+                pass
+        r.add("Đã đăng xuất tài khoản TS Legend")
     return _j({"ok": True})
 
 

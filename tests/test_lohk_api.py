@@ -37,6 +37,16 @@ class Api(unittest.TestCase):
         finally:
             L.LegendClient = real
 
+    def test_logout(self):
+        r = A._Run()
+        closed = []
+        r.client = type("C", (), {"close": lambda self: closed.append(1)})()
+        A._RUNS["t3"] = r
+        self.assertTrue(json.loads(A.lohk_logout("t3"))["ok"])
+        self.assertTrue(r.stop.is_set())
+        self.assertEqual(closed, [1])
+        self.assertIn("Đã đăng xuất", json.loads(A.lohk_status("t3", 0))["lines"][-1])
+
     def test_needs_password(self):
         self.assertFalse(json.loads(A.lohk_start("t2", "u", ""))["ok"])
 
