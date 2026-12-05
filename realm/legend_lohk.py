@@ -122,6 +122,13 @@ def parse_sell(pkt: bytes, sub: int):
     return None
 
 
+def parse_gold(pkt: bytes):
+    """S:035-005 ``u32`` = vàng của nhân vật (capture: 9202 lúc đăng nhập, -5 mỗi lần làm mới)."""
+    if len(pkt) >= 13 and pkt[6] == 0x23 and pkt[7] == 0x05:
+        return struct.unpack_from("<I", pkt, 9)[0]
+    return None
+
+
 def top_prize(board):
     tops = [e for e in board or [] if e["tier"] >= TOP_TIER]
     return tops[0] if tops else None
@@ -172,6 +179,7 @@ class LegendClient:
         self.buf = bytearray()
         self.board = None
         self.counter = None
+        self.gold = None
         self.cv = threading.Condition()
         self.events = []          # (kind, value)
         self.alive = False
@@ -233,6 +241,9 @@ class LegendClient:
             c = parse_counter(pkt)
             if c is not None:
                 self.counter = c
+            g = parse_gold(pkt)
+            if g is not None:
+                self.gold = g
             f = parse_flip(pkt)
             if f is not None:
                 self.events.append(("flip", f))
@@ -307,7 +318,8 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
         on_client(c)
     halted = should_stop or (lambda: False)
     st = {"reason": "", "got": 0, "won_top": 0, "boards": 0, "refresh": 0, "gold_spent": 0,
-          "xu_start": None, "xu_now": None, "xu_spent": 0, "flips": [], "price": 5}
+          "xu_start": None, "xu_now": None, "xu_spent": 0, "flips": [], "price": 5,
+          "gold_now": None}
     rng = random.Random()
     want = set(want or ())
 
@@ -317,6 +329,7 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
 
     def sync_xu():
         st["xu_now"] = c.counter
+        st["gold_now"] = getattr(c, "gold", None)
         if st["xu_start"] is not None and c.counter is not None:
             st["xu_spent"] = st["xu_start"] - c.counter
 
@@ -326,11 +339,15 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
         st["xu_start"] = c.counter
         sync_xu()
         top = top_prize(c.board)
-        log("Đăng nhập xong. Xu đỏ: %s. Hoàng Kim hiện tại: %s" % (c.counter, describe(top) if top else "không có"))
+        log("Đăng nhập xong. Xu đỏ: %s. Vàng: %s. Hoàng Kim hiện tại: %s"
+            % (c.counter, getattr(c, "gold", None), describe(top) if top else "không có"))
 
         def refresh():
             if max_refresh is not None and st["refresh"] >= max_refresh:
                 return "đủ %d lần làm mới" % max_refresh
+            gold = getattr(c, "gold", None)
+            if gold is not None and gold < st["price"]:
+                return "hết vàng (còn %d, làm mới cần %d)" % (gold, st["price"])
             try:
                 price = c.super_refresh(max_price)
             except RuntimeError as e:
@@ -339,8 +356,9 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
             st["gold_spent"] += int(price or 0)
             st["price"] = int(price or st["price"])
             t = top_prize(c.board)
-            log("Làm mới #%d (-%s vàng, đã tiêu %d): Hoàng Kim = %s"
-                % (st["refresh"], price, st["gold_spent"], describe(t) if t else "-"))
+            sync_xu()
+            log("Làm mới #%d (-%s vàng, đã tiêu %d, còn %s): Hoàng Kim = %s"
+                % (st["refresh"], price, st["gold_spent"], st["gold_now"], describe(t) if t else "-"))
             return None
 
         def gold_left_ok():
@@ -426,7 +444,7 @@ def summary(st) -> str:
     lines = ["Dừng: %s" % st["reason"],
              "Trúng: %d Làm Mới Hoàng Kim (%d lần trúng Hoàng Kim)" % (st["got"], st["won_top"]),
              "Xu đỏ: tiêu %d, còn %s" % (st["xu_spent"], st["xu_now"]),
-             "Vàng: tiêu %d (%d lần làm mới)" % (st["gold_spent"], st["refresh"]),
+             "Vàng: tiêu %d, còn %s (%d lần làm mới)" % (st["gold_spent"], st.get("gold_now"), st["refresh"]),
              "Bảng đã lật: %d, tổng ô lật: %d" % (st["boards"], len(st["flips"])),
              "Quà đã nhận:"]
     got = prizes(st)

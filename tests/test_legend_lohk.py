@@ -51,6 +51,12 @@ class Parse(unittest.TestCase):
         self.assertEqual(L.parse_sell(plain(0x54, 1, bytes.fromhex("2e000105000000")), 1), (True, 5))
         self.assertEqual(L.parse_sell(plain(0x54, 2, bytes.fromhex("2e0001")), 2), (True, None))
 
+    def test_gold(self):
+        # S:035-005 capture: 9202 lúc đăng nhập, 9197 sau lần làm mới đầu
+        self.assertEqual(L.parse_gold(plain(0x23, 5, bytes.fromhex("f223000000000000"))), 9202)
+        self.assertEqual(L.parse_gold(plain(0x23, 5, bytes.fromhex("ed23000000000000"))), 9197)
+        self.assertIsNone(L.parse_gold(plain(0x23, 6, bytes.fromhex("ed23000000000000"))))
+
     def test_split_frames(self):
         buf = bytearray(b"\x01" + plain(0x0A, 0) + plain(0x5C, 1, b"\xc4\x03")[:5])
         self.assertEqual(L.split_frames(buf), [plain(0x0A, 0)])
@@ -118,6 +124,20 @@ class Run(unittest.TestCase):
         st = L.run("u", "p", max_gold=12, client=c, log=quiet)
         self.assertEqual(c.refreshed, 2)
         self.assertIn("12 vàng", st["reason"])
+
+    def test_stop_when_gold_low(self):
+        c = FakeClient([full(0x6450)] * 10, {})
+        c.gold = 12
+        orig = c.super_refresh
+
+        def sr(max_price=None):
+            c.gold -= 5
+            return orig(max_price)
+        c.super_refresh = sr
+        st = L.run("u", "p", client=c, log=quiet)
+        self.assertEqual(c.refreshed, 2)
+        self.assertIn("hết vàng (còn 2", st["reason"])
+        self.assertIn("Vàng: tiêu 10, còn 2", L.summary(st))
 
     def test_server_refuses_refresh(self):
         c = FakeClient([full(0x6450)], {})

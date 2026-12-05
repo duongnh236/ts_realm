@@ -534,6 +534,7 @@ class AccountPanel extends LinearLayout {
             }
             String st = lkRunning ? "● Đang lật" : (lkLines.isEmpty() ? "Chưa chạy" : "● Đã dừng");
             if (!x.isNull("xu_now") && x.has("xu_now")) st += "  ·  Xu đỏ còn " + x.opt("xu_now");
+            if (!x.isNull("gold_now") && x.has("gold_now")) st += "  ·  Vàng còn " + x.opt("gold_now");
             lkState.setText(st);
             refreshLohk();
         }, "lohk_status", tab, lkNext);

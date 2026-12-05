@@ -84,8 +84,7 @@ def lohk_start(tab, user, pw, opts_json="{}"):
                          max_points=_int(o.get("xu")), log_file=log_file,
                          target_qty=_int(o.get("target")), max_gold=_int(o.get("gold")),
                          should_stop=r.stop.is_set, on_client=lambda c: setattr(r, "client", c))
-            for line in L.summary(r.st).split("\n"):
-                r.add(line)
+            r.add("===== TỔNG KẾT =====\n" + L.summary(r.st))   # 1 khối, app hiện mới nhất ở trên
         except Exception as e:                     # sai mật khẩu, rớt mạng...
             r.error = str(e)
             r.add("Lỗi: %s" % e)
@@ -119,4 +118,4 @@ def lohk_status(tab, since=0):
     c = r.client
     return _j({"running": r.running, "next": nxt, "lines": lines, "error": r.error,
                "summary": L.summary(st) if st else "",
-               "xu_now": getattr(c, "counter", None)})
+               "xu_now": getattr(c, "counter", None), "gold_now": getattr(c, "gold", None)})
