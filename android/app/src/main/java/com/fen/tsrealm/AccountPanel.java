@@ -71,7 +71,8 @@ class AccountPanel extends LinearLayout {
     // Lò Hoàng Kim TS Legend (kết nối riêng, không dùng phiên đăng nhập của tab)
     private EditText lkUser, lkPass, lkTarget, lkGold, lkXu, lkPer;
     private Button lkGo, lkStop, lkOut;
-    private TextView lkState, lkLog;
+    private TextView lkState, lkLog, lkWins;
+    private int lkWinCount = -1;
     private int lkNext;
     private boolean lkRunning, lkPolling;
     private final java.util.ArrayDeque<String> lkLines = new java.util.ArrayDeque<>();
@@ -488,6 +489,16 @@ class AccountPanel extends LinearLayout {
         lkState = Ui.text(c, "Chưa chạy", 13, Ui.DIM);
         lkState.setTypeface(Typeface.DEFAULT_BOLD);
         card.addView(lkState);
+        lkWins = Ui.text(c, "", 15, 0xFF2B2100);
+        lkWins.setTypeface(Typeface.DEFAULT_BOLD);
+        lkWins.setBackground(Ui.round(c, 0xFFFFC83D, 10));
+        int wp = Ui.dp(c, 10);
+        lkWins.setPadding(wp, wp, wp, wp);
+        lkWins.setTextIsSelectable(true);
+        lkWins.setVisibility(GONE);
+        LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(-1, -2);
+        wl.topMargin = wl.bottomMargin = Ui.dp(c, 8);
+        card.addView(lkWins, wl);
         lkLog = Ui.text(c, "", 12, Ui.TEXT);
         lkLog.setTypeface(Typeface.MONOSPACE);
         lkLog.setTextIsSelectable(true);
@@ -510,6 +521,8 @@ class AccountPanel extends LinearLayout {
         } catch (Exception ignored) {}
         lkLines.clear();
         lkNext = 0;
+        lkWinCount = -1;
+        lkWins.setVisibility(GONE);
         lkLog.setText("");
         lkRunning = true;
         refreshLohk();
@@ -552,9 +565,33 @@ class AccountPanel extends LinearLayout {
                     : lkLines.peekLast().contains("Đã đăng xuất") ? "Đã đăng xuất" : "● Đã dừng");
             if (!x.isNull("xu_now") && x.has("xu_now")) st += "  ·  Xu đỏ còn " + x.opt("xu_now");
             if (!x.isNull("gold_now") && x.has("gold_now")) st += "  ·  Vàng còn " + x.opt("gold_now");
+            if (x.optInt("refresh") > 0 || x.optInt("boards") > 0)
+                st += "\nLàm mới " + x.optInt("refresh") + " lần  ·  Bảng đã lật " + x.optInt("boards")
+                        + "  ·  " + x.optInt("got") + " vé Làm Mới HK";
+            showLohkWins(x.optJSONArray("wins"));
             lkState.setText(st);
             refreshLohk();
         }, "lohk_status", tab, lkNext);
+    }
+
+    /** Khung vàng nổi bật: số lần trúng giải đặc biệt + từng lần trúng (mới nhất trên cùng). */
+    private void showLohkWins(JSONArray w) {
+        if (w == null) return;
+        if (w.length() == lkWinCount) return;
+        boolean newWin = lkWinCount >= 0 && w.length() > lkWinCount;
+        lkWinCount = w.length();
+        if (w.length() == 0) { lkWins.setVisibility(GONE); return; }
+        StringBuilder sb = new StringBuilder("🏆 GIẢI ĐẶC BIỆT: " + w.length() + " lần");
+        for (int i = w.length() - 1; i >= 0; i--) {
+            JSONObject o = w.optJSONObject(i);
+            if (o == null) continue;
+            sb.append("\n#").append(i + 1).append("  ").append(o.optString("t")).append("  ")
+                    .append(o.optString("name")).append(" x").append(o.optInt("qty"))
+                    .append("  (bảng ").append(o.optInt("board")).append(", lật lần ").append(o.optInt("n")).append(")");
+        }
+        lkWins.setText(sb.toString());
+        lkWins.setVisibility(VISIBLE);
+        if (newWin) toast("🏆 Trúng giải đặc biệt! (" + w.length() + " lần)");
     }
 
     private void refreshLohk() {

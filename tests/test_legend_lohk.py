@@ -118,6 +118,19 @@ class Run(unittest.TestCase):
         self.assertEqual(len(c.flipped), 4)
         self.assertEqual(c.refreshed, 1)                   # trúng thì làm mới, đủ thì dừng luôn
         self.assertIn("đủ 120", st["reason"])
+        self.assertEqual(len(st["wins"]), 2)
+        self.assertEqual(st["wins"][0]["qty"], 60)
+        self.assertIn("Giải đặc biệt: 2 lần", L.summary(st))
+
+    def test_live_state_and_quiet_log(self):
+        lines, live = [], {}
+        c = FakeClient([full(0x6450)] * 45 + [full(0xFF8B)], {})
+        c.prize_for = lambda n: 1
+        L.run("u", "p", target_qty=60, client=c, log=lines.append, state=live, quiet_refresh=True)
+        self.assertEqual(live["refresh"], 45)
+        self.assertEqual(len(live["wins"]), 1)
+        refresh_lines = [x for x in lines if x.startswith("Làm mới")]
+        self.assertEqual(len(refresh_lines), 3)        # #20, #40 và #45 (bảng đạt)
 
     def test_gold_limit(self):
         c = FakeClient([full(0x6450)] * 10, {})

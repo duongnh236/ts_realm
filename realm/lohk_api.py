@@ -28,6 +28,7 @@ class _Run:
         self.st = None
         self.client = None
         self.error = ""
+        self.live = {}                 # trạng thái run() cập nhật trong lúc chạy
 
     def add(self, msg):
         with _LOCK:
@@ -84,7 +85,8 @@ def lohk_start(tab, user, pw, opts_json="{}"):
             r.st = L.run(user, pw, want, None, None, None, log=r.add, flips_per_board=per,
                          max_points=_int(o.get("xu")), log_file=log_file,
                          target_qty=_int(o.get("target")), max_gold=_int(o.get("gold")),
-                         should_stop=r.stop.is_set, on_client=lambda c: setattr(r, "client", c))
+                         should_stop=r.stop.is_set, on_client=lambda c: setattr(r, "client", c),
+                         state=r.live, quiet_refresh=True)
             r.add("===== TỔNG KẾT =====\n" + L.summary(r.st))   # 1 khối, app hiện mới nhất ở trên
         except Exception as e:                     # sai mật khẩu, rớt mạng...
             r.error = str(e)
@@ -132,6 +134,10 @@ def lohk_status(tab, since=0):
         nxt = r.base + len(r.lines)
     st = r.st or {}
     c = r.client
+    lv = r.live
+    wins = [dict(w) for w in lv.get("wins") or []]
     return _j({"running": r.running, "next": nxt, "lines": lines, "error": r.error,
                "summary": L.summary(st) if st else "",
-               "xu_now": getattr(c, "counter", None), "gold_now": getattr(c, "gold", None)})
+               "xu_now": getattr(c, "counter", None), "gold_now": getattr(c, "gold", None),
+               "wins": wins, "got": lv.get("got", 0), "refresh": lv.get("refresh", 0),
+               "boards": lv.get("boards", 0), "flips": len(lv.get("flips") or [])})

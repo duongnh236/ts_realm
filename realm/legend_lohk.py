@@ -303,7 +303,8 @@ _sleep = time.sleep      # test thay bằng hàm rỗng
 
 def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max_price=None, log=print,
         client=None, flips_per_board=3, max_points=None, log_file=None,
-        target_item=TICKET, target_qty=None, max_gold=None, should_stop=None, on_client=None):
+        target_item=TICKET, target_qty=None, max_gold=None, should_stop=None, on_client=None,
+        state=None, quiet_refresh=False):
     """Lật Lò Hoàng Kim theo bảng:
 
     * Bảng mà quà Hoàng Kim (hạng 4) không thuộc ``want`` -> siêu cấp làm mới luôn (tốn vàng).
@@ -312,14 +313,17 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
     * Cộng dồn số ``target_item`` trúng được (mọi hạng). Dừng khi đủ ``target_qty``, hết vàng
       (``max_gold`` hoặc server từ chối làm mới), hết xu đỏ (điểm lò < giá lần lật tiếp), hoặc
       chạm ``max_refresh`` / ``max_flips`` / ``max_points``.
-    Trả dict trạng thái (``reason`` = lý do dừng)."""
+    ``state``: dict để bên ngoài đọc trạng thái lúc đang chạy (app). ``quiet_refresh``: chỉ ghi log
+    làm mới khi ra bảng đạt hoặc mỗi 20 lần (bớt log).
+    Trả dict trạng thái (``reason`` = lý do dừng, ``wins`` = các lần trúng Hoàng Kim)."""
     c = client or LegendClient(log=log)
     if on_client:
         on_client(c)
     halted = should_stop or (lambda: False)
-    st = {"reason": "", "got": 0, "won_top": 0, "boards": 0, "refresh": 0, "gold_spent": 0,
-          "xu_start": None, "xu_now": None, "xu_spent": 0, "flips": [], "price": 5,
-          "gold_now": None}
+    st = state if state is not None else {}
+    st.update({"reason": "", "got": 0, "won_top": 0, "boards": 0, "refresh": 0, "gold_spent": 0,
+               "xu_start": None, "xu_now": None, "xu_spent": 0, "flips": [], "price": 5,
+               "gold_now": None, "wins": []})
     rng = random.Random()
     want = set(want or ())
 
@@ -357,8 +361,9 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
             st["price"] = int(price or st["price"])
             t = top_prize(c.board)
             sync_xu()
-            log("Làm mới #%d (-%s vàng, đã tiêu %d, còn %s): Hoàng Kim = %s"
-                % (st["refresh"], price, st["gold_spent"], st["gold_now"], describe(t) if t else "-"))
+            if not quiet_refresh or wanted(c.board, want) or st["refresh"] % 20 == 0:
+                log("Làm mới #%d (-%s vàng, đã tiêu %d, còn %s): Hoàng Kim = %s"
+                    % (st["refresh"], price, st["gold_spent"], st["gold_now"], describe(t) if t else "-"))
             return None
 
         def gold_left_ok():
@@ -408,7 +413,10 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
                         % (tile, describe(e), c.counter, st["got"], item_name(target_item)))
                     if e["tier"] >= TOP_TIER:
                         st["won_top"] += 1
-                        log("  TRÚNG HOÀNG KIM: %s" % describe(e))
+                        st["wins"].append({"t": time.strftime("%H:%M:%S"), "board": st["boards"], "n": n + 1,
+                                           "tile": tile, "item": e["item"], "qty": e["qty"],
+                                           "name": item_name(e["item"]), "refresh": st["refresh"]})
+                        log("  🏆 TRÚNG HOÀNG KIM: %s" % describe(e))
                         break
                     if target_qty is not None and st["got"] >= target_qty:
                         break
@@ -446,7 +454,10 @@ def summary(st) -> str:
              "Xu đỏ: tiêu %d, còn %s" % (st["xu_spent"], st["xu_now"]),
              "Vàng: tiêu %d, còn %s (%d lần làm mới)" % (st["gold_spent"], st.get("gold_now"), st["refresh"]),
              "Bảng đã lật: %d, tổng ô lật: %d" % (st["boards"], len(st["flips"])),
-             "Quà đã nhận:"]
+             "Giải đặc biệt: %d lần" % len(st.get("wins") or [])]
+    lines += ["  🏆 %s  %s x%d (bảng %d, lần lật %d)" % (w["t"], w["name"], w["qty"], w["board"], w["n"])
+              for w in st.get("wins") or []]
+    lines += ["Quà đã nhận:"]
     got = prizes(st)
     lines += ["  - %s x%d (%d lần)" % r for r in got] or ["  (chưa có)"]
     return "\n".join(lines)
