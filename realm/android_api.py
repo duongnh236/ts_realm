@@ -14,6 +14,7 @@ Java gọi các hàm cấp module, mọi giá trị trả về là chuỗi JSON 
     logs(tab, since)                  -> {"next": n, "lines": [...]}
     bag_list(tab)                     -> {"ok": true, "items": [{tid, name, qty, stacks}]}
     combine(tab, opts_json)           -> {"ok": true}  opts: {tid, qty, rounds, slots, decompose, keep_bonus, keep_level} (chạy nền)
+    lohk_start/lohk_status/lohk_stop  -> Lò Hoàng Kim TS Legend (realm/lohk_api.py, kết nối riêng)
 Chạy được cả trên máy tính (test) nếu đã ``bootstrap.prepare``.
 """
 from __future__ import annotations
@@ -632,6 +633,9 @@ def bag_list(tab):
 
 def combine(tab, opts_json="{}"):
     return _json(_session(tab).combine(json.loads(opts_json or "{}")))
+
+
+from .lohk_api import lohk_start, lohk_status, lohk_stop  # noqa: E402,F401  (tab Lật ô TS Legend)
 
 
 def busy_count():

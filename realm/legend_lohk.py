@@ -1,0 +1,464 @@
+"""TS Legend: tự làm mới (siêu cấp) + lật ô Lò luyện Hoàng Kim tới khi trúng ô Hoàng Kim (hạng 4).
+
+Giao thức lấy từ capture PCAPdroid 06/12 00:27 (máy thật, server TS Legend):
+  * TCP 45.77.41.161:6613, khung ``c0 91 [len u16 LE cả khung] 00 00 | op sub 00 | thân``, XOR 0xAD
+    (giống TS Realm / ts_bot).
+  * Đăng nhập C:001-000 = ``02 01 01 00 00 00 00 00 01`` + L(tài khoản) + L(mật khẩu) + đuôi cố định
+    (L = 1 byte độ dài + UTF-8). Server đẩy luôn bảng Lò Hoàng Kim sau đăng nhập.
+  * Giữ kết nối: C:010-000 mỗi 5s.
+  * S:092-001 ``u16`` = số đếm của lò (964 -> 963 -> 960 -> 955 -> 948 khi lật: tốn 1, 3, 5, 7...).
+  * S:092-002 = bảng 25 quà: ``n u8`` + n x 11B {stt u8, hạng u8 (4 = Hoàng Kim), mã đồ u16,
+    số lượng u32, 00, 01 00}. Bảng KHÔNG nói ô nào chứa quà nào.
+  * Lật: C:092-003 ``[ô]`` -> S:092-003 ``01 [stt quà trúng] [ô]`` (server chọn lúc lật).
+  * Siêu cấp làm mới: C:084-001 ``2e 00`` (hỏi giá) -> S:084-001 ``2e 00 01 [giá u32]``;
+    C:084-002 ``02 2e 00`` -> S:092-002 bảng mới + S:084-002 ``2e 00 01``.
+
+Vì không biết trước ô nào là Hoàng Kim, cách làm: làm mới tới khi quà Hoàng Kim là món mình muốn
+(``want``, rỗng = món Hoàng Kim nào cũng được), lật vài ô (mặc định 3, rẻ nhất: 1+3+5 điểm), không
+trúng thì làm mới rồi lặp lại tới khi trúng quà hạng 4.
+
+Chạy trên Mac:
+    python3 -m realm.legend_lohk --user TEN --target 600 --gold 2000 --per-board 3
+    (mật khẩu hỏi khi chạy, hoặc biến môi trường TSL_PASS)
+"""
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import os
+import random
+import socket
+import struct
+import sys
+import threading
+import time
+
+HOST, PORT = "45.77.41.161", 6613
+XOR = 0xAD
+LOGIN_HEAD = bytes.fromhex("020101000000000001")
+LOGIN_TAIL = bytes.fromhex("4356" "07322e342e383037" "474c014c5001")
+SELL_SUPER_REFRESH = 0x2E
+TOP_TIER = 4
+BOARD_REC = 11
+TILES = range(1, 26)
+
+
+# ---------------------------------------------------------------- khung gói
+def frame(op: int, sub: int, body: bytes = b"") -> bytes:
+    raw = b"\xc0\x91" + struct.pack("<H", 9 + len(body)) + b"\x00\x00" + bytes([op, sub, 0]) + body
+    return bytes(b ^ XOR for b in raw)
+
+
+def _l(text: str) -> bytes:
+    raw = str(text).encode("utf-8")
+    if len(raw) > 255:
+        raise ValueError("chuỗi quá dài")
+    return bytes([len(raw)]) + raw
+
+
+def login_packet(account: str, password: str) -> bytes:
+    return frame(0x01, 0x00, LOGIN_HEAD + _l(account) + _l(password) + LOGIN_TAIL)
+
+
+def split_frames(buf: bytearray):
+    """Cắt các khung đã giải XOR khỏi ``buf`` (đã XOR sẵn). Trả list khung, giữ phần dở trong buf."""
+    out = []
+    while True:
+        i = buf.find(b"\xc0\x91")
+        if i < 0:
+            del buf[:max(0, len(buf) - 1)]
+            return out
+        if i:
+            del buf[:i]
+        if len(buf) < 4:
+            return out
+        n = struct.unpack_from("<H", buf, 2)[0]
+        if n < 7:
+            del buf[:2]
+            continue
+        if len(buf) < n:
+            return out
+        out.append(bytes(buf[:n]))
+        del buf[:n]
+
+
+# ---------------------------------------------------------------- giải gói lò
+def parse_board(pkt: bytes):
+    """S:092-002 -> list dict {idx, tier, item, qty}, sai định dạng thì None."""
+    if len(pkt) < 10 or pkt[6] != 0x5C or pkt[7] != 0x02:
+        return None
+    n = pkt[9]
+    body = pkt[10:]
+    if len(body) < n * BOARD_REC:
+        return None
+    out = []
+    for k in range(n):
+        r = body[k * BOARD_REC:(k + 1) * BOARD_REC]
+        out.append({"idx": r[0], "tier": r[1], "item": struct.unpack_from("<H", r, 2)[0],
+                    "qty": struct.unpack_from("<I", r, 4)[0]})
+    return out
+
+
+def parse_counter(pkt: bytes):
+    if len(pkt) >= 11 and pkt[6] == 0x5C and pkt[7] == 0x01:
+        return struct.unpack_from("<H", pkt, 9)[0]
+    return None
+
+
+def parse_flip(pkt: bytes):
+    """S:092-003 -> (ok, stt quà, ô)."""
+    if len(pkt) >= 12 and pkt[6] == 0x5C and pkt[7] == 0x03:
+        return pkt[9] == 1, pkt[10], pkt[11]
+    return None
+
+
+def parse_sell(pkt: bytes, sub: int):
+    """S:084-00x của sellId siêu cấp làm mới -> (ok, giá hoặc None)."""
+    if len(pkt) >= 12 and pkt[6] == 0x54 and pkt[7] == sub and pkt[9] == SELL_SUPER_REFRESH:
+        ok = pkt[11] == 1
+        price = struct.unpack_from("<I", pkt, 12)[0] if sub == 1 and len(pkt) >= 16 else None
+        return ok, price
+    return None
+
+
+def top_prize(board):
+    tops = [e for e in board or [] if e["tier"] >= TOP_TIER]
+    return tops[0] if tops else None
+
+
+def wanted(board, want) -> bool:
+    top = top_prize(board)
+    return top is not None and (not want or top["item"] in want)
+
+
+# ---------------------------------------------------------------- tên đồ
+_NAMES = None
+
+
+def item_name(iid: int) -> str:
+    global _NAMES
+    if _NAMES is None:
+        _NAMES = {}
+        here = os.path.dirname(os.path.abspath(__file__))
+        for p in (os.path.join(here, "..", "android", "app", "build", "gameassets", "train_bot_data",
+                               "items_gamedata.json"),
+                  os.path.join(here, "items_gamedata.json")):
+            try:
+                with open(p, encoding="utf-8") as f:
+                    _NAMES = {int(k, 16): v.get("name", "") for k, v in json.load(f).items()}
+                break
+            except (OSError, ValueError):
+                continue
+        if not _NAMES:
+            try:                                   # app Android: dữ liệu nằm trong assets của train_bot
+                from train_bot import client as _tb
+                raw = _tb._load_json_data_file("items_gamedata.json") or {}
+                _NAMES = {int(k, 16): v.get("name", "") for k, v in raw.items()}
+            except Exception:
+                _NAMES = {}
+    return _NAMES.get(iid) or hex(iid)
+
+
+def describe(e) -> str:
+    return "%s x%d (hạng %d)" % (item_name(e["item"]), e["qty"], e["tier"])
+
+
+# ---------------------------------------------------------------- client
+class LegendClient:
+    def __init__(self, host=HOST, port=PORT, log=print):
+        self.host, self.port, self.log = host, port, log
+        self.sock = None
+        self.buf = bytearray()
+        self.board = None
+        self.counter = None
+        self.cv = threading.Condition()
+        self.events = []          # (kind, value)
+        self.alive = False
+
+    # mạng
+    def connect(self, account, password, timeout=15):
+        self.sock = socket.create_connection((self.host, self.port), timeout=timeout)
+        self.sock.settimeout(1.0)
+        self.alive = True
+        threading.Thread(target=self._reader, daemon=True).start()
+        self.sock.sendall(login_packet(account, password))
+        if not self.wait(lambda: self.board is not None, 15):
+            raise RuntimeError("không nhận được bảng Lò Hoàng Kim sau đăng nhập (sai tài khoản/mật khẩu?)")
+        self.send(0x0C, 0x01)
+        self.send(0x01, 0x10)
+        threading.Thread(target=self._heartbeat, daemon=True).start()
+
+    def close(self):
+        self.alive = False
+        try:
+            self.sock.close()
+        except Exception:
+            pass
+
+    def send(self, op, sub, body=b""):
+        self.sock.sendall(frame(op, sub, body))
+
+    def _heartbeat(self):
+        while self.alive:
+            time.sleep(5)
+            try:
+                self.send(0x0A, 0x00)
+            except OSError:
+                self.alive = False
+
+    def _reader(self):
+        while self.alive:
+            try:
+                data = self.sock.recv(65536)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            if not data:
+                break
+            self.buf += bytes(b ^ XOR for b in data)
+            for pkt in split_frames(self.buf):
+                self._on(pkt)
+        self.alive = False
+        with self.cv:
+            self.cv.notify_all()
+
+    def _on(self, pkt):
+        with self.cv:
+            b = parse_board(pkt)
+            if b is not None:
+                self.board = b
+                self.events.append(("board", b))
+            c = parse_counter(pkt)
+            if c is not None:
+                self.counter = c
+            f = parse_flip(pkt)
+            if f is not None:
+                self.events.append(("flip", f))
+            for sub in (1, 2):
+                s = parse_sell(pkt, sub)
+                if s is not None:
+                    self.events.append(("sell%d" % sub, s))
+            self.cv.notify_all()
+
+    def wait(self, cond, timeout):
+        end = time.time() + timeout
+        with self.cv:
+            while not cond():
+                left = end - time.time()
+                if left <= 0 or not self.alive:
+                    return cond()
+                self.cv.wait(left)
+            return True
+
+    def _take(self, kind, timeout):
+        got = []
+
+        def ready():
+            for i, (k, v) in enumerate(self.events):
+                if k == kind:
+                    got.append(v)
+                    del self.events[i]
+                    return True
+            return False
+        return got[0] if self.wait(ready, timeout) else None
+
+    # chức năng
+    def super_refresh(self, max_price=None):
+        self.events.clear()
+        self.send(0x54, 0x01, bytes([SELL_SUPER_REFRESH, 0]))
+        r = self._take("sell1", 8)
+        if not r or not r[0]:
+            raise RuntimeError("server không báo giá siêu cấp làm mới")
+        if max_price is not None and r[1] is not None and r[1] > max_price:
+            raise RuntimeError("giá làm mới %s > giới hạn %s" % (r[1], max_price))
+        self.send(0x54, 0x02, bytes([2, SELL_SUPER_REFRESH, 0]))
+        b = self._take("board", 8)
+        ok = self._take("sell2", 3)
+        if b is None or (ok is not None and not ok[0]):
+            raise RuntimeError("làm mới thất bại (hết tiền/vật phẩm?)")
+        return r[1]
+
+    def flip(self, tile):
+        self.events.clear()
+        self.send(0x5C, 0x03, bytes([tile]))
+        return self._take("flip", 8)
+
+
+TICKET = 0xFF8B          # Làm Mới Hoàng Kim
+_sleep = time.sleep      # test thay bằng hàm rỗng
+
+
+def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max_price=None, log=print,
+        client=None, flips_per_board=3, max_points=None, log_file=None,
+        target_item=TICKET, target_qty=None, max_gold=None, should_stop=None, on_client=None):
+    """Lật Lò Hoàng Kim theo bảng:
+
+    * Bảng mà quà Hoàng Kim (hạng 4) không thuộc ``want`` -> siêu cấp làm mới luôn (tốn vàng).
+    * Bảng đạt -> lật ngẫu nhiên tối đa ``flips_per_board`` ô (tốn xu đỏ 1, 3, 5...); trúng Hoàng Kim
+      hoặc lật đủ thì làm mới bảng.
+    * Cộng dồn số ``target_item`` trúng được (mọi hạng). Dừng khi đủ ``target_qty``, hết vàng
+      (``max_gold`` hoặc server từ chối làm mới), hết xu đỏ (điểm lò < giá lần lật tiếp), hoặc
+      chạm ``max_refresh`` / ``max_flips`` / ``max_points``.
+    Trả dict trạng thái (``reason`` = lý do dừng)."""
+    c = client or LegendClient(log=log)
+    if on_client:
+        on_client(c)
+    halted = should_stop or (lambda: False)
+    st = {"reason": "", "got": 0, "won_top": 0, "boards": 0, "refresh": 0, "gold_spent": 0,
+          "xu_start": None, "xu_now": None, "xu_spent": 0, "flips": [], "price": 5}
+    rng = random.Random()
+    want = set(want or ())
+
+    def stop(reason):
+        st["reason"] = reason
+        return st
+
+    def sync_xu():
+        st["xu_now"] = c.counter
+        if st["xu_start"] is not None and c.counter is not None:
+            st["xu_spent"] = st["xu_start"] - c.counter
+
+    try:
+        if client is None:
+            c.connect(account, password)
+        st["xu_start"] = c.counter
+        sync_xu()
+        top = top_prize(c.board)
+        log("Đăng nhập xong. Xu đỏ: %s. Hoàng Kim hiện tại: %s" % (c.counter, describe(top) if top else "không có"))
+
+        def refresh():
+            if max_refresh is not None and st["refresh"] >= max_refresh:
+                return "đủ %d lần làm mới" % max_refresh
+            try:
+                price = c.super_refresh(max_price)
+            except RuntimeError as e:
+                return "hết vàng / làm mới lỗi: %s" % e
+            st["refresh"] += 1
+            st["gold_spent"] += int(price or 0)
+            st["price"] = int(price or st["price"])
+            t = top_prize(c.board)
+            log("Làm mới #%d (-%s vàng, đã tiêu %d): Hoàng Kim = %s"
+                % (st["refresh"], price, st["gold_spent"], describe(t) if t else "-"))
+            return None
+
+        def gold_left_ok():
+            return max_gold is None or st["gold_spent"] + st["price"] <= max_gold
+
+        while True:
+            if halted():
+                return stop("bấm dừng")
+            if target_qty is not None and st["got"] >= target_qty:
+                return stop("đủ %d %s" % (target_qty, item_name(target_item)))
+            if wanted(c.board, want):
+                st["boards"] += 1
+                cur_board = c.board
+                by_idx = {e["idx"]: e for e in c.board}
+                log("Bảng #%d: Hoàng Kim = %s -> lật %d ô" % (st["boards"], describe(top_prize(c.board)), flips_per_board))
+                tiles = rng.sample(list(TILES), len(TILES))
+                for n in range(flips_per_board):
+                    if halted():
+                        return stop("bấm dừng")
+                    cost = 2 * n + 1
+                    if max_flips is not None and len(st["flips"]) >= max_flips:
+                        return stop("đủ %d lần lật" % max_flips)
+                    if c.counter is not None and c.counter < cost:
+                        return stop("hết xu đỏ (còn %s, lần lật tiếp cần %d)" % (c.counter, cost))
+                    if max_points is not None and st["xu_spent"] + cost > max_points:
+                        return stop("chạm giới hạn %d xu đỏ" % max_points)
+                    tile = tiles[n]
+                    r = c.flip(tile)
+                    if r is None:
+                        return stop("server không trả lời khi lật ô %d" % tile)
+                    ok, idx, _pos = r
+                    sync_xu()
+                    if not ok:
+                        return stop("lật ô %d không được (hết xu đỏ?)" % tile)
+                    e = by_idx.get(idx, {"idx": idx, "tier": 0, "item": 0, "qty": 0})
+                    st["flips"].append({"board": st["boards"], "n": n + 1, "tile": tile, **e})
+                    if e["item"] == target_item:
+                        st["got"] += e["qty"]
+                    if log_file:
+                        try:
+                            with open(log_file, "a", encoding="utf-8") as f:
+                                f.write(json.dumps({"t": int(time.time()), "board": [[x["idx"], x["tier"], x["item"], x["qty"]] for x in c.board],
+                                                    "n": n + 1, "tile": tile, "won": idx, "xu": c.counter}) + "\n")
+                        except OSError:
+                            pass
+                    log("  Ô %d -> %s | xu đỏ còn %s | đã có %d %s"
+                        % (tile, describe(e), c.counter, st["got"], item_name(target_item)))
+                    if e["tier"] >= TOP_TIER:
+                        st["won_top"] += 1
+                        log("  TRÚNG HOÀNG KIM: %s" % describe(e))
+                        break
+                    if target_qty is not None and st["got"] >= target_qty:
+                        break
+                    _sleep(0.8)
+                if target_qty is not None and st["got"] >= target_qty:
+                    continue
+                if c.board is not cur_board:
+                    _sleep(0.5)
+                    log("  Server tự đổi bảng mới -> không cần làm mới")
+                    continue
+            if not gold_left_ok():
+                return stop("chạm giới hạn %d vàng" % max_gold)
+            why = refresh()
+            if why:
+                return stop(why)
+    finally:
+        sync_xu()
+        if client is None:
+            c.close()
+
+
+def prizes(st):
+    """Gộp quà đã nhận theo món: [(tên, tổng số lượng, số lần trúng)] nhiều nhất trước."""
+    agg = {}
+    for f in st["flips"]:
+        k = f["item"]
+        q, n = agg.get(k, (0, 0))
+        agg[k] = (q + f["qty"], n + 1)
+    return sorted(((item_name(k), q, n) for k, (q, n) in agg.items()), key=lambda r: -r[1])
+
+
+def summary(st) -> str:
+    lines = ["Dừng: %s" % st["reason"],
+             "Trúng: %d Làm Mới Hoàng Kim (%d lần trúng Hoàng Kim)" % (st["got"], st["won_top"]),
+             "Xu đỏ: tiêu %d, còn %s" % (st["xu_spent"], st["xu_now"]),
+             "Vàng: tiêu %d (%d lần làm mới)" % (st["gold_spent"], st["refresh"]),
+             "Bảng đã lật: %d, tổng ô lật: %d" % (st["boards"], len(st["flips"])),
+             "Quà đã nhận:"]
+    got = prizes(st)
+    lines += ["  - %s x%d (%d lần)" % r for r in got] or ["  (chưa có)"]
+    return "\n".join(lines)
+
+
+def _ids(text):
+    out = set()
+    for s in filter(None, (text or "").replace(" ", "").split(",")):
+        out.add(int(s, 16) if not s.isdigit() else int(s))
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="TS Legend: lật ô Lò Hoàng Kim")
+    ap.add_argument("--user", required=True)
+    ap.add_argument("--target", type=int, default=None, help="đủ bao nhiêu vé Làm Mới Hoàng Kim thì dừng (vd 600)")
+    ap.add_argument("--gold", type=int, default=None, help="tiêu tối đa bao nhiêu vàng để làm mới")
+    ap.add_argument("--xu", type=int, default=None, help="số xu đỏ được dùng để lật (vd 500); trống = tới khi hết")
+    ap.add_argument("--per-board", type=int, default=3, help="số ô lật mỗi bảng rồi làm mới")
+    ap.add_argument("--want", default="ff8b", help="chỉ lật bảng có Hoàng Kim là các mã này (hex); 'all' = bảng nào cũng lật")
+    ap.add_argument("--max-refresh", type=int, default=None)
+    ap.add_argument("--max-price", type=int, default=None, help="dừng nếu giá làm mới cao hơn")
+    ap.add_argument("--log", default="runtime/lohk_flips.jsonl", help="file ghi kết quả từng ô")
+    a = ap.parse_args(argv)
+    pw = os.environ.get("TSL_PASS") or getpass.getpass("Mật khẩu: ")
+    want = set() if a.want.strip().lower() == "all" else _ids(a.want)
+    st = run(a.user, pw, want, a.max_refresh, None, a.max_price, flips_per_board=a.per_board,
+             max_points=a.xu, log_file=a.log, target_qty=a.target, max_gold=a.gold)
+    print("\n===== TỔNG KẾT =====\n" + summary(st))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

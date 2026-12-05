@@ -68,6 +68,13 @@ class AccountPanel extends LinearLayout {
     private android.widget.RadioButton tkUsePet, tkCart;
     private android.widget.RadioButton tkNamesFirst, tkBotsFirst;
     private EditText tkFails;
+    // Lò Hoàng Kim TS Legend (kết nối riêng, không dùng phiên đăng nhập của tab)
+    private EditText lkUser, lkPass, lkTarget, lkGold, lkXu, lkPer;
+    private Button lkGo, lkStop;
+    private TextView lkState, lkLog;
+    private int lkNext;
+    private boolean lkRunning, lkPolling;
+    private final java.util.ArrayDeque<String> lkLines = new java.util.ArrayDeque<>();
     private Button tkGather, tkGo, tkStop;
     private TextView tkPetInfo, tkLine, tkMembers, tkHist;
     private LinearLayout tkCard;
@@ -96,8 +103,8 @@ class AccountPanel extends LinearLayout {
 
     // ---------- giao diện ----------
     /** Các mục (tab con) của một tài khoản: chỉ hiện một mục, khỏi phải kéo dài. */
-    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "👤 Tài khoản"};
-    private static final int SEC_RUN = 0, SEC_2K = 1, SEC_LO = 2, SEC_FIGHT = 3, SEC_CB = 4, SEC_STAGE = 5, SEC_ACC = 6;
+    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👤 Tài khoản"};
+    private static final int SEC_RUN = 0, SEC_2K = 1, SEC_LO = 2, SEC_FIGHT = 3, SEC_CB = 4, SEC_STAGE = 5, SEC_LOHK = 6, SEC_ACC = 7;
     private final LinearLayout[] secViews = new LinearLayout[SECTIONS.length];
     private final TextView[] secChips = new TextView[SECTIONS.length];
     private int curSec = -1;
@@ -234,6 +241,7 @@ class AccountPanel extends LinearLayout {
         LinearLayout secRun = section(c, body, SEC_RUN), sec2k = section(c, body, SEC_2K),
                 secLo = section(c, body, SEC_LO), secFight = section(c, body, SEC_FIGHT),
                 secCb = section(c, body, SEC_CB), secStage = section(c, body, SEC_STAGE), secAcc = section(c, body, SEC_ACC);
+        LinearLayout secLohk = section(c, body, SEC_LOHK);
 
         // đăng nhập
         loginCard = Ui.card(c, "Tài khoản");
@@ -443,8 +451,101 @@ class AccountPanel extends LinearLayout {
                 + "Chấm trạng thái: Đ đóng băng · T trói · H hỗn loạn · N ngủ · X độc · K Kết Giới · L Linh Kính · P phản dame · A ẩn · ↑ buff · ↓ giảm chỉ số",
                 12, Ui.DIM));
 
+        buildLohk(c, secLohk);
         showLoadout(Math.max(0, Math.min(3, prefs.getInt("lo_tab", 2))));
         showSection(SEC_ACC);
+    }
+
+    // ---------- Lò Hoàng Kim (TS Legend) ----------
+    private void buildLohk(Context c, LinearLayout sec) {
+        LinearLayout card = Ui.card(c, "Lật ô Lò Hoàng Kim · TS Legend");
+        card.addView(Ui.text(c, "Đăng nhập riêng vào server TS Legend (đừng mở game cùng tài khoản). Bảng có quà Hoàng Kim là "
+                + "Làm Mới Hoàng Kim thì lật vài ô ngẫu nhiên, không thì siêu cấp làm mới (5 vàng). "
+                + "Dừng khi đủ vé, hết vàng hoặc hết xu đỏ.", 12, Ui.DIM));
+        lkUser = Ui.field(c, "Tài khoản TS Legend", false);
+        lkPass = Ui.field(c, "Mật khẩu", true);
+        lkUser.setText(prefs.getString("lk_user", ""));
+        card.addView(lkUser);
+        card.addView(lkPass);
+        lkTarget = Ui.number(c, "0 = không giới hạn", prefs.getString("lk_target", "600"));
+        lkGold = Ui.number(c, "0 = tới khi hết", prefs.getString("lk_gold", "0"));
+        lkXu = Ui.number(c, "0 = tới khi hết", prefs.getString("lk_xu", "0"));
+        lkPer = Ui.number(c, "3", prefs.getString("lk_per", "3"));
+        card.addView(pairFields(c, "Đủ bao nhiêu vé thì dừng", lkTarget, "Vàng tối đa để làm mới", lkGold));
+        card.addView(pairFields(c, "Xu đỏ tối đa để lật", lkXu, "Số ô lật mỗi bảng", lkPer));
+        LinearLayout r = Ui.row(c);
+        r.setPadding(0, Ui.dp(c, 8), 0, 0);
+        lkGo = Ui.button(c, "🎰  Bắt đầu", Ui.OK);
+        lkStop = Ui.button(c, "■  Dừng", Ui.BAD);
+        lkGo.setOnClickListener(v -> onLohkStart());
+        lkStop.setOnClickListener(v -> Py.call(x -> pollLohk(), "lohk_stop", tab));
+        r.addView(lkGo);
+        r.addView(lkStop);
+        card.addView(r);
+        lkState = Ui.text(c, "Chưa chạy", 13, Ui.DIM);
+        lkState.setTypeface(Typeface.DEFAULT_BOLD);
+        card.addView(lkState);
+        lkLog = Ui.text(c, "", 12, Ui.TEXT);
+        lkLog.setTypeface(Typeface.MONOSPACE);
+        lkLog.setTextIsSelectable(true);
+        card.addView(lkLog);
+        sec.addView(card);
+        refreshLohk();
+    }
+
+    private void onLohkStart() {
+        String u = lkUser.getText().toString().trim();
+        String pw = lkPass.getText().toString();
+        if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Nhập tài khoản + mật khẩu TS Legend"); return; }
+        prefs.edit().putString("lk_user", u).putString("lk_target", lkTarget.getText().toString())
+                .putString("lk_gold", lkGold.getText().toString()).putString("lk_xu", lkXu.getText().toString())
+                .putString("lk_per", lkPer.getText().toString()).apply();
+        JSONObject o = new JSONObject();
+        try {
+            o.put("target", lkTarget.getText().toString()).put("gold", lkGold.getText().toString())
+                    .put("xu", lkXu.getText().toString()).put("per_board", lkPer.getText().toString()).put("want", "ff8b");
+        } catch (Exception ignored) {}
+        lkLines.clear();
+        lkNext = 0;
+        lkLog.setText("");
+        lkRunning = true;
+        refreshLohk();
+        Py.call(x -> { if (!x.optBoolean("ok")) { lkRunning = false; toast(x.optString("error")); } pollLohk(); },
+                "lohk_start", tab, u, pw, o.toString());
+    }
+
+    private void pollLohk() {
+        if (lkPolling) return;
+        lkPolling = true;
+        Py.call(x -> {
+            lkPolling = false;
+            JSONArray ls = x.optJSONArray("lines");
+            if (ls != null) for (int i = 0; i < ls.length(); i++) {
+                lkLines.addLast(ls.optString(i));
+                while (lkLines.size() > 200) lkLines.removeFirst();
+            }
+            lkNext = x.optInt("next", lkNext);
+            lkRunning = x.optBoolean("running");
+            if (ls != null && ls.length() > 0) {
+                StringBuilder sb = new StringBuilder();
+                java.util.Iterator<String> it = lkLines.descendingIterator();   // mới nhất ở trên
+                while (it.hasNext()) sb.append(it.next()).append('\n');
+                lkLog.setText(sb.toString());
+            }
+            String st = lkRunning ? "● Đang lật" : (lkLines.isEmpty() ? "Chưa chạy" : "● Đã dừng");
+            if (!x.isNull("xu_now") && x.has("xu_now")) st += "  ·  Xu đỏ còn " + x.opt("xu_now");
+            lkState.setText(st);
+            refreshLohk();
+        }, "lohk_status", tab, lkNext);
+    }
+
+    private void refreshLohk() {
+        lkGo.setEnabled(!lkRunning);
+        lkGo.setAlpha(lkRunning ? 0.4f : 1f);
+        lkStop.setEnabled(lkRunning);
+        lkStop.setAlpha(lkRunning ? 1f : 0.4f);
+        lkState.setTextColor(lkRunning ? Ui.OK : Ui.DIM);
+        for (View v : new View[]{lkUser, lkPass, lkTarget, lkGold, lkXu, lkPer}) v.setEnabled(!lkRunning);
     }
 
     /** Hai ô số cạnh nhau, mỗi ô có nhãn riêng (gọn hơn xếp dọc). */
@@ -1204,6 +1305,7 @@ class AccountPanel extends LinearLayout {
     private boolean polling;
 
     void poll() {
+        if (lkRunning || curSec == SEC_LOHK) pollLohk();
         if (polling) return;                       // lượt trước chưa về thì bỏ qua
         polling = true;
         Py.call(r -> { polling = false; applyStatus(r); }, "status", tab);
