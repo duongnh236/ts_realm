@@ -495,7 +495,7 @@ _sleep = time.sleep      # test thay bằng hàm rỗng
 def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max_price=None, log=print,
         client=None, flips_per_board=3, max_points=None, log_file=None,
         target_item=TICKET, target_qty=None, max_gold=None, should_stop=None, on_client=None,
-        state=None, quiet_refresh=False, prize=None, on_board=None, topup=None):
+        state=None, quiet_refresh=False, prize=None, on_board=None, topup=None, prize_tier=None):
     """Lật Lò Hoàng Kim theo bảng:
 
     * ``prize`` (mã đồ) = quà đặc biệt người dùng chọn: bảng có quà này (hạng nào cũng được) thì lật,
@@ -534,12 +534,15 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
     def board_ok(board):
         # quà đặc biệt đã bị lật ra trước đó (pos != 0) thì bảng này không còn đáng lật
         if prize is not None:
-            return any(e["item"] == prize and not e.get("pos") for e in board or [])
+            return any(is_special(e) and not e.get("pos") for e in board or [])
         top = top_prize(board)
         return wanted(board, want) and not top.get("pos")
 
     def is_special(e):
-        return e["item"] == prize if prize is not None else e["tier"] >= TOP_TIER
+        # cùng món nhưng hạng thấp (vd Làm Mới Hoàng Kim x5 hạng 1) KHÔNG phải giải đặc biệt (x60 hạng 4)
+        if prize is not None:
+            return e["item"] == prize and (prize_tier is None or e["tier"] >= prize_tier)
+        return e["tier"] >= TOP_TIER
 
     seen_boards = set()
 
@@ -605,7 +608,7 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
                 cur_board = c.board
                 by_idx = {e["idx"]: e for e in c.board}
                 if prize is not None:
-                    hit = next(e for e in c.board if e["item"] == prize)
+                    hit = next(e for e in c.board if is_special(e))
                     log("Bảng #%d: có %s -> lật %d ô" % (st["boards"], describe(hit), flips_per_board))
                 else:
                     log("Bảng #%d: Hoàng Kim = %s -> lật %d ô" % (st["boards"], describe(top_prize(c.board)), flips_per_board))

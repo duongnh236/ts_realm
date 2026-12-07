@@ -139,6 +139,28 @@ class Run(unittest.TestCase):
         c.flip = lambda tile: (False, 6, 0)
         self.assertIn("không hợp lệ", L.run("u", "p", {0xFF8B}, client=c, log=quiet)["reason"])
 
+    def test_low_tier_same_item_is_not_special(self):
+        # capture thật: cùng bảng có Làm Mới Hoàng Kim x60 (hạng 4) và x10 (hạng 3)
+        es = [(1, 4, 0xFF8B, 60), (2, 3, 0xFF8B, 10)] + [(i, 1, 0xB485, 10) for i in range(3, 26)]
+        c = FakeClient([board(es), full(0x6450)], {})
+        c.prize_for = lambda n: 2 if n == 1 else 3              # lần 1 trúng x10, rồi quà thường
+        st = L.run("u", "p", prize=0xFF8B, prize_tier=4, target_item=0xFF8B, max_refresh=1, flips_per_board=3,
+                   client=c, log=quiet)
+        self.assertEqual(st["won_top"], 0)                      # x10 không phải giải đặc biệt
+        self.assertEqual(st["wins"], [])
+        self.assertEqual(len([f for f in st["flips"] if f["board"] == 1]), 3)   # vẫn lật tiếp bảng đó
+        self.assertEqual(st["got"], 10)                         # vẫn cộng vào số Làm Mới Hoàng Kim
+        c = FakeClient([board(es)], {})
+        c.prize_for = lambda n: 1
+        st = L.run("u", "p", prize=0xFF8B, prize_tier=4, target_item=0xFF8B, max_refresh=0, client=c, log=quiet)
+        self.assertEqual((st["won_top"], st["wins"][0]["qty"], len(c.flipped)), (1, 60, 1))
+
+    def test_board_with_only_low_tier_prize_is_skipped(self):
+        es = [(1, 4, 0x6450, 1), (2, 3, 0xFF8B, 10)] + [(i, 1, 0xB485, 10) for i in range(3, 26)]
+        c = FakeClient([board(es), full(0x6450)], {})
+        L.run("u", "p", prize=0xFF8B, prize_tier=4, target_item=0xFF8B, max_refresh=1, client=c, log=quiet)
+        self.assertEqual(c.flipped, [])
+
     def test_skip_board_when_prize_already_opened(self):
         c = FakeClient([full(0xFF8B, pos={1: 4}), full(0x6450)], {})
         L.run("u", "p", {0xFF8B}, max_refresh=1, client=c, log=quiet)

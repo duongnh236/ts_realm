@@ -148,6 +148,9 @@ def lohk_start(tab, user, pw, opts_json="{}"):
             kw = {"prize": int(prize_txt, 16)}
         except ValueError:
             kw = {"prize": L.TICKET}
+        # giải đặc biệt = món này ở hạng cao nhất từng thấy (Làm Mới Hoàng Kim: hạng 4 x60), hạng thấp chỉ là quà thường
+        kw["prize_tier"] = next((int(p.get("tier") or 0) for p in json.loads(lohk_prizes())
+                                 if p["id"] == "%04x" % kw["prize"]), 0) or L.TOP_TIER
     name = L.item_name(kw["prize"]) if "prize" in kw else ("lần trúng quà Hoàng Kim" if kw else "vé")
     log_file = os.path.join(_runtime_dir(), "lohk_flips.jsonl")
 

@@ -63,7 +63,8 @@ class Api(unittest.TestCase):
         import tempfile
         d = tempfile.mkdtemp()
         A._runtime_dir = lambda: d
-        b = T.board([(1, 4, 0x6450, 1), (2, 2, 0xFF88, 5)] + [(i, 1, 0xB485, 10) for i in range(3, 26)])
+        # Phiếu Rút Thẻ: hạng cao nhất trong danh sách quà = 3 -> chỉ x5 hạng 3 mới là giải đặc biệt
+        b = T.board([(1, 4, 0x6450, 1), (2, 3, 0xFF88, 5), (3, 1, 0xFF88, 1)] + [(i, 1, 0xB485, 10) for i in range(4, 26)])
         fake = T.FakeClient([b] * 20, {})
         fake.prize_for = lambda n: 2
         real = (A.sess.connect, A.sess.alive)
