@@ -12,16 +12,18 @@ def plain(op, sub, body=b""):
     return b"\xc0\x91" + struct.pack("<H", 9 + len(body)) + b"\x00\x00" + bytes([op, sub, 0]) + body
 
 
-def board(entries):
+def board(entries, pos=None):
+    """pos: {stt quà: ô đã lật ra quà đó} (bảng đã lật dở)."""
+    pos = pos or {}
     body = bytes([len(entries)])
     for idx, tier, item, qty in entries:
-        body += bytes([idx, tier]) + struct.pack("<HI", item, qty) + b"\x00\x01\x00"
+        body += bytes([idx, tier]) + struct.pack("<HI", item, qty) + bytes([pos.get(idx, 0)]) + b"\x01\x00"
     return plain(0x5C, 0x02, body)
 
 
-def full(top_item, qty=60):
+def full(top_item, qty=60, pos=None):
     es = [(1, 4, top_item, qty)] + [(i, 1, 0xB485, 10) for i in range(2, 26)]
-    return board(es)
+    return board(es, pos)
 
 
 class Parse(unittest.TestCase):
@@ -42,7 +44,7 @@ class Parse(unittest.TestCase):
     def test_board_from_capture(self):
         pkt = plain(0x5C, 0x02, bytes.fromhex("02" "01048bff3c00000000" "0100" "02038bff0a00000000" "0100"))
         b = L.parse_board(pkt)
-        self.assertEqual(b[0], {"idx": 1, "tier": 4, "item": 0xFF8B, "qty": 60})
+        self.assertEqual(b[0], {"idx": 1, "tier": 4, "item": 0xFF8B, "qty": 60, "pos": 0})
         self.assertEqual(L.top_prize(b)["qty"], 60)
 
     def test_flip_counter_sell(self):
@@ -72,22 +74,22 @@ class FakeClient:
         self.prize_at = prize_at       # ô -> stt quà
         self.flipped = []
         self.refreshed = 0
+        self._n = len(L.opened_tiles(self.board))   # giá lật = số ô đã mở * 2 + 1 (UIPoke.lua)
 
     def super_refresh(self, max_price=None):
         if not self.boards:
             raise RuntimeError("không đủ vàng")
-        self._n = 0
         self.refreshed += 1
         self.board = L.parse_board(self.boards.pop(0))
+        self._n = len(L.opened_tiles(self.board))
         return 5
 
     prize_for = staticmethod(lambda n: 2)
 
     def flip(self, tile):
         self.flipped.append(tile)
-        cost = 2 * self._n + 1 if hasattr(self, "_n") else 1
-        self.counter -= cost
-        self._n = getattr(self, "_n", 0) + 1
+        self.counter -= 2 * self._n + 1
+        self._n += 1
         return True, self.prize_for(len(self.flipped)), tile
 
 
@@ -98,6 +100,50 @@ def quiet(*_):
 class Run(unittest.TestCase):
     def setUp(self):
         L._sleep = lambda *_: None
+
+    def test_flip_fail_packet(self):
+        self.assertEqual(L.parse_flip(plain(0x5C, 3, b"\x02\x03")), (False, 3, 0))
+        b = L.parse_board(full(0xFF8B, pos={2: 7, 5: 11}))
+        self.assertEqual(L.opened_tiles(b), {7, 11})
+
+    def test_skip_tiles_opened_before(self):
+        c = FakeClient([full(0xFF8B, pos={i: i + 1 for i in range(2, 24)})], {})   # 22 ô đã lật: 3..24
+        st = L.run("u", "p", {0xFF8B}, max_refresh=0, flips_per_board=3, client=c, log=quiet)
+        self.assertEqual(sorted(c.flipped), [1, 2, 25])          # chỉ lật ô chưa lật
+        self.assertEqual(c.counter, 964 - (45 + 47 + 49))         # giá theo số ô đã lật trên bảng
+        self.assertEqual(len(st["flips"]), 3)
+
+    def test_server_says_tile_already_opened(self):
+        c = FakeClient([full(0xFF8B)], {})
+        orig = FakeClient.flip.__get__(c)
+        bad = set()
+
+        def flip(tile):
+            if len(bad) < 2 and tile not in bad:                  # 2 ô đầu: server báo đã lật
+                bad.add(tile)
+                c.flipped.append(tile)
+                return False, 3, 0
+            return orig(tile)
+        c.flip = flip
+        st = L.run("u", "p", {0xFF8B}, max_refresh=0, flips_per_board=3, client=c, log=quiet)
+        self.assertEqual(len(st["flips"]), 3)                     # vẫn lật đủ 3 ô, không dừng
+        self.assertEqual(len(set(c.flipped)), len(c.flipped))     # không lật lại ô nào
+        self.assertTrue(bad.isdisjoint(f["tile"] for f in st["flips"]))
+
+    def test_board_full_and_other_errors(self):
+        c = FakeClient([full(0xFF8B), full(0x6450)], {})
+        c.flip = lambda tile: (False, 5, 0)
+        st = L.run("u", "p", {0xFF8B}, max_refresh=1, client=c, log=quiet)
+        self.assertEqual(c.refreshed, 1)                          # hết ô -> làm mới, không báo lỗi
+        c = FakeClient([full(0xFF8B)], {})
+        c.flip = lambda tile: (False, 6, 0)
+        self.assertIn("không hợp lệ", L.run("u", "p", {0xFF8B}, client=c, log=quiet)["reason"])
+
+    def test_skip_board_when_prize_already_opened(self):
+        c = FakeClient([full(0xFF8B, pos={1: 4}), full(0x6450)], {})
+        L.run("u", "p", {0xFF8B}, max_refresh=1, client=c, log=quiet)
+        self.assertEqual(c.flipped, [])
+        self.assertEqual(c.refreshed, 1)
 
     def test_skip_unwanted_boards_then_flip_three(self):
         c = FakeClient([full(0x6450), full(0xB687), full(0xFF8B), full(0x6450)], {})

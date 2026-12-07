@@ -113,7 +113,7 @@ def parse_board(pkt: bytes):
     for k in range(n):
         r = body[k * BOARD_REC:(k + 1) * BOARD_REC]
         out.append({"idx": r[0], "tier": r[1], "item": struct.unpack_from("<H", r, 2)[0],
-                    "qty": struct.unpack_from("<I", r, 4)[0]})
+                    "qty": struct.unpack_from("<I", r, 4)[0], "pos": r[8]})   # pos: ô đã lật ra quà này (0 = chưa)
     return out
 
 
@@ -124,10 +124,21 @@ def parse_counter(pkt: bytes):
 
 
 def parse_flip(pkt: bytes):
-    """S:092-003 -> (ok, stt quà, ô)."""
-    if len(pkt) >= 12 and pkt[6] == 0x5C and pkt[7] == 0x03:
-        return pkt[9] == 1, pkt[10], pkt[11]
+    """S:092-003 -> (True, stt quà, ô) hoặc (False, mã lỗi, 0).
+    Mã lỗi (UIPoke.lua): 2 mặc định, 3 ô đã lật, 4 thiếu xu đỏ, 5 bảng đã hết ô, 6 sai."""
+    if len(pkt) >= 12 and pkt[6] == 0x5C and pkt[7] == 0x03 and pkt[9] == 1:
+        return True, pkt[10], pkt[11]
+    if len(pkt) >= 11 and pkt[6] == 0x5C and pkt[7] == 0x03 and pkt[9] != 1:
+        return False, pkt[10], 0
     return None
+
+
+def opened_tiles(board):
+    """Các ô đã lật trên bảng (theo byte ô của từng quà trong S:092-002)."""
+    return {e["pos"] for e in board or [] if e.get("pos")}
+
+
+FLIP_FAIL = {2: "lỗi", 3: "ô đã lật rồi", 4: "không đủ xu đỏ", 5: "bảng đã lật hết ô", 6: "ô không hợp lệ"}
 
 
 def parse_sell(pkt: bytes, sub: int):
@@ -521,9 +532,11 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
     st["count_name"] = count_name
 
     def board_ok(board):
+        # quà đặc biệt đã bị lật ra trước đó (pos != 0) thì bảng này không còn đáng lật
         if prize is not None:
-            return any(e["item"] == prize for e in board or [])
-        return wanted(board, want)
+            return any(e["item"] == prize and not e.get("pos") for e in board or [])
+        top = top_prize(board)
+        return wanted(board, want) and not top.get("pos")
 
     def is_special(e):
         return e["item"] == prize if prize is not None else e["tier"] >= TOP_TIER
@@ -597,10 +610,22 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
                 else:
                     log("Bảng #%d: Hoàng Kim = %s -> lật %d ô" % (st["boards"], describe(top_prize(c.board)), flips_per_board))
                 tiles = rng.sample(list(TILES), len(TILES))
-                for n in range(flips_per_board):
+                opened = opened_tiles(c.board)          # ô đã lật từ trước (game, lần chạy trước...)
+                if opened:
+                    log("  Bảng đã lật sẵn %d ô (%s) -> bỏ qua các ô này"
+                        % (len(opened), ", ".join(str(t) for t in sorted(opened))))
+                n = 0
+                retried_xu = False
+                while n < flips_per_board:
                     if halted():
                         return stop("bấm dừng")
-                    cost = 2 * n + 1
+                    if c.board is not cur_board:           # server gửi bảng mới giữa chừng
+                        break
+                    free = [t for t in tiles if t not in opened]
+                    if not free:
+                        log("  Bảng đã lật hết ô -> làm mới")
+                        break
+                    cost = 2 * len(opened) + 1
                     if max_flips is not None and len(st["flips"]) >= max_flips:
                         return stop("đủ %d lần lật" % max_flips)
                     if c.counter is not None and c.counter < cost and topup is not None:
@@ -611,16 +636,33 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
                         return stop("hết xu đỏ (còn %s, lần lật tiếp cần %d)" % (c.counter, cost))
                     if max_points is not None and st["xu_spent"] + cost > max_points:
                         return stop("chạm giới hạn %d xu đỏ" % max_points)
-                    tile = tiles[n]
+                    tile = free[0]
                     r = c.flip(tile)
                     if r is None:
                         return stop("server không trả lời khi lật ô %d" % tile)
-                    ok, idx, _pos = r
+                    ok, idx, pos = r
                     sync_xu()
                     if not ok:
-                        return stop("lật ô %d không được (hết xu đỏ?)" % tile)
+                        why = FLIP_FAIL.get(idx, "mã %s" % idx)
+                        if idx == 3:                       # ô đã lật: đánh dấu, lật ô khác
+                            opened.add(tile)
+                            log("  Ô %d đã lật rồi -> chọn ô khác" % tile)
+                            continue
+                        if idx == 5:
+                            log("  Bảng đã lật hết ô -> làm mới")
+                            break
+                        if idx == 4 and topup is not None and not retried_xu:
+                            retried_xu = True
+                            st["xu_added"] += topup(cost + 2) or 0
+                            sync_xu()
+                            continue
+                        return stop("lật ô %d không được: %s" % (tile, why))
+                    retried_xu = False
+                    opened.add(pos or tile)
+                    n += 1
                     e = by_idx.get(idx, {"idx": idx, "tier": 0, "item": 0, "qty": 0})
-                    st["flips"].append({"board": st["boards"], "n": n + 1, "tile": tile, **e})
+                    e["pos"] = pos or tile
+                    st["flips"].append({"board": st["boards"], "n": n, "tile": tile, **e})
                     if target_item is not None and e["item"] == target_item:
                         st["got"] += e["qty"]
                     elif target_item is None and is_special(e):
@@ -629,14 +671,14 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
                         try:
                             with open(log_file, "a", encoding="utf-8") as f:
                                 f.write(json.dumps({"t": int(time.time()), "board": [[x["idx"], x["tier"], x["item"], x["qty"]] for x in c.board],
-                                                    "n": n + 1, "tile": tile, "won": idx, "xu": c.counter}) + "\n")
+                                                    "n": n, "tile": tile, "won": idx, "xu": c.counter}) + "\n")
                         except OSError:
                             pass
                     log("  Ô %d -> %s | xu đỏ còn %s | đã có %d %s"
                         % (tile, describe(e), c.counter, st["got"], count_name))
                     if is_special(e):
                         st["won_top"] += 1
-                        st["wins"].append({"t": time.strftime("%H:%M:%S"), "board": st["boards"], "n": n + 1,
+                        st["wins"].append({"t": time.strftime("%H:%M:%S"), "board": st["boards"], "n": n,
                                            "tile": tile, "item": e["item"], "qty": e["qty"],
                                            "name": item_name(e["item"]), "refresh": st["refresh"]})
                         log("  🏆 TRÚNG %s: %s" % ("HOÀNG KIM" if prize is None else special_name.upper(), describe(e)))
