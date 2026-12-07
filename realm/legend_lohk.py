@@ -495,7 +495,7 @@ _sleep = time.sleep      # test thay bằng hàm rỗng
 def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max_price=None, log=print,
         client=None, flips_per_board=3, max_points=None, log_file=None,
         target_item=TICKET, target_qty=None, max_gold=None, should_stop=None, on_client=None,
-        state=None, quiet_refresh=False, prize=None, on_board=None, topup=None, prize_tier=None):
+        state=None, quiet_refresh=False, prize=None, on_board=None, topup=None, prize_tier=TOP_TIER):
     """Lật Lò Hoàng Kim theo bảng:
 
     * ``prize`` (mã đồ) = quà đặc biệt người dùng chọn: bảng có quà này (hạng nào cũng được) thì lật,
@@ -539,7 +539,8 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
         return wanted(board, want) and not top.get("pos")
 
     def is_special(e):
-        # cùng món nhưng hạng thấp (vd Làm Mới Hoàng Kim x5 hạng 1) KHÔNG phải giải đặc biệt (x60 hạng 4)
+        # giải đặc biệt = món đã chọn nằm ở ô Hoàng Kim (hạng 4). Cùng món ở hạng thấp (vd Làm Mới
+        # Hoàng Kim x10 hạng 3) chỉ là quà thường: vẫn cộng vào tổng, nhưng không báo trúng, không bỏ bảng.
         if prize is not None:
             return e["item"] == prize and (prize_tier is None or e["tier"] >= prize_tier)
         return e["tier"] >= TOP_TIER

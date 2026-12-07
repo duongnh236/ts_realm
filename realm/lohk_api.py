@@ -6,7 +6,7 @@
     lohk_status(tab, since)              -> {"running", "next", "lines", "summary", "got", "xu_now", "gold_now",
                                              "xu_bag", "connected", ...}  số dư có ngay khi đã đăng nhập
     lohk_topup(tab, count, source, max_price) -> {"ok"}  nạp xu đỏ: source bag / gold / auto (chạy nền)
-    lohk_prizes()                        -> [{"id": "ff8b", "name", "tier"}]  cho dropdown quà đặc biệt
+    lohk_prizes()                        -> [{"id": "ff8b", "name", "tier"}]  quà từng ở hạng 4, cho dropdown quà đặc biệt
 
     opts["auto_topup"] / opts["topup_gold"]: hết xu đỏ thì tự nạp (túi trước, rồi mua tối đa topup_gold vàng).
     opts["prize"]: mã hex quà đặc biệt (vd "ff8b"), "any" = quà Hoàng Kim hạng 4 nào cũng được.
@@ -119,7 +119,8 @@ def lohk_prizes():
             n = L.item_name(int(r["id"], 16))
             if not n.startswith("0x"):
                 r["name"] = n
-    return _j(sorted(rows.values(), key=lambda r: (-r["tier"], r["name"])))
+    # chỉ món từng nằm ở ô Hoàng Kim (hạng 4) mới chọn làm giải đặc biệt được
+    return _j(sorted((r for r in rows.values() if r["tier"] >= L.TOP_TIER), key=lambda r: r["name"]))
 
 
 def lohk_start(tab, user, pw, opts_json="{}"):
@@ -148,9 +149,6 @@ def lohk_start(tab, user, pw, opts_json="{}"):
             kw = {"prize": int(prize_txt, 16)}
         except ValueError:
             kw = {"prize": L.TICKET}
-        # giải đặc biệt = món này ở hạng cao nhất từng thấy (Làm Mới Hoàng Kim: hạng 4 x60), hạng thấp chỉ là quà thường
-        kw["prize_tier"] = next((int(p.get("tier") or 0) for p in json.loads(lohk_prizes())
-                                 if p["id"] == "%04x" % kw["prize"]), 0) or L.TOP_TIER
     name = L.item_name(kw["prize"]) if "prize" in kw else ("lần trúng quà Hoàng Kim" if kw else "vé")
     log_file = os.path.join(_runtime_dir(), "lohk_flips.jsonl")
 

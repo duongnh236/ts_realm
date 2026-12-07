@@ -558,7 +558,7 @@ class AccountPanel extends LinearLayout {
         card.addView(tr);
         LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(-1, Ui.dp(c, 44));
         pl.bottomMargin = Ui.dp(c, 8);
-        card.addView(label(c, "Quà đặc biệt (bảng có quà này mới lật)"));
+        card.addView(label(c, "Giải đặc biệt (bảng có quà này ở ô Hoàng Kim hạng 4 mới lật; cùng món hạng thấp chỉ là quà thường)"));
         card.addView(lkPrize, pl);
         Py.call(x -> setLohkPrizes(x.optJSONArray("list")), "lohk_prizes");
         LinearLayout tg = pairFields(c, "Đủ bao nhiêu thì dừng", lkTarget, "Vàng tối đa để làm mới", lkGold);
@@ -625,9 +625,9 @@ class AccountPanel extends LinearLayout {
             lkPrizeIds.add(1, "ff8b");
             lkPrizeNames.add(1, "Làm Mới Hoàng Kim  (hạng 4)");
         }
-        if (!lkPrizeIds.contains(want)) {              // món đã chọn trước đó không còn trong danh sách
-            lkPrizeIds.add(want);
-            lkPrizeNames.add("0x" + want);
+        if (!lkPrizeIds.contains(want)) {              // món đã chọn chưa từng ở ô Hoàng Kim: về Làm Mới Hoàng Kim
+            want = list == null ? want : "ff8b";
+            if (!lkPrizeIds.contains(want)) { lkPrizeIds.add(want); lkPrizeNames.add("0x" + want); }
         }
         lkPrizeAd.notifyDataSetChanged();
         lkPrize.setSelection(lkPrizeIds.indexOf(want));

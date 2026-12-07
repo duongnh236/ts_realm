@@ -53,20 +53,22 @@ class Api(unittest.TestCase):
         rows = json.loads(A.lohk_prizes())
         ids = [r["id"] for r in rows]
         self.assertIn("ff8b", ids)
-        self.assertEqual(rows[0]["tier"], 4)
-        A._record_seen([{"idx": 1, "tier": 4, "item": 0x1234, "qty": 1}])
+        self.assertTrue(all(r["tier"] == 4 for r in rows))       # chỉ quà từng ở ô Hoàng Kim
+        self.assertNotIn("ff88", ids)                             # Phiếu Rút Thẻ mới thấy ở hạng 3
+        A._record_seen([{"idx": 1, "tier": 4, "item": 0x1234, "qty": 1}, {"idx": 2, "tier": 4, "item": 0xFF88, "qty": 5}])
         rows = json.loads(A.lohk_prizes())
         self.assertIn("1234", [r["id"] for r in rows])
+        self.assertIn("ff88", [r["id"] for r in rows])            # gặp ở hạng 4 thì có trong danh sách
 
     def test_start_with_prize(self):
         L._sleep = lambda *_: None
         import tempfile
         d = tempfile.mkdtemp()
         A._runtime_dir = lambda: d
-        # Phiếu Rút Thẻ: hạng cao nhất trong danh sách quà = 3 -> chỉ x5 hạng 3 mới là giải đặc biệt
-        b = T.board([(1, 4, 0x6450, 1), (2, 3, 0xFF88, 5), (3, 1, 0xFF88, 1)] + [(i, 1, 0xB485, 10) for i in range(4, 26)])
+        # Phiếu Rút Thẻ ở ô Hoàng Kim (hạng 4) mới là giải đặc biệt, x1 hạng 1 chỉ là quà thường
+        b = T.board([(1, 4, 0xFF88, 5), (2, 3, 0x6450, 1), (3, 1, 0xFF88, 1)] + [(i, 1, 0xB485, 10) for i in range(4, 26)])
         fake = T.FakeClient([b] * 20, {})
-        fake.prize_for = lambda n: 2
+        fake.prize_for = lambda n: 1
         real = (A.sess.connect, A.sess.alive)
         A.sess.connect = lambda tab, u, p, log=print: fake
         A.sess.alive = lambda tab: None

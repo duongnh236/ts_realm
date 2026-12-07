@@ -144,7 +144,7 @@ class Run(unittest.TestCase):
         es = [(1, 4, 0xFF8B, 60), (2, 3, 0xFF8B, 10)] + [(i, 1, 0xB485, 10) for i in range(3, 26)]
         c = FakeClient([board(es), full(0x6450)], {})
         c.prize_for = lambda n: 2 if n == 1 else 3              # lần 1 trúng x10, rồi quà thường
-        st = L.run("u", "p", prize=0xFF8B, prize_tier=4, target_item=0xFF8B, max_refresh=1, flips_per_board=3,
+        st = L.run("u", "p", prize=0xFF8B, target_item=0xFF8B, max_refresh=1, flips_per_board=3,
                    client=c, log=quiet)
         self.assertEqual(st["won_top"], 0)                      # x10 không phải giải đặc biệt
         self.assertEqual(st["wins"], [])
@@ -152,13 +152,13 @@ class Run(unittest.TestCase):
         self.assertEqual(st["got"], 10)                         # vẫn cộng vào số Làm Mới Hoàng Kim
         c = FakeClient([board(es)], {})
         c.prize_for = lambda n: 1
-        st = L.run("u", "p", prize=0xFF8B, prize_tier=4, target_item=0xFF8B, max_refresh=0, client=c, log=quiet)
+        st = L.run("u", "p", prize=0xFF8B, target_item=0xFF8B, max_refresh=0, client=c, log=quiet)
         self.assertEqual((st["won_top"], st["wins"][0]["qty"], len(c.flipped)), (1, 60, 1))
 
     def test_board_with_only_low_tier_prize_is_skipped(self):
         es = [(1, 4, 0x6450, 1), (2, 3, 0xFF8B, 10)] + [(i, 1, 0xB485, 10) for i in range(3, 26)]
         c = FakeClient([board(es), full(0x6450)], {})
-        L.run("u", "p", prize=0xFF8B, prize_tier=4, target_item=0xFF8B, max_refresh=1, client=c, log=quiet)
+        L.run("u", "p", prize=0xFF8B, target_item=0xFF8B, max_refresh=1, client=c, log=quiet)
         self.assertEqual(c.flipped, [])
 
     def test_skip_board_when_prize_already_opened(self):
@@ -241,31 +241,22 @@ class Run(unittest.TestCase):
         self.assertEqual(len(c.flipped), 7)
         self.assertIn("20 xu", st["reason"])
 
-    def test_prize_low_tier_flips_and_counts(self):
-        # Làm Mới Hoàng Kim nằm ở hạng 3 (stt 2): bảng có món này thì lật, trúng là giải đặc biệt
-        with_ticket = board([(1, 4, 0x6450, 1), (2, 3, 0xFF8B, 10)] + [(i, 1, 0xB485, 10) for i in range(3, 26)])
-        c = FakeClient([full(0x6450), with_ticket, full(0x6450)], {})
-        c.prize_for = lambda n: 2
+    def test_prize_in_top_slot_flips_and_counts(self):
+        # chọn Phiếu Rút Thẻ: chỉ bảng có nó ở ô Hoàng Kim (hạng 4) mới lật, trúng là giải đặc biệt
+        low = board([(1, 4, 0x6450, 1), (2, 3, 0xFF88, 10)] + [(i, 1, 0xB485, 10) for i in range(3, 26)])
+        top = board([(1, 4, 0xFF88, 10), (2, 3, 0x6450, 1)] + [(i, 1, 0xB485, 10) for i in range(3, 26)])
+        c = FakeClient([low, top, full(0x6450)], {})
+        c.prize_for = lambda n: 1
         seen = []
-        st = L.run("u", "p", prize=0xFF8B, target_qty=10, client=c, log=quiet, on_board=seen.append)
-        self.assertEqual(c.refreshed, 1)                   # bảng đầu không có vé -> làm mới
-        self.assertEqual(len(c.flipped), 1)                # bảng 2 trúng vé ngay lần lật 1
+        st = L.run("u", "p", prize=0xFF88, target_qty=10, client=c, log=quiet, on_board=seen.append)
+        self.assertEqual(c.refreshed, 1)                   # bảng đầu chỉ có Phiếu Rút Thẻ hạng 3 -> làm mới
+        self.assertEqual(len(c.flipped), 1)
         self.assertEqual(st["got"], 10)
         self.assertEqual(len(st["wins"]), 1)
-        self.assertEqual(st["wins"][0]["item"], 0xFF8B)
+        self.assertEqual(st["wins"][0]["item"], 0xFF88)
         self.assertIn("đủ 10", st["reason"])
         self.assertEqual(len(seen), 2)
-        self.assertIn(L.item_name(0xFF8B), L.summary(st))
-
-    def test_prize_tier4_not_special(self):
-        # chọn Phiếu Rút Thẻ: trúng Hoàng Kim (hạng 4) không tính là giải đặc biệt, không dừng bảng
-        b = board([(1, 4, 0x6450, 1), (2, 2, 0xFF88, 5)] + [(i, 1, 0xB485, 10) for i in range(3, 26)])
-        c = FakeClient([b, full(0x6450)], {})
-        c.prize_for = lambda n: 1
-        st = L.run("u", "p", prize=0xFF88, client=c, log=quiet)
-        self.assertEqual(len(c.flipped), 3)
-        self.assertEqual(st["wins"], [])
-        self.assertEqual(st["won_top"], 0)
+        self.assertIn(L.item_name(0xFF88), L.summary(st))
 
     def test_any_counts_wins(self):
         c = FakeClient([full(0x6450)] * 5, {})
