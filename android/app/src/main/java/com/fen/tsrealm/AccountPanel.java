@@ -90,9 +90,13 @@ class AccountPanel extends LinearLayout {
     private final List<String> serverIds = new ArrayList<>();
     private static final Locale VI = new Locale("vi", "VN");
 
-    AccountPanel(Context c, String tab, List<String> servers, Listener listener) {
+    /** true = chế độ TS Legend: chỉ hiện mục Lật ô; false = TS Realm như cũ (ẩn Lật ô). */
+    final boolean legend;
+
+    AccountPanel(Context c, String tab, List<String> servers, Listener listener, boolean legend) {
         super(c);
         this.tab = tab;
+        this.legend = legend;
         this.listener = listener;
         this.prefs = c.getSharedPreferences("tab_" + tab, Context.MODE_PRIVATE);
         serverIds.addAll(servers);
@@ -140,6 +144,8 @@ class AccountPanel extends LinearLayout {
     }
 
     void showSection(int idx) {
+        if (legend) idx = SEC_LOHK;                    // TS Legend: chỉ có Lật ô
+        else if (idx == SEC_LOHK) idx = SEC_RUN;       // TS Realm: không có Lật ô
         if (idx == curSec) return;
         curSec = idx;
         for (int i = 0; i < secViews.length; i++) {
@@ -231,6 +237,12 @@ class AccountPanel extends LinearLayout {
         }
         hs.addView(bar);
         addView(hs, new LinearLayout.LayoutParams(-1, -2));
+        if (legend) {                                  // không dùng phiên TS Realm: bỏ đầu trang + thanh mục
+            head.setVisibility(GONE);
+            hs.setVisibility(GONE);
+        } else {
+            secChips[SEC_LOHK].setVisibility(GONE);
+        }
 
         bodyScroll = new ScrollView(c);
         bodyScroll.setFillViewport(true);
@@ -571,6 +583,13 @@ class AccountPanel extends LinearLayout {
             showLohkWins(x.optJSONArray("wins"));
             lkState.setText(st);
             refreshLohk();
+            if (legend) {                              // chấm màu trên tab + giữ dịch vụ nền khi đang lật
+                String ns = lkRunning ? "running" : "offline";
+                if (!ns.equals(state)) {
+                    state = ns;
+                    if (listener != null) listener.onStateChanged(this);
+                }
+            }
         }, "lohk_status", tab, lkNext);
     }
 
@@ -1360,6 +1379,7 @@ class AccountPanel extends LinearLayout {
     private boolean polling;
 
     void poll() {
+        if (legend) { pollLohk(); return; }            // TS Legend không có phiên TS Realm để hỏi
         if (lkRunning || curSec == SEC_LOHK) pollLohk();
         if (polling) return;                       // lượt trước chưa về thì bỏ qua
         polling = true;
@@ -1650,6 +1670,10 @@ class AccountPanel extends LinearLayout {
     }
 
     String title() {
+        if (legend) {
+            String u = lkUser.getText().toString().trim();
+            return u.isEmpty() ? null : u;
+        }
         if (!charName.isEmpty()) return charName;
         String u = user.getText().toString().trim();
         return u.isEmpty() ? null : u;

@@ -42,6 +42,11 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
     private String current;
     private boolean ready;
     private Updater updater;
+    /** Chế độ đã chọn ở màn mở app: null = chưa chọn, false = TS Realm, true = TS Legend (Lật ô). */
+    private Boolean legend;
+    private LinearLayout tabBar;
+    private TextView titleText;
+    private View chooser;
 
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
@@ -68,10 +73,93 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
                 return;
             }
             ready = true;
-            content.removeView(loading);
-            restoreTabs();
-            ui.post(ticker);
+            maybeStart();
         }, "init", getFilesDir().getAbsolutePath());
+        showChooser();
+    }
+
+    /** Mỗi chế độ giữ danh sách tab riêng (tab TS Legend có id L1, L2… để không đụng tab TS Realm). */
+    private String key(String k) {
+        return Boolean.TRUE.equals(legend) ? k + "_legend" : k;
+    }
+
+    // ---------- màn chọn chế độ ----------
+    private void showChooser() {
+        tabBar.setVisibility(View.GONE);
+        if (chooser != null) content.removeView(chooser);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        int p = Ui.dp(this, 20);
+        box.setPadding(p, p, p, p);
+        box.setBackgroundColor(Ui.BG);
+        TextView h = Ui.text(this, "Chọn chế độ", 20, Ui.TEXT);
+        h.setTypeface(Typeface.DEFAULT_BOLD);
+        h.setGravity(Gravity.CENTER);
+        box.addView(h, new LinearLayout.LayoutParams(-1, -2));
+        String last = prefs.getString("mode", "realm");
+        box.addView(modeCard("1.  ⚔  TS Realm", "Bot TS Realm như cũ: Boss TG, 2K, 40 NPC, hợp đồ…", "realm".equals(last),
+                v -> chooseMode(false)));
+        box.addView(modeCard("2.  🎰  TS Legend", "Lật ô Lò Hoàng Kim (server TS Legend)", "legend".equals(last),
+                v -> chooseMode(true)));
+        chooser = box;
+        content.addView(box, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private View modeCard(String title, String sub, boolean last, View.OnClickListener click) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        int p = Ui.dp(this, 16);
+        c.setPadding(p, p, p, p);
+        android.graphics.drawable.GradientDrawable bg = Ui.round(this, Ui.CARD, 14);
+        if (last) bg.setStroke(Ui.dp(this, 2), Ui.ACCENT);
+        c.setBackground(bg);
+        TextView t = Ui.text(this, title, 18, Ui.TEXT);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        c.addView(t);
+        c.addView(Ui.text(this, sub + (last ? "\nLần trước chọn chế độ này" : ""), 13, Ui.DIM));
+        c.setOnClickListener(click);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = Ui.dp(this, 14);
+        c.setLayoutParams(lp);
+        return c;
+    }
+
+    private void chooseMode(boolean isLegend) {
+        legend = isLegend;
+        prefs.edit().putString("mode", isLegend ? "legend" : "realm").apply();
+        if (chooser != null) { content.removeView(chooser); chooser = null; }
+        titleText.setText((isLegend ? "TS Legend " : "TS Realm ") + Updater.currentVersion(this) + "  •  Kéo để di chuyển");
+        tabBar.setVisibility(View.VISIBLE);
+        maybeStart();
+    }
+
+    /** Bắt đầu khi bot Python đã khởi động xong và người dùng đã chọn chế độ. */
+    private void maybeStart() {
+        if (!ready || legend == null) return;
+        content.removeView(loading);
+        restoreTabs();
+        ui.removeCallbacks(ticker);
+        ui.post(ticker);
+    }
+
+    /** Nút ⇄: về màn chọn chế độ (chỉ khi không có tab nào đang chạy / đang vào game). */
+    private void switchMode() {
+        if (legend == null) return;
+        if (anyBusy()) {
+            android.widget.Toast.makeText(this, "Dừng / đăng xuất các tab trước khi đổi chế độ",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ui.removeCallbacks(ticker);
+        for (AccountPanel p : panels.values()) content.removeView(p);
+        panels.clear();
+        chips.clear();
+        tabStrip.removeAllViews();
+        current = null;
+        legend = null;
+        titleText.setText("TS Realm " + Updater.currentVersion(this) + "  •  Kéo để di chuyển");
+        showChooser();
     }
 
     private void buildShell() {
@@ -85,6 +173,7 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
         LinearLayout titleBar = Ui.row(this);
         titleBar.setBackgroundColor(0xFF0F1115);
         TextView drag = Ui.text(this, "TS Realm " + Updater.currentVersion(this) + "  •  Kéo để di chuyển", 13, Ui.DIM);
+        titleText = drag;
         drag.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), 0, Ui.dp(this, 10));
         drag.setOnTouchListener(new View.OnTouchListener() {
             float x, y;
@@ -108,6 +197,7 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
             }
         });
         titleBar.addView(drag, new LinearLayout.LayoutParams(0, -2, 1f));
+        titleBar.addView(winButton("⇄", v -> switchMode()));   // đổi TS Realm / TS Legend
         titleBar.addView(winButton("⟳", v -> updater.check(anyBusy())));   // cập nhật từ GitHub Release
         titleBar.addView(winButton("−", v -> moveTaskToBack(true)));
         titleBar.addView(winButton("□", v -> {
@@ -142,6 +232,7 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36));
         dlp.leftMargin = Ui.dp(this, 6);
         bar.addView(del, dlp);
+        tabBar = bar;
         root.addView(bar);
 
         content = new FrameLayout(this);
@@ -198,24 +289,24 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
 
     // ---------- tab ----------
     private void restoreTabs() {
-        String saved = prefs.getString("tabs", "");
+        String saved = prefs.getString(key("tabs"), "");
         for (String id : saved.split(",")) if (!id.isEmpty()) addTab(id);
         if (panels.isEmpty()) newTab();
-        String last = prefs.getString("current", null);
+        String last = prefs.getString(key("current"), null);
         selectTab(last != null && panels.containsKey(last) ? last : panels.keySet().iterator().next());
     }
 
     private String newTab() {
-        int n = prefs.getInt("next_id", 1);
-        String id = String.valueOf(n);
-        prefs.edit().putInt("next_id", n + 1).apply();
+        int n = prefs.getInt(key("next_id"), 1);
+        String id = (Boolean.TRUE.equals(legend) ? "L" : "") + n;
+        prefs.edit().putInt(key("next_id"), n + 1).apply();
         addTab(id);
         saveTabs();
         return id;
     }
 
     private void addTab(String id) {
-        AccountPanel panel = new AccountPanel(this, id, servers, this);
+        AccountPanel panel = new AccountPanel(this, id, servers, this, Boolean.TRUE.equals(legend));
         panel.setVisibility(View.GONE);
         content.addView(panel, new FrameLayout.LayoutParams(-1, -1));
         panels.put(id, panel);
@@ -239,7 +330,7 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
         for (Map.Entry<String, AccountPanel> e : panels.entrySet())
             e.getValue().setVisibility(e.getKey().equals(id) ? View.VISIBLE : View.GONE);
         for (String k : chips.keySet()) paintChip(k);
-        prefs.edit().putString("current", id).apply();
+        prefs.edit().putString(key("current"), id).apply();
     }
 
     private void paintChip(String id) {
@@ -263,7 +354,8 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
         String name = p.title() == null ? "Tab " + id : p.title();
         new AlertDialog.Builder(this)
                 .setTitle("Đóng " + name + "?")
-                .setMessage("Tài khoản trong tab sẽ đăng xuất và dừng mọi hoạt động.")
+                .setMessage(p.legend ? "Tài khoản TS Legend trong tab sẽ đăng xuất và dừng lật ô."
+                        : "Tài khoản trong tab sẽ đăng xuất và dừng mọi hoạt động.")
                 .setPositiveButton("Đóng tab", (d, w) -> closeTab(id))
                 .setNegativeButton("Thôi", null)
                 .show();
@@ -274,14 +366,15 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
         TextView chip = chips.remove(id);
         if (p != null) { content.removeView(p); p.forget(); }
         if (chip != null) tabStrip.removeView(chip);
-        Py.call(r -> updateService(), "close_tab", id);
+        if (p != null && p.legend) Py.call(r -> updateService(), "lohk_logout", id);
+        else Py.call(r -> updateService(), "close_tab", id);
         if (panels.isEmpty()) newTab();
         saveTabs();
         if (id.equals(current)) selectTab(panels.keySet().iterator().next());
     }
 
     private void saveTabs() {
-        prefs.edit().putString("tabs", android.text.TextUtils.join(",", panels.keySet())).apply();
+        prefs.edit().putString(key("tabs"), android.text.TextUtils.join(",", panels.keySet())).apply();
     }
 
     @Override
