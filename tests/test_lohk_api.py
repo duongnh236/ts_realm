@@ -16,12 +16,11 @@ class Api(unittest.TestCase):
         import tempfile
         A._runtime_dir = tempfile.gettempdir
         fake = T.FakeClient([T.full(0xFF8B)] * 50, {})
-        real = L.LegendClient
-        L.LegendClient = lambda log=print: fake
-        fake.connect = lambda *a: None
+        real = (A.sess.connect, A.sess.alive)
+        A.sess.connect = lambda tab, u, p, log=print: fake      # đăng nhập qua kết nối chung của tab
+        A.sess.alive = lambda tab: None
         fake.close = lambda: None
         try:
-            # client giả không đi qua connect -> run() gọi connect vì client=None
             r = json.loads(A.lohk_start("t1", "u", "p", json.dumps({"target": 60, "gold": 20, "per_board": 3})))
             self.assertTrue(r["ok"])
             for _ in range(100):
@@ -35,13 +34,13 @@ class Api(unittest.TestCase):
             s2 = json.loads(A.lohk_status("t1", s["next"]))
             self.assertEqual(s2["lines"], [])
         finally:
-            L.LegendClient = real
+            A.sess.connect, A.sess.alive = real
 
     def test_logout(self):
         r = A._Run()
         closed = []
-        r.client = type("C", (), {"close": lambda self: closed.append(1)})()
         A._RUNS["t3"] = r
+        A.sess._SESS["t3"] = type("C", (), {"close": lambda self: closed.append(1), "alive": False})()
         self.assertTrue(json.loads(A.lohk_logout("t3"))["ok"])
         self.assertTrue(r.stop.is_set())
         self.assertEqual(closed, [1])
@@ -67,9 +66,9 @@ class Api(unittest.TestCase):
         b = T.board([(1, 4, 0x6450, 1), (2, 2, 0xFF88, 5)] + [(i, 1, 0xB485, 10) for i in range(3, 26)])
         fake = T.FakeClient([b] * 20, {})
         fake.prize_for = lambda n: 2
-        real = L.LegendClient
-        L.LegendClient = lambda log=print: fake
-        fake.connect = lambda *a: None
+        real = (A.sess.connect, A.sess.alive)
+        A.sess.connect = lambda tab, u, p, log=print: fake
+        A.sess.alive = lambda tab: None
         fake.close = lambda: None
         try:
             self.assertTrue(json.loads(A.lohk_start("t4", "u", "p", json.dumps({"target": 10, "prize": "ff88"})))["ok"])
@@ -82,7 +81,7 @@ class Api(unittest.TestCase):
             self.assertEqual(len(s["wins"]), 2)
             self.assertEqual(s["count_name"], L.item_name(0xFF88))
         finally:
-            L.LegendClient = real
+            A.sess.connect, A.sess.alive = real
 
     def test_needs_password(self):
         self.assertFalse(json.loads(A.lohk_start("t2", "u", ""))["ok"])

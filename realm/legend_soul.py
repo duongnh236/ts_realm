@@ -36,7 +36,7 @@ import sys
 import threading
 import time
 
-from .legend_lohk import HOST, PORT, frame, login_packet, split_frames
+from .legend_lohk import HOST, PORT, LegendClient, frame, login_packet, split_frames  # noqa: F401
 
 OP = 0x78
 SOUL_REC = 53
@@ -239,67 +239,24 @@ def to_json(s, rules=None):
 
 
 # ---------------------------------------------------------------- client
-class SoulClient:
+class SoulClient(LegendClient):
+    """Một kết nối TS Legend dùng chung cho Lật ô (LegendClient) và Hồn (gói 120)."""
+
     def __init__(self, host=HOST, port=PORT, log=print):
-        self.host, self.port, self.log = host, port, log
-        self.sock = None
-        self.buf = bytearray()
+        super().__init__(host, port, log)
         self.souls = {}           # sn -> soul (túi + đang mang)
         self.got_bag = False
-        self.cv = threading.Condition()
-        self.events = []
-        self.alive = False
 
-    def connect(self, account, password, timeout=15):
-        self.sock = socket.create_connection((self.host, self.port), timeout=timeout)
-        self.sock.settimeout(1.0)
-        self.alive = True
-        threading.Thread(target=self._reader, daemon=True).start()
-        self.sock.sendall(login_packet(account, password))
-        if not self.wait(lambda: self.got_bag, timeout):
-            raise RuntimeError("không nhận được túi hồn sau đăng nhập (sai tài khoản/mật khẩu, hoặc "
-                               "server chưa gửi S:120-008 — cần capture để kiểm tra)")
-        self.send(0x0C, 0x01)
-        self.send(0x01, 0x10)
-        threading.Thread(target=self._heartbeat, daemon=True).start()
+    def connect(self, account, password, timeout=15, soul_wait=5):
+        """Đăng nhập (chờ bảng Lò như LegendClient) rồi chờ thêm túi hồn S:120-008, không có cũng không lỗi."""
+        super().connect(account, password, timeout)
+        if not self.wait(lambda: self.got_bag, soul_wait):
+            self.log("⚠️ server chưa gửi túi hồn (S:120-008) sau đăng nhập")
 
-    def close(self):
-        self.alive = False
-        try:
-            self.sock and self.sock.close()
-        except OSError:
-            pass
-
-    def send(self, op, sub, body=b""):
-        self.sock.sendall(frame(op, sub, body))
-
-    def _heartbeat(self):
-        while self.alive:
-            time.sleep(5)
-            try:
-                self.send(0x0A, 0x00)
-            except OSError:
-                self.alive = False
-
-    def _reader(self):
-        while self.alive:
-            try:
-                data = self.sock.recv(65536)
-            except socket.timeout:
-                continue
-            except OSError:
-                break
-            if not data:
-                break
-            self.buf += bytes(b ^ 0xAD for b in data)
-            for pkt in split_frames(self.buf):
-                try:
-                    self.on_packet(pkt)
-                except Exception as e:              # gói lạ không được làm chết luồng đọc
-                    self.log("⚠️ lỗi đọc gói %02x-%02x: %s" % (pkt[6], pkt[7], e))
-        self.alive = False
-        with self.cv:
-            self.cv.notify_all()
+    def _on(self, pkt):
+        super()._on(pkt)
+        if len(pkt) >= 9 and pkt[6] == OP:
+            self.on_packet(pkt)
 
     def on_packet(self, pkt):
         if len(pkt) < 9 or pkt[6] != OP:
@@ -332,17 +289,7 @@ class SoulClient:
                 self.events.append(("error", err))
             self.cv.notify_all()
 
-    def wait(self, cond, timeout):
-        end = time.time() + timeout
-        with self.cv:
-            while not cond():
-                left = end - time.time()
-                if left <= 0 or not self.alive:
-                    return cond()
-                self.cv.wait(min(left, 0.5))
-            return True
-
-    def _take(self, kinds, timeout):
+    def _take_any(self, kinds, timeout):
         found = []
 
         def ready():
@@ -364,7 +311,7 @@ class SoulClient:
         with self.cv:
             self.events = [e for e in self.events if e[0] not in ("compound", "error")]
         self.send(OP, 2, compound_body([s["sn"] for s in triple]))
-        ev = self._take(("compound", "error"), timeout)
+        ev = self._take_any(("compound", "error"), timeout)
         if ev is None:
             return None, "không thấy server trả lời"
         if ev[0] == "error":
@@ -380,7 +327,7 @@ class SoulClient:
         with self.cv:
             self.events = [e for e in self.events if e[0] not in ("lock", "error")]
         self.send(OP, 7, lock_body(lock, sn))
-        ev = self._take(("lock", "error"), timeout)
+        ev = self._take_any(("lock", "error"), timeout)
         return ev is not None and ev[0] == "lock"
 
 

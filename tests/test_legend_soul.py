@@ -15,6 +15,11 @@ def rsoul(sn, sid, skills=((11025, 1),), lock=0, equip=0, lv=1, star=0):
     return b + bytes([lock])
 
 
+def board_pkt():
+    recs = b"".join(struct.pack("<BBHIBH", i, 4 if i == 1 else 1, 0xFF8B, 1, 0, 1) for i in range(1, 26))
+    return frame(0x5C, 2, bytes([25]) + recs)
+
+
 def wire(sub, body):
     return frame(S.OP, sub, body)
 
@@ -107,7 +112,9 @@ class FakeServer:
             for p in split_frames(buf):
                 op, sub, body = p[6], p[7], p[9:]
                 self.got.append((op, sub, body))
-                if op == 1 and sub == 0:
+                if op == 1 and sub == 0:            # như server thật: bảng Lò + xu đỏ, rồi túi hồn
+                    c.sendall(board_pkt())
+                    c.sendall(frame(0x5C, 1, struct.pack("<H", 100)))
                     b = struct.pack("<H", len(self.bag)) + b"".join(self.bag) + b"\x01"
                     c.sendall(wire(8, b))
                 elif op == S.OP and sub == 2:

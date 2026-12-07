@@ -13,6 +13,17 @@ Giao thức lấy từ capture PCAPdroid 06/12 00:27 (máy thật, server TS Leg
   * Siêu cấp làm mới: C:084-001 ``2e 00`` (hỏi giá) -> S:084-001 ``2e 00 01 [giá u32]``;
     C:084-002 ``02 2e 00`` -> S:092-002 bảng mới + S:084-002 ``2e 00 01``.
 
+Xu đỏ (UIPoke.lua / Logic/UISell.lua / Common/protocal.lua của client H5 trong offline_core.pak):
+  * Xu đỏ trong lò = S:092-001 (tối đa 999). Vật phẩm "Xu Đỏ" trong túi = mã 29507.
+  * Nạp = "介消" sellId 44: C:084-001 ``u16 44`` + args -> S:084-001 ``u16 sellId, u8 kind``:
+    kind 0 = lỗi (+u8 lý do +u32), 1/2/3 = trả tiền (+u32 giá), 255 = dùng vật phẩm (+u16 mã +u16 số).
+    Xác nhận C:084-002: kind 255 -> ``01 u16 44 u8 ô_túi`` + args; trả tiền -> ``02 u16 44`` + args.
+    args: nạp từ túi = ``u16 số``; mua bằng vàng = ``u16 0, u16 số`` (9 vàng / xu).
+    Kết quả S:084-002 ``u16 sellId, u8 1`` (0 = lỗi + u8 lý do + u32).
+  * Túi đồ: S:023-005 ``u8 mới, u16 n`` + n x {u8 ô, ThingData}, S:023-008 ``u8 ô, ThingData, u8``,
+    S:023-009 ``u8 ô, i32 số bớt``. ThingData bắt đầu ``u16 mã, i32 số lượng``.
+  * Vàng = S:035-005 ``u32 thực, u32 khoá``.
+
 Vì không biết trước ô nào là Hoàng Kim, cách làm: làm mới tới khi quà Hoàng Kim là món mình muốn
 (``want``, rỗng = món Hoàng Kim nào cũng được), lật vài ô (mặc định 3, rẻ nhất: 1+3+5 điểm), không
 trúng thì làm mới rồi lặp lại tới khi trúng quà hạng 4.
@@ -42,6 +53,12 @@ SELL_SUPER_REFRESH = 0x2E
 TOP_TIER = 4
 BOARD_REC = 11
 TILES = range(1, 26)
+XU_ITEM = 29507          # vật phẩm Xu Đỏ trong túi
+XU_SELL = 44             # sellId nạp xu đỏ
+XU_MAX = 999             # lò chứa tối đa
+XU_PRICE = 9             # vàng / xu khi mua
+SELL_FAIL = {1: "không có dữ liệu", 2: "cấp chưa đủ", 4: "giá sai", 5: "không đủ tiền", 6: "trừ tiền thất bại",
+             7: "trừ vật phẩm thất bại", 10: "kiểm tra vật phẩm lỗi", 11: "đã đạt tối đa"}
 
 
 # ---------------------------------------------------------------- khung gói
@@ -129,6 +146,68 @@ def parse_gold(pkt: bytes):
     return None
 
 
+def parse_uisell(pkt: bytes):
+    """S:084-001 / S:084-002 (mọi sellId) -> dict {sub, sell, kind/result, money, item, count, reason}."""
+    if len(pkt) < 12 or pkt[6] != 0x54 or pkt[7] not in (1, 2):
+        return None
+    b = pkt[9:]
+    sell, k = struct.unpack_from("<H", b, 0)[0], b[2]
+    d = {"sub": pkt[7], "sell": sell, "kind": k}
+    rest = b[3:]
+    if k == 0 and len(rest) >= 1:
+        d["reason"] = rest[0]
+    elif pkt[7] == 1 and k in (1, 2, 3) and len(rest) >= 4:
+        d["money"] = struct.unpack_from("<I", rest, 0)[0]
+    elif pkt[7] == 1 and k == 255 and len(rest) >= 4:
+        d["item"], d["count"] = struct.unpack_from("<HH", rest, 0)
+    return d
+
+
+def _thing(b, off, rec):
+    """(mã, số lượng) từ ThingData dài ``rec`` byte (bản mới số lượng i32, bản cũ 18 byte u16)."""
+    iid = struct.unpack_from("<H", b, off)[0]
+    qty = struct.unpack_from("<i", b, off + 2)[0] if rec >= 20 else struct.unpack_from("<H", b, off + 2)[0]
+    return iid, qty
+
+
+def parse_bag_all(pkt: bytes):
+    """S:023-005 -> {ô: (mã, số lượng)} hoặc None. Độ dài ThingData tính từ độ dài gói."""
+    if len(pkt) < 12 or pkt[6] != 0x17 or pkt[7] != 0x05:
+        return None
+    b = pkt[9:]
+    n = struct.unpack_from("<H", b, 1)[0]
+    if n == 0:
+        return {}
+    rest = len(b) - 3
+    if rest <= 0 or rest % n:
+        return None
+    rec = rest // n - 1
+    if rec < 6:
+        return None
+    out = {}
+    for i in range(n):
+        off = 3 + i * (rec + 1)
+        out[b[off]] = _thing(b, off + 1, rec)
+    return out
+
+
+def parse_bag_set(pkt: bytes):
+    """S:023-008 -> (ô, mã, số lượng)."""
+    if len(pkt) < 9 + 8 or pkt[6] != 0x17 or pkt[7] != 0x08:
+        return None
+    b = pkt[9:]
+    rec = len(b) - 2
+    iid, qty = _thing(b, 1, rec)
+    return b[0], iid, qty
+
+
+def parse_bag_del(pkt: bytes):
+    """S:023-009 -> (ô, số bớt)."""
+    if len(pkt) < 14 or pkt[6] != 0x17 or pkt[7] != 0x09:
+        return None
+    return pkt[9], struct.unpack_from("<i", pkt, 10)[0]
+
+
 def top_prize(board):
     tops = [e for e in board or [] if e["tier"] >= TOP_TIER]
     return tops[0] if tops else None
@@ -180,6 +259,7 @@ class LegendClient:
         self.board = None
         self.counter = None
         self.gold = None
+        self.items = {}           # ô túi -> [mã, số lượng]
         self.cv = threading.Condition()
         self.events = []          # (kind, value)
         self.alive = False
@@ -227,7 +307,10 @@ class LegendClient:
                 break
             self.buf += bytes(b ^ XOR for b in data)
             for pkt in split_frames(self.buf):
-                self._on(pkt)
+                try:
+                    self._on(pkt)
+                except Exception as e:             # gói lạ không được làm chết luồng đọc
+                    self.log("⚠️ lỗi đọc gói %02x-%02x: %s" % (pkt[6], pkt[7], e))
         self.alive = False
         with self.cv:
             self.cv.notify_all()
@@ -251,6 +334,20 @@ class LegendClient:
                 s = parse_sell(pkt, sub)
                 if s is not None:
                     self.events.append(("sell%d" % sub, s))
+            u = parse_uisell(pkt)
+            if u is not None and u["sell"] != SELL_SUPER_REFRESH:
+                self.events.append(("us%d" % u["sub"], u))
+            bag = parse_bag_all(pkt)
+            if bag is not None:
+                self.items = {k: list(v) for k, v in bag.items()}
+            bs = parse_bag_set(pkt)
+            if bs is not None:
+                self.items[bs[0]] = [bs[1], bs[2]]
+            bd = parse_bag_del(pkt)
+            if bd is not None and bd[0] in self.items:
+                self.items[bd[0]][1] -= bd[1]
+                if self.items[bd[0]][1] <= 0:
+                    del self.items[bd[0]]
             self.cv.notify_all()
 
     def wait(self, cond, timeout):
@@ -296,6 +393,89 @@ class LegendClient:
         self.send(0x5C, 0x03, bytes([tile]))
         return self._take("flip", 8)
 
+    # xu đỏ
+    def xu_in_bag(self):
+        with self.cv:
+            return sum(q for i, q in self.items.values() if i == XU_ITEM and q > 0)
+
+    def _xu_slot(self):
+        with self.cv:
+            for k in sorted(self.items):
+                i, q = self.items[k]
+                if i == XU_ITEM and q > 0:
+                    return k, q
+        return None, 0
+
+    def topup(self, count, source="auto", max_price=None, timeout=8):
+        """Nạp xu đỏ vào lò: ``source`` "bag" (Xu Đỏ trong túi), "gold" (mua 9 vàng/xu) hoặc "auto"
+        (túi trước). Không vượt 999 xu trong lò. ``max_price``: giá vàng tối đa chấp nhận.
+        Trả dict {ok, source, count, price, added, error}."""
+        res = {"ok": False, "source": "", "count": 0, "price": 0, "added": 0, "error": ""}
+        room = XU_MAX - (self.counter or 0)
+        if room <= 0:
+            res["error"] = "lò đã đầy %d xu đỏ" % XU_MAX
+            return res
+        slot, slot_q = self._xu_slot()
+        if source == "auto":
+            source = "bag" if slot is not None else "gold"
+        n = min(int(count), room)
+        if source == "bag":
+            if slot is None:
+                res["error"] = "trong túi không có Xu Đỏ"
+                return res
+            n = min(n, slot_q)
+            args = struct.pack("<H", n)
+        else:
+            if self.gold is not None:
+                n = min(n, self.gold // XU_PRICE)
+            args = struct.pack("<HH", 0, n)
+        if n <= 0:
+            res["error"] = "không đủ vàng để mua xu đỏ" if source == "gold" else "không nạp được xu nào"
+            return res
+        res.update(source=source, count=n)
+        before = self.counter
+        with self.cv:
+            self.events = [e for e in self.events if e[0] not in ("us1", "us2")]
+        self.send(0x54, 0x01, struct.pack("<H", XU_SELL) + args)
+        q = self._take("us1", timeout)
+        if q is None:
+            res["error"] = "server không trả lời khi hỏi giá nạp xu"
+            return res
+        if q["kind"] == 0:
+            res["error"] = "server từ chối: " + SELL_FAIL.get(q.get("reason"), "mã lỗi %s" % q.get("reason"))
+            return res
+        if q["kind"] == 255:
+            if slot is None:
+                res["error"] = "server muốn dùng Xu Đỏ trong túi nhưng không thấy ô túi"
+                return res
+            confirm = struct.pack("<BHB", 1, XU_SELL, slot) + args
+        elif q["kind"] in (1, 2, 3):
+            res["price"] = q.get("money", 0)
+            if source == "bag":
+                res["error"] = "server đòi trả %s vàng thay vì dùng xu trong túi — đã huỷ" % res["price"]
+                return res
+            if max_price is not None and res["price"] > max_price:
+                res["error"] = "giá %s vàng vượt giới hạn %s — đã huỷ" % (res["price"], max_price)
+                return res
+            confirm = struct.pack("<BH", 2, XU_SELL) + args
+        elif q["kind"] == 254:
+            confirm = struct.pack("<BH", 2, XU_SELL) + args
+        else:
+            res["error"] = "server trả kiểu lạ %s" % q["kind"]
+            return res
+        self.send(0x54, 0x02, confirm)
+        r = self._take("us2", timeout)
+        if r is None:
+            res["error"] = "server không trả lời khi nạp xu"
+            return res
+        if r["kind"] != 1:
+            res["error"] = "nạp thất bại: " + SELL_FAIL.get(r.get("reason"), "mã lỗi %s" % r.get("reason"))
+            return res
+        self.wait(lambda: self.counter != before, 3)
+        res["ok"] = True
+        res["added"] = (self.counter or 0) - (before or 0) if self.counter is not None and before is not None else n
+        return res
+
 
 TICKET = 0xFF8B          # Làm Mới Hoàng Kim
 _sleep = time.sleep      # test thay bằng hàm rỗng
@@ -304,7 +484,7 @@ _sleep = time.sleep      # test thay bằng hàm rỗng
 def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max_price=None, log=print,
         client=None, flips_per_board=3, max_points=None, log_file=None,
         target_item=TICKET, target_qty=None, max_gold=None, should_stop=None, on_client=None,
-        state=None, quiet_refresh=False, prize=None, on_board=None):
+        state=None, quiet_refresh=False, prize=None, on_board=None, topup=None):
     """Lật Lò Hoàng Kim theo bảng:
 
     * ``prize`` (mã đồ) = quà đặc biệt người dùng chọn: bảng có quà này (hạng nào cũng được) thì lật,
@@ -312,6 +492,7 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
       ``prize=None`` = kiểu cũ dưới đây (đặc biệt = quà Hoàng Kim hạng 4, lọc theo ``want``).
       ``target_item=None`` thì ``target_qty`` đếm số lần trúng giải đặc biệt.
     ``on_board(board)``: gọi mỗi khi có bảng mới (app ghi lại các món đã thấy cho dropdown).
+    ``topup(cost)``: hết xu đỏ thì gọi để tự nạp, trả số xu đã nạp (0 = không nạp được -> dừng).
 
     * Bảng mà quà Hoàng Kim (hạng 4) không thuộc ``want`` -> siêu cấp làm mới luôn (tốn vàng).
     * Bảng đạt -> lật ngẫu nhiên tối đa ``flips_per_board`` ô (tốn xu đỏ 1, 3, 5...); trúng Hoàng Kim
@@ -329,7 +510,7 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
     st = state if state is not None else {}
     st.update({"reason": "", "got": 0, "won_top": 0, "boards": 0, "refresh": 0, "gold_spent": 0,
                "xu_start": None, "xu_now": None, "xu_spent": 0, "flips": [], "price": 5,
-               "gold_now": None, "wins": []})
+               "gold_now": None, "wins": [], "xu_added": 0})
     rng = random.Random()
     want = set(want or ())
     if prize is not None:
@@ -365,7 +546,7 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
         st["xu_now"] = c.counter
         st["gold_now"] = getattr(c, "gold", None)
         if st["xu_start"] is not None and c.counter is not None:
-            st["xu_spent"] = st["xu_start"] - c.counter
+            st["xu_spent"] = st["xu_start"] + st["xu_added"] - c.counter
 
     try:
         if client is None:
@@ -422,6 +603,10 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
                     cost = 2 * n + 1
                     if max_flips is not None and len(st["flips"]) >= max_flips:
                         return stop("đủ %d lần lật" % max_flips)
+                    if c.counter is not None and c.counter < cost and topup is not None:
+                        added = topup(cost) or 0
+                        st["xu_added"] += added
+                        sync_xu()
                     if c.counter is not None and c.counter < cost:
                         return stop("hết xu đỏ (còn %s, lần lật tiếp cần %d)" % (c.counter, cost))
                     if max_points is not None and st["xu_spent"] + cost > max_points:
@@ -490,7 +675,8 @@ def summary(st) -> str:
     lines = ["Dừng: %s" % st["reason"],
              "Trúng: %d %s (%d lần trúng giải đặc biệt: %s)"
              % (st["got"], st.get("count_name") or item_name(TICKET), st["won_top"], st.get("prize_name") or "quà Hoàng Kim"),
-             "Xu đỏ: tiêu %d, còn %s" % (st["xu_spent"], st["xu_now"]),
+             "Xu đỏ: tiêu %d, còn %s%s" % (st["xu_spent"], st["xu_now"],
+                                           ", đã nạp thêm %d" % st["xu_added"] if st.get("xu_added") else ""),
              "Vàng: tiêu %d, còn %s (%d lần làm mới)" % (st["gold_spent"], st.get("gold_now"), st["refresh"]),
              "Bảng đã lật: %d, tổng ô lật: %d" % (st["boards"], len(st["flips"])),
              "Giải đặc biệt: %d lần" % len(st.get("wins") or [])]

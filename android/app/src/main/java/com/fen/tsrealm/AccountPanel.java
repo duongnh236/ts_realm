@@ -82,7 +82,13 @@ class AccountPanel extends LinearLayout {
     private final java.util.ArrayDeque<String> hnLines = new java.util.ArrayDeque<>();
     private final java.util.HashMap<Integer, android.graphics.Bitmap> hnIcons = new java.util.HashMap<>();
     private Button lkGo, lkStop;
-    private TextView lkState, lkLog, lkWins, lkTargetLabel;
+    private TextView lkState, lkLog, lkWins, lkTargetLabel, lkMoney;
+    // xu đỏ: số dư từ server, nạp / mua, tự nạp khi hết
+    private EditText lkTopN, lkAutoGold;
+    private CheckBox lkAuto;
+    private Button lkTopup;
+    private int lkXuNow = -1, lkGoldNow = -1, lkXuBag = -1, lkXuMax = 999, lkXuPrice = 9;
+    private boolean lkConnected, lkTopupBusy;
     private Spinner lkPrize;
     // dropdown quà đặc biệt: mã hex ("any" = quà Hoàng Kim hạng 4 nào cũng được) + tên hiện
     private final java.util.List<String> lkPrizeIds = new java.util.ArrayList<>();
@@ -504,7 +510,7 @@ class AccountPanel extends LinearLayout {
     // ---------- Lò Hoàng Kim (TS Legend) ----------
     private void buildLohk(Context c, LinearLayout sec) {
         LinearLayout card = Ui.card(c, "Lật ô Lò Hoàng Kim · TS Legend");
-        card.addView(Ui.text(c, "Kết nối riêng vào server TS Legend bằng tài khoản đã đăng nhập (đừng mở game cùng tài khoản). "
+        card.addView(Ui.text(c, "Dùng chung kết nối với tab Hồn (đừng mở game cùng tài khoản). Hết xu đỏ thì bấm Nạp xu đỏ, hoặc bật tự nạp bên dưới. "
                 + "Bảng có quà đặc biệt đã chọn thì lật vài ô ngẫu nhiên, không thì siêu cấp làm mới (5 vàng). "
                 + "Dừng khi đủ số quà, hết vàng hoặc hết xu đỏ.", 12, Ui.DIM));
         lkTarget = Ui.number(c, "0 = không giới hạn", prefs.getString("lk_target", "600"));
@@ -532,6 +538,24 @@ class AccountPanel extends LinearLayout {
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
+        lkMoney = Ui.text(c, "🪙 Xu đỏ: —   💰 Vàng: —", 16, Ui.TEXT);
+        lkMoney.setTypeface(Typeface.DEFAULT_BOLD);
+        lkMoney.setBackground(Ui.round(c, Ui.FIELD, 10));
+        int mp = Ui.dp(c, 10);
+        lkMoney.setPadding(mp, mp, mp, mp);
+        LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(-1, -2);
+        ml.topMargin = Ui.dp(c, 6);
+        ml.bottomMargin = Ui.dp(c, 6);
+        card.addView(lkMoney, ml);
+        LinearLayout tr = Ui.row(c);
+        lkTopN = Ui.number(c, "trống = nạp đầy lò", "");
+        lkTopN.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+        tr.addView(lkTopN);
+        lkTopup = Ui.button(c, "🪙  Nạp xu đỏ", Ui.WARN);
+        lkTopup.setOnClickListener(v -> onLohkTopup());
+        tr.addView(lkTopup);
+        card.addView(label(c, "Số xu đỏ muốn nạp (Xu Đỏ trong túi trước, không có thì mua " + lkXuPrice + " vàng/xu)"));
+        card.addView(tr);
         LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(-1, Ui.dp(c, 44));
         pl.bottomMargin = Ui.dp(c, 8);
         card.addView(label(c, "Quà đặc biệt (bảng có quà này mới lật)"));
@@ -541,6 +565,14 @@ class AccountPanel extends LinearLayout {
         lkTargetLabel = (TextView) ((LinearLayout) tg.getChildAt(0)).getChildAt(0);
         card.addView(tg);
         card.addView(pairFields(c, "Xu đỏ tối đa để lật", lkXu, "Số ô lật mỗi bảng", lkPer));
+        lkAuto = Ui.check(c, "Hết xu đỏ thì tự nạp (dùng Xu Đỏ trong túi trước)", prefs.getBoolean("lk_auto", false));
+        lkAutoGold = Ui.number(c, "0 = chỉ dùng xu trong túi", prefs.getString("lk_auto_gold", "0"));
+        LinearLayout ao = indent(c);
+        ao.addView(label(c, "Vàng tối đa để mua xu đỏ khi tự nạp (0 = không mua, chỉ dùng xu trong túi)"));
+        ao.addView(lkAutoGold);
+        card.addView(lkAuto);
+        card.addView(ao);
+        bindToggle(lkAuto, ao);
         LinearLayout r = Ui.row(c);
         r.setPadding(0, Ui.dp(c, 8), 0, 0);
         lkGo = Ui.button(c, "🎰  Bắt đầu", Ui.OK);
@@ -620,13 +652,9 @@ class AccountPanel extends LinearLayout {
         String u = lkUser.getText().toString().trim();
         String pw = lkPass.getText().toString();
         if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
-        if (hnAlive || hnLoading) {                    // cùng tài khoản: 2 kết nối sẽ đá nhau
-            Py.call(null, "soul_logout", tab);
-            hnAlive = hnLoading = hnRunning = false;
-            refreshSoul();
-            toast("Đã ngắt kết nối Hồn để lật ô (bấm ⟳ Tải lại túi hồn sau khi lật xong)");
-        }
-        prefs.edit().putString("lk_target", lkTarget.getText().toString())
+        if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
+        prefs.edit().putBoolean("lk_auto", lkAuto.isChecked()).putString("lk_auto_gold", lkAutoGold.getText().toString())
+                .putString("lk_target", lkTarget.getText().toString())
                 .putString("lk_gold", lkGold.getText().toString()).putString("lk_xu", lkXu.getText().toString())
                 .putString("lk_per", lkPer.getText().toString()).apply();
         int pi = lkPrize.getSelectedItemPosition();
@@ -634,7 +662,8 @@ class AccountPanel extends LinearLayout {
         JSONObject o = new JSONObject();
         try {
             o.put("target", lkTarget.getText().toString()).put("gold", lkGold.getText().toString())
-                    .put("xu", lkXu.getText().toString()).put("per_board", lkPer.getText().toString()).put("prize", prize);
+                    .put("xu", lkXu.getText().toString()).put("per_board", lkPer.getText().toString()).put("prize", prize)
+                    .put("auto_topup", lkAuto.isChecked()).put("topup_gold", lkAutoGold.getText().toString());
         } catch (Exception ignored) {}
         lkLines.clear();
         lkNext = 0;
@@ -793,8 +822,15 @@ class AccountPanel extends LinearLayout {
             }
             String st = lkRunning ? "● Đang lật" : (lkLines.isEmpty() ? "Chưa chạy"
                     : lkLines.peekLast().contains("Đã đăng xuất") ? "Đã đăng xuất" : "● Đã dừng");
-            if (!x.isNull("xu_now") && x.has("xu_now")) st += "  ·  Xu đỏ còn " + x.opt("xu_now");
-            if (!x.isNull("gold_now") && x.has("gold_now")) st += "  ·  Vàng còn " + x.opt("gold_now");
+            lkConnected = x.optBoolean("connected", lkRunning);
+            lkTopupBusy = x.optBoolean("topup_busy");
+            lkXuNow = x.isNull("xu_now") ? -1 : x.optInt("xu_now", -1);
+            lkGoldNow = x.isNull("gold_now") ? -1 : x.optInt("gold_now", -1);
+            lkXuBag = x.isNull("xu_bag") ? -1 : x.optInt("xu_bag", -1);
+            lkXuMax = x.optInt("xu_max", lkXuMax);
+            lkXuPrice = x.optInt("xu_price", lkXuPrice);
+            showLohkMoney();
+            if (lkTopupBusy) st += "  ·  đang nạp xu…";
             if (x.optInt("refresh") > 0 || x.optInt("boards") > 0)
                 st += "\nLàm mới " + x.optInt("refresh") + " lần  ·  Bảng đã lật " + x.optInt("boards")
                         + "  ·  " + x.optInt("got") + " " + (x.optString("count_name").isEmpty()
@@ -827,13 +863,74 @@ class AccountPanel extends LinearLayout {
         if (newWin) toast("🏆 Trúng giải đặc biệt! (" + w.length() + " lần)");
     }
 
+    private void showLohkMoney() {
+        if (lkMoney == null) return;
+        if (!lkConnected && lkXuNow < 0) {
+            lkMoney.setText("🪙 Xu đỏ: —   💰 Vàng: —\n(chưa kết nối TS Legend)");
+            lkMoney.setTextColor(Ui.DIM);
+            return;
+        }
+        String t = "🪙 Xu đỏ: " + (lkXuNow < 0 ? "—" : lkXuNow + " / " + lkXuMax)
+                + "   💰 Vàng: " + (lkGoldNow < 0 ? "—" : String.format(VI, "%,d", lkGoldNow))
+                + "\n🎒 Xu Đỏ trong túi: " + (lkXuBag < 0 ? "—" : lkXuBag);
+        lkMoney.setText(t);
+        lkMoney.setTextColor(Ui.TEXT);
+    }
+
+    /** Nút Nạp xu đỏ: hỏi dùng Xu Đỏ trong túi hay mua bằng vàng (báo giá trước), rồi nạp. */
+    private void onLohkTopup() {
+        if (lkRunning) { toast("Đang lật — dừng trước, hoặc bật \"Hết xu đỏ thì tự nạp\""); return; }
+        if (!lkConnected) { toast("Chưa kết nối TS Legend — đăng nhập lại"); return; }
+        int room = lkXuNow < 0 ? lkXuMax : lkXuMax - lkXuNow;
+        if (room <= 0) { toast("Lò đã đầy " + lkXuMax + " xu đỏ"); return; }
+        int want;
+        try { want = Integer.parseInt(lkTopN.getText().toString().trim()); } catch (NumberFormatException e) { want = room; }
+        if (want <= 0) { toast("Nhập số xu muốn nạp"); return; }
+        int n = Math.min(want, room);
+        List<String> labels = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        if (lkXuBag > 0) {
+            int nb = Math.min(n, lkXuBag);
+            labels.add("🎒 Dùng Xu Đỏ trong túi: nạp " + nb + " xu (túi có " + lkXuBag + ")");
+            acts.add(() -> doTopup(nb, "bag", ""));
+        }
+        int ng = n;
+        if (lkGoldNow >= 0) ng = Math.min(n, lkGoldNow / Math.max(1, lkXuPrice));
+        if (ng > 0) {
+            int price = ng * lkXuPrice, fng = ng;
+            labels.add("💰 Mua " + ng + " xu đỏ = " + String.format(VI, "%,d", price) + " vàng"
+                    + (lkGoldNow >= 0 ? " (còn " + String.format(VI, "%,d", lkGoldNow) + ")" : ""));
+            acts.add(() -> doTopup(fng, "gold", String.valueOf(price)));
+        }
+        if (labels.isEmpty()) { toast("Không có Xu Đỏ trong túi và không đủ vàng"); return; }
+        new android.app.AlertDialog.Builder(getContext())
+                .setTitle("Nạp xu đỏ (lò có " + Math.max(0, lkXuNow) + "/" + lkXuMax + ")")
+                .setItems(labels.toArray(new String[0]), (d, w) -> acts.get(w).run())
+                .setNegativeButton("Huỷ", null)
+                .show();
+    }
+
+    private void doTopup(int n, String source, String maxPrice) {
+        lkTopupBusy = true;
+        refreshLohk();
+        Py.call(x -> {
+            if (!x.optBoolean("ok")) { lkTopupBusy = false; toast(x.optString("error")); }
+            else toast("Đang nạp " + x.optInt("count", n) + " xu đỏ…");
+            refreshLohk();
+            pollLohk();
+        }, "lohk_topup", tab, String.valueOf(n), source, maxPrice);
+    }
+
     private void refreshLohk() {
         lkGo.setEnabled(!lkRunning);
         lkGo.setAlpha(lkRunning ? 0.4f : 1f);
         lkStop.setEnabled(lkRunning);
         lkStop.setAlpha(lkRunning ? 1f : 0.4f);
         lkState.setTextColor(lkRunning ? Ui.OK : Ui.DIM);
-        for (View v : new View[]{lkTarget, lkGold, lkXu, lkPer, lkPrize}) v.setEnabled(!lkRunning);
+        for (View v : new View[]{lkTarget, lkGold, lkXu, lkPer, lkPrize, lkAuto, lkAutoGold}) v.setEnabled(!lkRunning);
+        boolean canTop = !lkRunning && !lkTopupBusy && lkConnected;
+        lkTopup.setEnabled(canTop);
+        lkTopup.setAlpha(canTop ? 1f : 0.4f);
     }
 
     // ---------- Hồn (TS Legend) ----------
@@ -1311,7 +1408,7 @@ class AccountPanel extends LinearLayout {
             if (!x.optString("reason").isEmpty() && !hnRunning) st += "\nDừng vì: " + x.optString("reason");
             if (!x.optString("error").isEmpty()) st += "\n❌ " + x.optString("error");
             hnState.setText(st);
-            if (lgLogging && !hnLoading) legendLoginDone(loaded && hnAlive, x.optString("error"));
+            if (lgLogging && !hnLoading) legendLoginDone(hnAlive, x.optString("error"));
             else if (legend && hnAlive && !lgIn && !lgLogging) setLegendIn(true);
             refreshSoul();
             updateLegendState();

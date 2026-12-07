@@ -18,6 +18,7 @@ import os
 import threading
 import time
 
+from . import legend_session as sess
 from . import legend_soul as S
 
 _RUNS = {}
@@ -26,13 +27,18 @@ MAX_LINES = 400
 
 
 class _Tab:
-    def __init__(self):
+    def __init__(self, tab=""):
+        self.tab = str(tab)
         self.lines, self.base = [], 0
-        self.client = None
         self.loading = self.running = False
         self.stop = threading.Event()
         self.live = {}
         self.error = ""
+
+    @property
+    def client(self):
+        """Kết nối TS Legend chung của tab (legend_session), dùng chung với Lật ô."""
+        return sess.get(self.tab)
 
     def add(self, msg):
         with _LOCK:
@@ -78,7 +84,7 @@ def _save_protect(tab, sns):
 def _tab(tab):
     t = _RUNS.get(str(tab))
     if t is None:
-        t = _RUNS[str(tab)] = _Tab()
+        t = _RUNS[str(tab)] = _Tab(tab)
     return t
 
 
@@ -120,17 +126,15 @@ def soul_load(tab, user, pw):
         return _j({"ok": False, "error": "đang bận"})
     if not user or not pw:
         return _j({"ok": False, "error": "nhập tài khoản + mật khẩu TS Legend"})
-    if t.client:
-        t.client.close()
     t.loading, t.error = True, ""
 
     def work():
         try:
-            c = S.SoulClient(log=t.add)
-            c.connect(user, pw)
-            t.client = c
-            b = c.bag()
-            t.add("Đã đọc túi hồn: %d hồn" % len(b))
+            c = sess.connect(tab, user, pw, log=t.add)   # đăng nhập lại: kết nối chung của tab
+            if c.got_bag:
+                t.add("Đã đọc túi hồn: %d hồn" % len(c.bag()))
+            else:
+                t.add("Đăng nhập được nhưng server chưa gửi túi hồn (S:120-008)")
         except Exception as e:
             t.error = str(e)
             t.add("❌ " + str(e))
@@ -205,9 +209,7 @@ def soul_stop(tab):
 def soul_logout(tab):
     t = _tab(tab)
     t.stop.set()
-    if t.client:
-        t.client.close()
-        t.client = None
+    sess.close(tab)
     return _j({"ok": True})
 
 
