@@ -1050,7 +1050,7 @@ class AccountPanel extends LinearLayout {
         }
         for (java.util.Map.Entry<String, List<Integer>> e : byName.entrySet()) {
             List<Integer> ids = e.getValue();
-            hnSkillBox.addView(keepRow(c, null, -1, "✦ " + e.getKey(), "mã " + joinIds(ids), Ui.TEXT, v -> {
+            hnSkillBox.addView(keepRow(c, skillIconView(c, ids, e.getKey(), 28), e.getKey(), "mã " + joinIds(ids), Ui.TEXT, v -> {
                 keepSkills.removeAll(ids);
                 saveKeep();
             }));
@@ -1059,21 +1059,21 @@ class AccountPanel extends LinearLayout {
         for (Integer id : keepSouls) {
             JSONObject o = soulInfo.get(id);
             int q = o == null ? 0 : o.optInt("quality");
-            hnSoulBox.addView(keepRow(c, id, q, o == null ? "Hồn " + id : o.optString("name"),
+            hnSoulBox.addView(keepRow(c, soulIconView(c, id, q, false, 32), o == null ? "Hồn " + id : o.optString("name"),
                     HN_Q_NAMES[q], hnColor(q), v -> { keepSouls.remove(id); saveKeep(); }));
         }
         if (keepSouls.isEmpty()) hnSoulBox.addView(Ui.text(c, "Chưa chọn hồn nào.", 12, Ui.OFF));
         refreshSoul();
     }
 
-    private View keepRow(Context c, Integer iconId, int q, String name, String sub, int color, View.OnClickListener remove) {
+    private View keepRow(Context c, View icon, String name, String sub, int color, View.OnClickListener remove) {
         LinearLayout r = Ui.row(c);
         r.setPadding(Ui.dp(c, 8), Ui.dp(c, 4), Ui.dp(c, 4), Ui.dp(c, 4));
         r.setBackground(Ui.round(c, Ui.FIELD, 8));
         LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
         rl.bottomMargin = Ui.dp(c, 4);
         r.setLayoutParams(rl);
-        if (iconId != null) r.addView(soulIconView(c, iconId, q, false, 32));
+        r.addView(icon);
         TextView t = Ui.text(c, name, 14, color);
         r.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
         r.addView(Ui.text(c, sub, 11, Ui.DIM));
@@ -1117,6 +1117,7 @@ class AccountPanel extends LinearLayout {
                 LinearLayout r = Ui.row(c);
                 r.setPadding(Ui.dp(c, 4), Ui.dp(c, 8), Ui.dp(c, 4), Ui.dp(c, 8));
                 if (souls) r.addView(soulIconView(c, o.optInt("id"), o.optInt("quality"), false, 36));
+                else r.addView(skillIconView(c, o.optJSONArray("ids"), o.optString("name"), 36));
                 boolean on = souls ? keepSouls.contains(o.optInt("id")) : keepSkills.contains(o.optInt("id"));
                 TextView n = Ui.text(c, (on ? "✓ " : "") + o.optString("name"), 15,
                         souls ? hnColor(o.optInt("quality")) : (on ? Ui.OK : Ui.TEXT));
@@ -1421,14 +1422,24 @@ class AccountPanel extends LinearLayout {
                 name.setTypeface(Typeface.DEFAULT_BOLD);
                 name.setSingleLine(true);
                 name.setEllipsize(TextUtils.TruncateAt.END);
+                LinearLayout strip = Ui.row(c);          // tối đa 4 hình skill nhỏ + tên skill
+                strip.setPadding(0, Ui.dp(c, 2), 0, Ui.dp(c, 2));
+                for (int k = 0; k < 4; k++) {
+                    android.widget.ImageView si = new android.widget.ImageView(c);
+                    LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(Ui.dp(c, 22), Ui.dp(c, 22));
+                    sl.rightMargin = Ui.dp(c, 3);
+                    strip.addView(si, sl);
+                }
                 TextView sub = Ui.text(c, "", 12, Ui.TEXT);
                 sub.setSingleLine(true);
                 sub.setEllipsize(TextUtils.TruncateAt.END);
+                sub.setPadding(Ui.dp(c, 3), 0, 0, 0);
+                strip.addView(sub, new LinearLayout.LayoutParams(0, -2, 1f));
                 TextView badge = Ui.text(c, "", 12, Ui.WARN);
                 badge.setSingleLine(true);
                 badge.setEllipsize(TextUtils.TruncateAt.END);
                 txt.addView(name);
-                txt.addView(sub);
+                txt.addView(strip);
                 txt.addView(badge);
                 row.addView(txt, new LinearLayout.LayoutParams(0, -2, 1f));
                 v = row;
@@ -1436,7 +1447,15 @@ class AccountPanel extends LinearLayout {
             LinearLayout row = (LinearLayout) v;
             android.widget.ImageView icon = (android.widget.ImageView) row.getChildAt(0);
             LinearLayout txt = (LinearLayout) row.getChildAt(1);
-            TextView name = (TextView) txt.getChildAt(0), sub = (TextView) txt.getChildAt(1), badge = (TextView) txt.getChildAt(2);
+            LinearLayout strip = (LinearLayout) txt.getChildAt(1);
+            TextView name = (TextView) txt.getChildAt(0), sub = (TextView) strip.getChildAt(4), badge = (TextView) txt.getChildAt(2);
+            JSONArray skl = o_skills(rows.get(i));
+            for (int k = 0; k < 4; k++) {
+                android.widget.ImageView si = (android.widget.ImageView) strip.getChildAt(k);
+                JSONObject so = skl == null ? null : skl.optJSONObject(k);
+                si.setVisibility(so == null ? GONE : VISIBLE);
+                if (so != null) si.setImageBitmap(skillBitmap(so.optInt("id"), so.optString("name")));
+            }
             JSONObject o = rows.get(i);
             int q = o.optInt("quality");
             if (!o.has("sn")) {                        // dòng Album
@@ -1462,13 +1481,68 @@ class AccountPanel extends LinearLayout {
                 if (k > 0) ks.append(" · ");
                 ks.append(sk.optJSONObject(k).optString("name"));
             }
-            sub.setText((sk == null ? 0 : sk.length()) + " skill: " + (ks.length() == 0 ? "—" : ks));
+            sub.setText(ks.length() == 0 ? "không skill" : ks);
             sub.setTextColor(Ui.TEXT);
             String b = soulBadges(o);
             badge.setText(b);
             badge.setVisibility(b.isEmpty() ? GONE : VISIBLE);
             return row;
         }
+    }
+
+    private static JSONArray o_skills(JSONObject o) { return o.has("sn") ? o.optJSONArray("skills") : null; }
+
+    // ---- hình skill: assets/skill_icons/<mã>.png; skill không có hình thì vẽ ô chữ cái ----
+    private final java.util.HashMap<Integer, android.graphics.Bitmap> skIcons = new java.util.HashMap<>();
+    private static final int[] SK_FALLBACK = {0xFF6B5B3E, 0xFF2E5E8C, 0xFF8C3B2E, 0xFF3E7A4A, 0xFF5E4A8C, 0xFF7A6A2E};
+
+    private boolean hasSkillIcon(int id) {
+        try (InputStream in = getContext().getAssets().open("skill_icons/" + id + ".png")) { return true; }
+        catch (Exception e) { return false; }
+    }
+
+    private android.graphics.Bitmap skillBitmap(int id, String name) {
+        if (skIcons.containsKey(id)) return skIcons.get(id);
+        android.graphics.Bitmap b = null;
+        try (InputStream in = getContext().getAssets().open("skill_icons/" + id + ".png")) {
+            b = android.graphics.BitmapFactory.decodeStream(in);
+        } catch (Exception ignored) {}
+        if (b == null) {                               // không có hình trong game: ô màu + chữ cái đầu
+            b = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas cv = new android.graphics.Canvas(b);
+            android.graphics.Paint pt = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            pt.setColor(SK_FALLBACK[Math.abs(id) % SK_FALLBACK.length]);
+            cv.drawRoundRect(new android.graphics.RectF(2, 2, 62, 62), 12, 12, pt);
+            pt.setColor(0xFFFFFFFF);
+            pt.setTextSize(34);
+            pt.setTypeface(Typeface.DEFAULT_BOLD);
+            pt.setTextAlign(android.graphics.Paint.Align.CENTER);
+            String t = name == null || name.trim().isEmpty() ? "?" : name.trim().substring(0, 1).toUpperCase(VI);
+            cv.drawText(t, 32, 32 - (pt.descent() + pt.ascent()) / 2, pt);
+        }
+        skIcons.put(id, b);
+        return b;
+    }
+
+    /** Hình skill; nhiều mã cùng tên thì lấy mã đầu tiên có hình. */
+    private android.widget.ImageView skillIconView(Context c, JSONArray ids, String name, int sizeDp) {
+        int id = ids == null || ids.length() == 0 ? 0 : ids.optInt(0);
+        if (ids != null) for (int k = 0; k < ids.length(); k++) if (hasSkillIcon(ids.optInt(k))) { id = ids.optInt(k); break; }
+        return skillIconView(c, id, name, sizeDp);
+    }
+
+    private android.widget.ImageView skillIconView(Context c, List<Integer> ids, String name, int sizeDp) {
+        return skillIconView(c, new JSONArray(ids), name, sizeDp);
+    }
+
+    private android.widget.ImageView skillIconView(Context c, int id, String name, int sizeDp) {
+        android.widget.ImageView iv = new android.widget.ImageView(c);
+        iv.setImageBitmap(skillBitmap(id, name));
+        iv.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(c, sizeDp), Ui.dp(c, sizeDp));
+        lp.rightMargin = Ui.dp(c, 8);
+        iv.setLayoutParams(lp);
+        return iv;
     }
 
     private static String soulBadges(JSONObject s) {
@@ -1524,8 +1598,17 @@ class AccountPanel extends LinearLayout {
         else for (int k = 0; k < sk.length(); k++) {
             JSONObject o = sk.optJSONObject(k);
             boolean kept = keepSkills.contains(o.optInt("id"));
-            box.addView(Ui.text(c, (kept ? "✦ " : "• ") + o.optString("name") + "  Lv" + o.optInt("lv")
-                    + "   (mã " + o.optInt("id") + ")", 14, kept ? Ui.OK : Ui.TEXT));
+            LinearLayout sr = Ui.row(c);
+            sr.setPadding(0, Ui.dp(c, 3), 0, Ui.dp(c, 3));
+            sr.addView(skillIconView(c, o.optInt("id"), o.optString("name"), 34));
+            LinearLayout st2 = new LinearLayout(c);
+            st2.setOrientation(VERTICAL);
+            TextView sn1 = Ui.text(c, (kept ? "✦ " : "") + o.optString("name") + "  Lv" + o.optInt("lv"), 15, kept ? Ui.OK : Ui.TEXT);
+            sn1.setTypeface(Typeface.DEFAULT_BOLD);
+            st2.addView(sn1);
+            st2.addView(Ui.text(c, "mã " + o.optInt("id") + (kept ? "  ·  đang giữ" : ""), 11, Ui.DIM));
+            sr.addView(st2, new LinearLayout.LayoutParams(0, -2, 1f));
+            box.addView(sr);
         }
 
         TextView h2 = Ui.text(c, "Chỉ số  (gốc + thêm = tổng)", 14, Ui.TEXT);

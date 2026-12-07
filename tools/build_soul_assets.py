@@ -1,15 +1,18 @@
 """Tạo realm/soul_data.json (tên 94 hồn + tên skill) và ảnh hồn từ offline_core.pak của TS Control Center.
 
     python3 tools/build_soul_assets.py PATH/offline_core.pak --json realm/soul_data.json \
-        --icons android/app/src/main/assets/soul_icons
+        --icons android/app/src/main/assets/soul_icons --skill-icons android/app/src/main/assets/skill_icons
 
 offline_core.pak là file zip trong TSControlCenter_Pass123123.rar (mật khẩu 123123).
 Ảnh .tsg: "TSG1" + fmt u16 (10 DXT1, 12 DXT5) + w u16 + h u16 + cờ u8 (bit0 = lz4) + 1 byte + kích thước u32,
 hàng ảnh lưu từ dưới lên (giống decodeWorker của client H5). Ảnh ra là <mã hồn>.png 64x64.
+Hình skill: data/tex/pmg/icon_sk<mã skill>.tsg (+ vài file data/custom/tex/icon_sk<mã>.png) -> <mã skill>.png.
+Skill không có hình thì app tự vẽ ô chữ cái.
 """
 import argparse
 import json
 import os
+import re
 import struct
 import zipfile
 
@@ -141,11 +144,26 @@ def png(w, h, rgba):
             + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
+def skill_icon_files(names):
+    """{mã skill: tên file trong pak}; ảnh .png trong data/custom/tex được ưu tiên hơn .tsg."""
+    out = {}
+    for n in names:
+        m = re.match(r"data/tex/pmg/icon_sk(\d+)\.tsg$", n)
+        if m:
+            out.setdefault(int(m.group(1)), n)
+    for n in names:
+        m = re.match(r"data/custom/tex/icon_sk(\d+)\.png$", n)
+        if m:
+            out[int(m.group(1))] = n
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("pak")
     ap.add_argument("--json", default="realm/soul_data.json")
     ap.add_argument("--icons", default="")
+    ap.add_argument("--skill-icons", default="")
     a = ap.parse_args()
     z = zipfile.ZipFile(a.pak)
     it = items(z.read("data/data-vi/Data/Item_C.dat"))
@@ -163,6 +181,16 @@ def main():
             with open(os.path.join(a.icons, "%d.png" % sid), "wb") as f:
                 f.write(png(w, h, rgba))
         print("ảnh: %d file -> %s" % (len(souls), a.icons))
+    if a.skill_icons:
+        os.makedirs(a.skill_icons, exist_ok=True)
+        files = {k: v for k, v in skill_icon_files(z.namelist()).items() if k in sk}
+        for kid, n in sorted(files.items()):
+            data = z.read(n)
+            if not n.endswith(".png"):
+                data = png(*tsg_rgba(data))
+            with open(os.path.join(a.skill_icons, "%d.png" % kid), "wb") as f:
+                f.write(data)
+        print("hình skill: %d/%d skill -> %s" % (len(files), len(sk), a.skill_icons))
 
 
 if __name__ == "__main__":
