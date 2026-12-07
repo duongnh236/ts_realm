@@ -637,7 +637,7 @@ def combine(tab, opts_json="{}"):
 
 
 from .lohk_api import lohk_logout, lohk_prizes, lohk_start, lohk_status, lohk_stop  # noqa: E402,F401  (tab Lật ô TS Legend)
-from .soul_api import (soul_bag, soul_load, soul_lock, soul_logout, soul_protect,  # noqa: E402,F401
+from .soul_api import (soul_bag, soul_catalog, soul_load, soul_lock, soul_logout, soul_protect,  # noqa: E402,F401
                        soul_start, soul_status, soul_stop)  # (tab Hồn TS Legend)
 
 

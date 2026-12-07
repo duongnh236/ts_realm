@@ -45,6 +45,16 @@ class Api(unittest.TestCase):
         self.assertIn(11025, r["protect_skills"])
         self.assertEqual(A._ids_or_names("khong co ten nay", {1: "A"}), set())
 
+    def test_catalog(self):
+        c = json.loads(A.soul_catalog())
+        self.assertEqual(len(c["souls"]), 94)
+        self.assertEqual(c["souls"][0]["quality"], 3)                # tím trước
+        names = [k["name"] for k in c["skills"]]
+        self.assertEqual(len(names), len(set(names)))                # gộp theo tên
+        self.assertEqual(sum(len(k["ids"]) for k in c["skills"]),
+                         sum(1 for v in S.soul_data()["skills"].values() if (v or "").strip()))
+        self.assertIn(11025, next(k["ids"] for k in c["skills"] if k["name"] == S.skill_name(11025)))
+
 
 if __name__ == "__main__":
     unittest.main()

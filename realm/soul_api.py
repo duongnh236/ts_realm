@@ -8,6 +8,7 @@
     soul_stop(tab) / soul_logout(tab)      -> {"ok"}
     soul_protect(tab, sn, on)              -> {"ok"}  đánh dấu / bỏ đánh dấu hồn hiếm (runtime/soul_protect_<tab>.json)
     soul_lock(tab, sn, on)                 -> {"ok"}  khoá / mở khoá trong game (C:120-007)
+    soul_catalog()                         -> {"skills": [{id, ids, name}], "souls": [{id, name, quality}]}  cho ô tìm kiếm
     soul_status(tab, since)                -> {"running", "loading", "loaded", "alive", "next", "lines", "rounds", "up", "reason", "error"}
 """
 from __future__ import annotations
@@ -227,6 +228,21 @@ def soul_lock(tab, sn, on=True):
         return _j({"ok": False, "error": "chưa đăng nhập"})
     ok = t.client.set_lock(int(sn), str(on).lower() in ("1", "true", "yes"))
     return _j({"ok": ok, "error": "" if ok else "server không xác nhận khoá"})
+
+
+def soul_catalog():
+    """Mọi skill (gộp theo tên: "ids" = mọi mã cùng tên) + 94 hồn, để app làm ô chọn có tìm kiếm."""
+    d = S.soul_data()
+    by_name = {}
+    for k in sorted(d["skills"]):
+        name = (d["skills"][k] or "").strip()
+        if name:
+            by_name.setdefault(name, []).append(k)
+    skills = [{"id": ids[0], "ids": ids, "name": n} for n, ids in by_name.items()]
+    skills.sort(key=lambda x: _fold(x["name"]))
+    souls = [{"id": k, "name": v["name"], "quality": v["quality"]}
+             for k, v in sorted(d["souls"].items(), key=lambda kv: (-kv[1]["quality"], kv[0]))]
+    return _j({"ok": True, "skills": skills, "souls": souls})
 
 
 def soul_status(tab, since=0):
