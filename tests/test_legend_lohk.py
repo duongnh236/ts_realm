@@ -173,6 +173,40 @@ class Run(unittest.TestCase):
         self.assertEqual(len(c.flipped), 7)
         self.assertIn("20 xu", st["reason"])
 
+    def test_prize_low_tier_flips_and_counts(self):
+        # Làm Mới Hoàng Kim nằm ở hạng 3 (stt 2): bảng có món này thì lật, trúng là giải đặc biệt
+        with_ticket = board([(1, 4, 0x6450, 1), (2, 3, 0xFF8B, 10)] + [(i, 1, 0xB485, 10) for i in range(3, 26)])
+        c = FakeClient([full(0x6450), with_ticket, full(0x6450)], {})
+        c.prize_for = lambda n: 2
+        seen = []
+        st = L.run("u", "p", prize=0xFF8B, target_qty=10, client=c, log=quiet, on_board=seen.append)
+        self.assertEqual(c.refreshed, 1)                   # bảng đầu không có vé -> làm mới
+        self.assertEqual(len(c.flipped), 1)                # bảng 2 trúng vé ngay lần lật 1
+        self.assertEqual(st["got"], 10)
+        self.assertEqual(len(st["wins"]), 1)
+        self.assertEqual(st["wins"][0]["item"], 0xFF8B)
+        self.assertIn("đủ 10", st["reason"])
+        self.assertEqual(len(seen), 2)
+        self.assertIn(L.item_name(0xFF8B), L.summary(st))
+
+    def test_prize_tier4_not_special(self):
+        # chọn Phiếu Rút Thẻ: trúng Hoàng Kim (hạng 4) không tính là giải đặc biệt, không dừng bảng
+        b = board([(1, 4, 0x6450, 1), (2, 2, 0xFF88, 5)] + [(i, 1, 0xB485, 10) for i in range(3, 26)])
+        c = FakeClient([b, full(0x6450)], {})
+        c.prize_for = lambda n: 1
+        st = L.run("u", "p", prize=0xFF88, client=c, log=quiet)
+        self.assertEqual(len(c.flipped), 3)
+        self.assertEqual(st["wins"], [])
+        self.assertEqual(st["won_top"], 0)
+
+    def test_any_counts_wins(self):
+        c = FakeClient([full(0x6450)] * 5, {})
+        c.prize_for = lambda n: 1
+        st = L.run("u", "p", set(), target_item=None, target_qty=2, client=c, log=quiet)
+        self.assertEqual(st["got"], 2)
+        self.assertEqual(len(st["wins"]), 2)
+        self.assertEqual(len(c.flipped), 2)
+
     def test_log_file(self):
         import tempfile, json
         fd, path = tempfile.mkstemp()

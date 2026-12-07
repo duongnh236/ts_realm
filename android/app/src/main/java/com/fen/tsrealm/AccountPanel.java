@@ -71,7 +71,12 @@ class AccountPanel extends LinearLayout {
     // Lò Hoàng Kim TS Legend (kết nối riêng, không dùng phiên đăng nhập của tab)
     private EditText lkUser, lkPass, lkTarget, lkGold, lkXu, lkPer;
     private Button lkGo, lkStop, lkOut;
-    private TextView lkState, lkLog, lkWins;
+    private TextView lkState, lkLog, lkWins, lkTargetLabel;
+    private Spinner lkPrize;
+    // dropdown quà đặc biệt: mã hex ("any" = quà Hoàng Kim hạng 4 nào cũng được) + tên hiện
+    private final java.util.List<String> lkPrizeIds = new java.util.ArrayList<>();
+    private final java.util.List<String> lkPrizeNames = new java.util.ArrayList<>();
+    private ArrayAdapter<String> lkPrizeAd;
     private int lkWinCount = -1;
     private int lkNext;
     private boolean lkRunning, lkPolling;
@@ -472,9 +477,9 @@ class AccountPanel extends LinearLayout {
     // ---------- Lò Hoàng Kim (TS Legend) ----------
     private void buildLohk(Context c, LinearLayout sec) {
         LinearLayout card = Ui.card(c, "Lật ô Lò Hoàng Kim · TS Legend");
-        card.addView(Ui.text(c, "Đăng nhập riêng vào server TS Legend (đừng mở game cùng tài khoản). Bảng có quà Hoàng Kim là "
-                + "Làm Mới Hoàng Kim thì lật vài ô ngẫu nhiên, không thì siêu cấp làm mới (5 vàng). "
-                + "Dừng khi đủ vé, hết vàng hoặc hết xu đỏ.", 12, Ui.DIM));
+        card.addView(Ui.text(c, "Đăng nhập riêng vào server TS Legend (đừng mở game cùng tài khoản). Bảng có quà đặc biệt "
+                + "đã chọn thì lật vài ô ngẫu nhiên, không thì siêu cấp làm mới (5 vàng). "
+                + "Dừng khi đủ số quà, hết vàng hoặc hết xu đỏ.", 12, Ui.DIM));
         lkUser = Ui.field(c, "Tài khoản TS Legend", false);
         lkPass = Ui.field(c, "Mật khẩu", true);
         lkUser.setText(prefs.getString("lk_user", ""));
@@ -484,7 +489,35 @@ class AccountPanel extends LinearLayout {
         lkGold = Ui.number(c, "0 = tới khi hết", prefs.getString("lk_gold", "0"));
         lkXu = Ui.number(c, "0 = tới khi hết", prefs.getString("lk_xu", "0"));
         lkPer = Ui.number(c, "3", prefs.getString("lk_per", "3"));
-        card.addView(pairFields(c, "Đủ bao nhiêu vé thì dừng", lkTarget, "Vàng tối đa để làm mới", lkGold));
+        lkPrize = new Spinner(c);
+        lkPrize.setBackground(Ui.round(c, Ui.FIELD, 8));
+        lkPrize.setPadding(Ui.dp(c, 6), 0, 0, 0);
+        lkPrizeAd = new ArrayAdapter<String>(c, android.R.layout.simple_spinner_item, lkPrizeNames) {
+            @Override public View getView(int pos, View v, android.view.ViewGroup parent) {
+                TextView t = (TextView) super.getView(pos, v, parent);
+                t.setTextColor(Ui.TEXT);
+                t.setTextSize(15);
+                return t;
+            }
+        };
+        lkPrizeAd.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        lkPrize.setAdapter(lkPrizeAd);
+        setLohkPrizes(null);
+        lkPrize.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int pos, long id) {
+                prefs.edit().putString("lk_prize", lkPrizeIds.get(pos)).apply();
+                updateLohkTargetLabel();
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+        });
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(-1, Ui.dp(c, 44));
+        pl.bottomMargin = Ui.dp(c, 8);
+        card.addView(label(c, "Quà đặc biệt (bảng có quà này mới lật)"));
+        card.addView(lkPrize, pl);
+        Py.call(x -> setLohkPrizes(x.optJSONArray("list")), "lohk_prizes");
+        LinearLayout tg = pairFields(c, "Đủ bao nhiêu thì dừng", lkTarget, "Vàng tối đa để làm mới", lkGold);
+        lkTargetLabel = (TextView) ((LinearLayout) tg.getChildAt(0)).getChildAt(0);
+        card.addView(tg);
         card.addView(pairFields(c, "Xu đỏ tối đa để lật", lkXu, "Số ô lật mỗi bảng", lkPer));
         LinearLayout r = Ui.row(c);
         r.setPadding(0, Ui.dp(c, 8), 0, 0);
@@ -516,7 +549,52 @@ class AccountPanel extends LinearLayout {
         lkLog.setTextIsSelectable(true);
         card.addView(lkLog);
         sec.addView(card);
+        updateLohkTargetLabel();
         refreshLohk();
+    }
+
+    /** Đổ danh sách quà vào dropdown (``list`` null = chỉ mục mặc định), giữ lựa chọn đã lưu (mặc định Làm Mới Hoàng Kim). */
+    private void setLohkPrizes(JSONArray list) {
+        String want = prefs.getString("lk_prize", "ff8b");
+        lkPrizeIds.clear();
+        lkPrizeNames.clear();
+        lkPrizeIds.add("any");
+        lkPrizeNames.add("Bất kỳ quà Hoàng Kim (hạng 4)");
+        boolean hasTicket = false;
+        if (list != null) for (int i = 0; i < list.length(); i++) {
+            JSONObject o = list.optJSONObject(i);
+            if (o == null) continue;
+            String id = o.optString("id").toLowerCase();
+            if (id.isEmpty() || lkPrizeIds.contains(id)) continue;
+            hasTicket |= id.equals("ff8b");
+            lkPrizeIds.add(id);
+            lkPrizeNames.add(o.optString("name", "0x" + id) + "  (hạng " + o.optInt("tier") + ")");
+        }
+        if (!hasTicket) {                              // chưa tải xong danh sách: vẫn có mục mặc định
+            lkPrizeIds.add(1, "ff8b");
+            lkPrizeNames.add(1, "Làm Mới Hoàng Kim  (hạng 4)");
+        }
+        if (!lkPrizeIds.contains(want)) {              // món đã chọn trước đó không còn trong danh sách
+            lkPrizeIds.add(want);
+            lkPrizeNames.add("0x" + want);
+        }
+        lkPrizeAd.notifyDataSetChanged();
+        lkPrize.setSelection(lkPrizeIds.indexOf(want));
+        updateLohkTargetLabel();
+    }
+
+    /** Tên quà đang chọn (bỏ phần "(hạng N)"). */
+    private String lohkPrizeName() {
+        int i = lkPrize.getSelectedItemPosition();
+        if (i < 0 || i >= lkPrizeIds.size()) return "Làm Mới Hoàng Kim";
+        if ("any".equals(lkPrizeIds.get(i))) return "lần trúng Hoàng Kim";
+        String n = lkPrizeNames.get(i);
+        int k = n.indexOf("  (hạng");
+        return k > 0 ? n.substring(0, k) : n;
+    }
+
+    private void updateLohkTargetLabel() {
+        if (lkTargetLabel != null) lkTargetLabel.setText("Đủ bao nhiêu " + lohkPrizeName() + " thì dừng");
     }
 
     private void onLohkStart() {
@@ -526,10 +604,12 @@ class AccountPanel extends LinearLayout {
         prefs.edit().putString("lk_user", u).putString("lk_target", lkTarget.getText().toString())
                 .putString("lk_gold", lkGold.getText().toString()).putString("lk_xu", lkXu.getText().toString())
                 .putString("lk_per", lkPer.getText().toString()).apply();
+        int pi = lkPrize.getSelectedItemPosition();
+        String prize = pi >= 0 && pi < lkPrizeIds.size() ? lkPrizeIds.get(pi) : "ff8b";
         JSONObject o = new JSONObject();
         try {
             o.put("target", lkTarget.getText().toString()).put("gold", lkGold.getText().toString())
-                    .put("xu", lkXu.getText().toString()).put("per_board", lkPer.getText().toString()).put("want", "ff8b");
+                    .put("xu", lkXu.getText().toString()).put("per_board", lkPer.getText().toString()).put("prize", prize);
         } catch (Exception ignored) {}
         lkLines.clear();
         lkNext = 0;
@@ -579,7 +659,8 @@ class AccountPanel extends LinearLayout {
             if (!x.isNull("gold_now") && x.has("gold_now")) st += "  ·  Vàng còn " + x.opt("gold_now");
             if (x.optInt("refresh") > 0 || x.optInt("boards") > 0)
                 st += "\nLàm mới " + x.optInt("refresh") + " lần  ·  Bảng đã lật " + x.optInt("boards")
-                        + "  ·  " + x.optInt("got") + " vé Làm Mới HK";
+                        + "  ·  " + x.optInt("got") + " " + (x.optString("count_name").isEmpty()
+                                ? lohkPrizeName() : x.optString("count_name"));
             showLohkWins(x.optJSONArray("wins"));
             lkState.setText(st);
             refreshLohk();
@@ -619,7 +700,7 @@ class AccountPanel extends LinearLayout {
         lkStop.setEnabled(lkRunning);
         lkStop.setAlpha(lkRunning ? 1f : 0.4f);
         lkState.setTextColor(lkRunning ? Ui.OK : Ui.DIM);
-        for (View v : new View[]{lkUser, lkPass, lkTarget, lkGold, lkXu, lkPer}) v.setEnabled(!lkRunning);
+        for (View v : new View[]{lkUser, lkPass, lkTarget, lkGold, lkXu, lkPer, lkPrize}) v.setEnabled(!lkRunning);
     }
 
     /** Hai ô số cạnh nhau, mỗi ô có nhãn riêng (gọn hơn xếp dọc). */

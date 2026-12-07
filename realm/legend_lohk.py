@@ -304,8 +304,14 @@ _sleep = time.sleep      # test thay bằng hàm rỗng
 def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max_price=None, log=print,
         client=None, flips_per_board=3, max_points=None, log_file=None,
         target_item=TICKET, target_qty=None, max_gold=None, should_stop=None, on_client=None,
-        state=None, quiet_refresh=False):
+        state=None, quiet_refresh=False, prize=None, on_board=None):
     """Lật Lò Hoàng Kim theo bảng:
+
+    * ``prize`` (mã đồ) = quà đặc biệt người dùng chọn: bảng có quà này (hạng nào cũng được) thì lật,
+      không có thì làm mới; trúng quà này mới là giải đặc biệt, ``target_qty`` đếm số lượng quà này.
+      ``prize=None`` = kiểu cũ dưới đây (đặc biệt = quà Hoàng Kim hạng 4, lọc theo ``want``).
+      ``target_item=None`` thì ``target_qty`` đếm số lần trúng giải đặc biệt.
+    ``on_board(board)``: gọi mỗi khi có bảng mới (app ghi lại các món đã thấy cho dropdown).
 
     * Bảng mà quà Hoàng Kim (hạng 4) không thuộc ``want`` -> siêu cấp làm mới luôn (tốn vàng).
     * Bảng đạt -> lật ngẫu nhiên tối đa ``flips_per_board`` ô (tốn xu đỏ 1, 3, 5...); trúng Hoàng Kim
@@ -326,6 +332,30 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
                "gold_now": None, "wins": []})
     rng = random.Random()
     want = set(want or ())
+    if prize is not None:
+        target_item = prize
+    special_name = item_name(prize) if prize is not None else "quà Hoàng Kim"
+    st["prize_name"] = special_name
+    count_name = item_name(target_item) if target_item is not None else "lần trúng " + special_name
+    st["count_name"] = count_name
+
+    def board_ok(board):
+        if prize is not None:
+            return any(e["item"] == prize for e in board or [])
+        return wanted(board, want)
+
+    def is_special(e):
+        return e["item"] == prize if prize is not None else e["tier"] >= TOP_TIER
+
+    seen_boards = set()
+
+    def note_board():
+        if on_board and c.board is not None and id(c.board) not in seen_boards:
+            seen_boards.add(id(c.board))
+            try:
+                on_board(c.board)
+            except Exception:
+                pass
 
     def stop(reason):
         st["reason"] = reason
@@ -361,7 +391,8 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
             st["price"] = int(price or st["price"])
             t = top_prize(c.board)
             sync_xu()
-            if not quiet_refresh or wanted(c.board, want) or st["refresh"] % 20 == 0:
+            note_board()
+            if not quiet_refresh or board_ok(c.board) or st["refresh"] % 20 == 0:
                 log("Làm mới #%d (-%s vàng, đã tiêu %d, còn %s): Hoàng Kim = %s"
                     % (st["refresh"], price, st["gold_spent"], st["gold_now"], describe(t) if t else "-"))
             return None
@@ -373,12 +404,17 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
             if halted():
                 return stop("bấm dừng")
             if target_qty is not None and st["got"] >= target_qty:
-                return stop("đủ %d %s" % (target_qty, item_name(target_item)))
-            if wanted(c.board, want):
+                return stop("đủ %d %s" % (target_qty, count_name))
+            note_board()
+            if board_ok(c.board):
                 st["boards"] += 1
                 cur_board = c.board
                 by_idx = {e["idx"]: e for e in c.board}
-                log("Bảng #%d: Hoàng Kim = %s -> lật %d ô" % (st["boards"], describe(top_prize(c.board)), flips_per_board))
+                if prize is not None:
+                    hit = next(e for e in c.board if e["item"] == prize)
+                    log("Bảng #%d: có %s -> lật %d ô" % (st["boards"], describe(hit), flips_per_board))
+                else:
+                    log("Bảng #%d: Hoàng Kim = %s -> lật %d ô" % (st["boards"], describe(top_prize(c.board)), flips_per_board))
                 tiles = rng.sample(list(TILES), len(TILES))
                 for n in range(flips_per_board):
                     if halted():
@@ -400,8 +436,10 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
                         return stop("lật ô %d không được (hết xu đỏ?)" % tile)
                     e = by_idx.get(idx, {"idx": idx, "tier": 0, "item": 0, "qty": 0})
                     st["flips"].append({"board": st["boards"], "n": n + 1, "tile": tile, **e})
-                    if e["item"] == target_item:
+                    if target_item is not None and e["item"] == target_item:
                         st["got"] += e["qty"]
+                    elif target_item is None and is_special(e):
+                        st["got"] += 1
                     if log_file:
                         try:
                             with open(log_file, "a", encoding="utf-8") as f:
@@ -410,13 +448,13 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
                         except OSError:
                             pass
                     log("  Ô %d -> %s | xu đỏ còn %s | đã có %d %s"
-                        % (tile, describe(e), c.counter, st["got"], item_name(target_item)))
-                    if e["tier"] >= TOP_TIER:
+                        % (tile, describe(e), c.counter, st["got"], count_name))
+                    if is_special(e):
                         st["won_top"] += 1
                         st["wins"].append({"t": time.strftime("%H:%M:%S"), "board": st["boards"], "n": n + 1,
                                            "tile": tile, "item": e["item"], "qty": e["qty"],
                                            "name": item_name(e["item"]), "refresh": st["refresh"]})
-                        log("  🏆 TRÚNG HOÀNG KIM: %s" % describe(e))
+                        log("  🏆 TRÚNG %s: %s" % ("HOÀNG KIM" if prize is None else special_name.upper(), describe(e)))
                         break
                     if target_qty is not None and st["got"] >= target_qty:
                         break
@@ -450,7 +488,8 @@ def prizes(st):
 
 def summary(st) -> str:
     lines = ["Dừng: %s" % st["reason"],
-             "Trúng: %d Làm Mới Hoàng Kim (%d lần trúng Hoàng Kim)" % (st["got"], st["won_top"]),
+             "Trúng: %d %s (%d lần trúng giải đặc biệt: %s)"
+             % (st["got"], st.get("count_name") or item_name(TICKET), st["won_top"], st.get("prize_name") or "quà Hoàng Kim"),
              "Xu đỏ: tiêu %d, còn %s" % (st["xu_spent"], st["xu_now"]),
              "Vàng: tiêu %d, còn %s (%d lần làm mới)" % (st["gold_spent"], st.get("gold_now"), st["refresh"]),
              "Bảng đã lật: %d, tổng ô lật: %d" % (st["boards"], len(st["flips"])),
@@ -477,14 +516,16 @@ def main(argv=None):
     ap.add_argument("--gold", type=int, default=None, help="tiêu tối đa bao nhiêu vàng để làm mới")
     ap.add_argument("--xu", type=int, default=None, help="số xu đỏ được dùng để lật (vd 500); trống = tới khi hết")
     ap.add_argument("--per-board", type=int, default=3, help="số ô lật mỗi bảng rồi làm mới")
-    ap.add_argument("--want", default="ff8b", help="chỉ lật bảng có Hoàng Kim là các mã này (hex); 'all' = bảng nào cũng lật")
+    ap.add_argument("--prize", default="ff8b", help="quà đặc biệt (mã hex, vd ff8b = Làm Mới Hoàng Kim); 'any' = quà Hoàng Kim hạng 4 nào cũng được")
+    ap.add_argument("--want", default="all", help="chỉ lật bảng có Hoàng Kim là các mã này (hex); 'all' = bảng nào cũng lật")
     ap.add_argument("--max-refresh", type=int, default=None)
     ap.add_argument("--max-price", type=int, default=None, help="dừng nếu giá làm mới cao hơn")
     ap.add_argument("--log", default="runtime/lohk_flips.jsonl", help="file ghi kết quả từng ô")
     a = ap.parse_args(argv)
     pw = os.environ.get("TSL_PASS") or getpass.getpass("Mật khẩu: ")
     want = set() if a.want.strip().lower() == "all" else _ids(a.want)
-    st = run(a.user, pw, want, a.max_refresh, None, a.max_price, flips_per_board=a.per_board,
+    prize = None if a.prize.strip().lower() in ("any", "all", "") else int(a.prize, 16)
+    st = run(a.user, pw, want, a.max_refresh, None, a.max_price, flips_per_board=a.per_board, prize=prize,
              max_points=a.xu, log_file=a.log, target_qty=a.target, max_gold=a.gold)
     print("\n===== TỔNG KẾT =====\n" + summary(st))
 

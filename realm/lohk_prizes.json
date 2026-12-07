@@ -1,0 +1,327 @@
+[
+{
+"id": "6450",
+"name": "0x6450",
+"tier": 4
+},
+{
+"id": "6451",
+"name": "0x6451",
+"tier": 4
+},
+{
+"id": "6452",
+"name": "0x6452",
+"tier": 4
+},
+{
+"id": "b1fd",
+"name": "Chọn Cổ Tay CS 120",
+"tier": 4
+},
+{
+"id": "b1fc",
+"name": "Chọn Giày CS 120",
+"tier": 4
+},
+{
+"id": "b1fb",
+"name": "Chọn Nón CS 120",
+"tier": 4
+},
+{
+"id": "b516",
+"name": "Chọn Tướng Tinh IV",
+"tier": 4
+},
+{
+"id": "b1ec",
+"name": "Chọn Y Phục CS 120",
+"tier": 4
+},
+{
+"id": "ff8b",
+"name": "Làm Mới Hoàng Kim",
+"tier": 4
+},
+{
+"id": "b1c8",
+"name": "Quyển Chọn Cổ Vũ Khí",
+"tier": 4
+},
+{
+"id": "da60",
+"name": "Tinh Linh Kỳ Đảo",
+"tier": 4
+},
+{
+"id": "b2c2",
+"name": "Túi Lông Vũ Cấp 5",
+"tier": 4
+},
+{
+"id": "b685",
+"name": "Túi Phúc Hỏa",
+"tier": 4
+},
+{
+"id": "b687",
+"name": "Túi Phúc Phong",
+"tier": 4
+},
+{
+"id": "b684",
+"name": "Túi Phúc Thủy",
+"tier": 4
+},
+{
+"id": "b686",
+"name": "Túi Phúc Địa",
+"tier": 4
+},
+{
+"id": "b5f1",
+"name": "Ba Đậu 30 Ngày",
+"tier": 3
+},
+{
+"id": "5fb8",
+"name": "Bảo Ngọc",
+"tier": 3
+},
+{
+"id": "b201",
+"name": "Chọn V.K Võ Linh 90",
+"tier": 3
+},
+{
+"id": "b202",
+"name": "Chọn V.K Võ Linh 99",
+"tier": 3
+},
+{
+"id": "6024",
+"name": "Giảm Thất Bại Trung",
+"tier": 3
+},
+{
+"id": "e31b",
+"name": "Mê Tống Dũng",
+"tier": 3
+},
+{
+"id": "e31c",
+"name": "Mê Tống Nhân",
+"tier": 3
+},
+{
+"id": "b214",
+"name": "Phiếu Chọn T.Tinh 2",
+"tier": 3
+},
+{
+"id": "b218",
+"name": "Phiếu Chọn T.Tinh 3",
+"tier": 3
+},
+{
+"id": "ff88",
+"name": "Phiếu Rút Thẻ",
+"tier": 3
+},
+{
+"id": "6020",
+"name": "Sách Tiến Hóa Trung",
+"tier": 3
+},
+{
+"id": "7a5d",
+"name": "Vé Tia Chớp Xanh",
+"tier": 3
+},
+{
+"id": "7a16",
+"name": "tử Hà Đông Phiếu",
+"tier": 3
+},
+{
+"id": "6023",
+"name": "Giảm Thất Bại Sơ",
+"tier": 2
+},
+{
+"id": "d73d",
+"name": "Gỡ Bỏ Khảm",
+"tier": 2
+},
+{
+"id": "d73e",
+"name": "Gỡ Bỏ Ngọc Trai",
+"tier": 2
+},
+{
+"id": "b623",
+"name": "Hoán Cốt Hoàn",
+"tier": 2
+},
+{
+"id": "5fb7",
+"name": "Huyền Ngọc",
+"tier": 2
+},
+{
+"id": "b46a",
+"name": "Lực Đan",
+"tier": 2
+},
+{
+"id": "b46e",
+"name": "Nhanh Nhẹn Đan",
+"tier": 2
+},
+{
+"id": "b46d",
+"name": "Năng Lượng Đan",
+"tier": 2
+},
+{
+"id": "b46b",
+"name": "Phòng Đan",
+"tier": 2
+},
+{
+"id": "601f",
+"name": "Sách Tiến Hóa Sơ",
+"tier": 2
+},
+{
+"id": "b46c",
+"name": "Thể Đan",
+"tier": 2
+},
+{
+"id": "b469",
+"name": "Trí Đan",
+"tier": 2
+},
+{
+"id": "7d65",
+"name": "Tăng Cấp Kỵ Đơn",
+"tier": 2
+},
+{
+"id": "7343",
+"name": "Xu Đỏ",
+"tier": 2
+},
+{
+"id": "b483",
+"name": "Bạch Sắc Đơn",
+"tier": 1
+},
+{
+"id": "b424",
+"name": "Chân Vịt Nướng",
+"tier": 1
+},
+{
+"id": "5fb5",
+"name": "Cường Hóa Phù",
+"tier": 1
+},
+{
+"id": "6022",
+"name": "Giảm Thất Bại",
+"tier": 1
+},
+{
+"id": "b425",
+"name": "Heo Sữa Quay",
+"tier": 1
+},
+{
+"id": "b485",
+"name": "Hoàng Kim Đơn",
+"tier": 1
+},
+{
+"id": "b486",
+"name": "Phấn Hồng Đơn",
+"tier": 1
+},
+{
+"id": "601e",
+"name": "Sách Tiến Hóa",
+"tier": 1
+},
+{
+"id": "b487",
+"name": "Sí Diễm Đơn",
+"tier": 1
+},
+{
+"id": "b484",
+"name": "Thanh Lục Đơn",
+"tier": 1
+},
+{
+"id": "b488",
+"name": "Thiên Lam Đơn",
+"tier": 1
+},
+{
+"id": "5fb6",
+"name": "Thái Ngọc",
+"tier": 1
+},
+{
+"id": "b489",
+"name": "Thủy Lam Đơn",
+"tier": 1
+},
+{
+"id": "b22d",
+"name": "Túi Linh Thạch",
+"tier": 1
+},
+{
+"id": "b227",
+"name": "Túi Lông Cấp 1",
+"tier": 1
+},
+{
+"id": "c15d",
+"name": "Võ Tướng Bạch Đơn",
+"tier": 1
+},
+{
+"id": "c161",
+"name": "Võ Tướng Diễm Đơn",
+"tier": 1
+},
+{
+"id": "c15f",
+"name": "Võ Tướng Hoàng Đơn",
+"tier": 1
+},
+{
+"id": "c160",
+"name": "Võ Tướng Hồng Đơn",
+"tier": 1
+},
+{
+"id": "c162",
+"name": "Võ Tướng Lam Đơn",
+"tier": 1
+},
+{
+"id": "c15e",
+"name": "Võ Tướng Thanh Đơn",
+"tier": 1
+},
+{
+"id": "c163",
+"name": "Võ Tướng Thủy Đơn",
+"tier": 1
+}
+]

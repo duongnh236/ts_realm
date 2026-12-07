@@ -47,6 +47,43 @@ class Api(unittest.TestCase):
         self.assertEqual(closed, [1])
         self.assertIn("Đã đăng xuất", json.loads(A.lohk_status("t3", 0))["lines"][-1])
 
+    def test_prizes_list_and_seen(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        A._runtime_dir = lambda: d
+        rows = json.loads(A.lohk_prizes())
+        ids = [r["id"] for r in rows]
+        self.assertIn("ff8b", ids)
+        self.assertEqual(rows[0]["tier"], 4)
+        A._record_seen([{"idx": 1, "tier": 4, "item": 0x1234, "qty": 1}])
+        rows = json.loads(A.lohk_prizes())
+        self.assertIn("1234", [r["id"] for r in rows])
+
+    def test_start_with_prize(self):
+        L._sleep = lambda *_: None
+        import tempfile
+        d = tempfile.mkdtemp()
+        A._runtime_dir = lambda: d
+        b = T.board([(1, 4, 0x6450, 1), (2, 2, 0xFF88, 5)] + [(i, 1, 0xB485, 10) for i in range(3, 26)])
+        fake = T.FakeClient([b] * 20, {})
+        fake.prize_for = lambda n: 2
+        real = L.LegendClient
+        L.LegendClient = lambda log=print: fake
+        fake.connect = lambda *a: None
+        fake.close = lambda: None
+        try:
+            self.assertTrue(json.loads(A.lohk_start("t4", "u", "p", json.dumps({"target": 10, "prize": "ff88"})))["ok"])
+            for _ in range(100):
+                s = json.loads(A.lohk_status("t4", 0))
+                if not s["running"]:
+                    break
+                time.sleep(0.02)
+            self.assertEqual(s["got"], 10)
+            self.assertEqual(len(s["wins"]), 2)
+            self.assertEqual(s["count_name"], L.item_name(0xFF88))
+        finally:
+            L.LegendClient = real
+
     def test_needs_password(self):
         self.assertFalse(json.loads(A.lohk_start("t2", "u", ""))["ok"])
 
