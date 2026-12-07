@@ -15,6 +15,7 @@ Java gọi các hàm cấp module, mọi giá trị trả về là chuỗi JSON 
     bag_list(tab)                     -> {"ok": true, "items": [{tid, name, qty, stacks}]}
     combine(tab, opts_json)           -> {"ok": true}  opts: {tid, qty, rounds, slots, decompose, keep_bonus, keep_level} (chạy nền)
     lohk_start/lohk_status/lohk_stop  -> Lò Hoàng Kim TS Legend (realm/lohk_api.py, kết nối riêng)
+    soul_load/soul_bag/soul_start/...  -> Hồn TS Legend: túi hồn, ghép, khoá (realm/soul_api.py)
 Chạy được cả trên máy tính (test) nếu đã ``bootstrap.prepare``.
 """
 from __future__ import annotations
@@ -636,6 +637,8 @@ def combine(tab, opts_json="{}"):
 
 
 from .lohk_api import lohk_logout, lohk_prizes, lohk_start, lohk_status, lohk_stop  # noqa: E402,F401  (tab Lật ô TS Legend)
+from .soul_api import (soul_bag, soul_load, soul_lock, soul_logout, soul_protect,  # noqa: E402,F401
+                       soul_start, soul_status, soul_stop)  # (tab Hồn TS Legend)
 
 
 def busy_count():

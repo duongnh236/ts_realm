@@ -100,7 +100,7 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
         String last = prefs.getString("mode", "realm");
         box.addView(modeCard("1.  ⚔  TS Realm", "Bot TS Realm như cũ: Boss TG, 2K, 40 NPC, hợp đồ…", "realm".equals(last),
                 v -> chooseMode(false)));
-        box.addView(modeCard("2.  🎰  TS Legend", "Lật ô Lò Hoàng Kim (server TS Legend)", "legend".equals(last),
+        box.addView(modeCard("2.  🎰  TS Legend", "Lật ô Lò Hoàng Kim · Ghép hồn (server TS Legend)", "legend".equals(last),
                 v -> chooseMode(true)));
         chooser = box;
         content.addView(box, new FrameLayout.LayoutParams(-1, -1));
@@ -354,7 +354,7 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
         String name = p.title() == null ? "Tab " + id : p.title();
         new AlertDialog.Builder(this)
                 .setTitle("Đóng " + name + "?")
-                .setMessage(p.legend ? "Tài khoản TS Legend trong tab sẽ đăng xuất và dừng lật ô."
+                .setMessage(p.legend ? "Tài khoản TS Legend trong tab sẽ đăng xuất, dừng lật ô và ghép hồn."
                         : "Tài khoản trong tab sẽ đăng xuất và dừng mọi hoạt động.")
                 .setPositiveButton("Đóng tab", (d, w) -> closeTab(id))
                 .setNegativeButton("Thôi", null)
@@ -366,7 +366,10 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
         TextView chip = chips.remove(id);
         if (p != null) { content.removeView(p); p.forget(); }
         if (chip != null) tabStrip.removeView(chip);
-        if (p != null && p.legend) Py.call(r -> updateService(), "lohk_logout", id);
+        if (p != null && p.legend) {
+            Py.call(null, "soul_logout", id);
+            Py.call(r -> updateService(), "lohk_logout", id);
+        }
         else Py.call(r -> updateService(), "close_tab", id);
         if (panels.isEmpty()) newTab();
         saveTabs();

@@ -70,6 +70,18 @@ class AccountPanel extends LinearLayout {
     private EditText tkFails;
     // Lò Hoàng Kim TS Legend (kết nối riêng, không dùng phiên đăng nhập của tab)
     private EditText lkUser, lkPass, lkTarget, lkGold, lkXu, lkPer;
+    // Hồn TS Legend (kết nối riêng, dùng chung tài khoản với Lật ô)
+    private EditText hnUser, hnPass, hnMax, hnSkills, hnIds;
+    private final CheckBox[] hnQ = new CheckBox[4];
+    private CheckBox hnFull, hnAutoLock, hnAlbum;
+    private Button hnLoad, hnGo, hnStop, hnOut;
+    private TextView hnState, hnLog, hnHead;
+    private LinearLayout hnList;
+    private JSONObject hnBag;
+    private int hnNext, hnPolls, hnRounds = -1;
+    private boolean hnRunning, hnLoading, hnAlive, hnLoaded, hnPolling, hnBagBusy;
+    private final java.util.ArrayDeque<String> hnLines = new java.util.ArrayDeque<>();
+    private final java.util.HashMap<Integer, android.graphics.Bitmap> hnIcons = new java.util.HashMap<>();
     private Button lkGo, lkStop, lkOut;
     private TextView lkState, lkLog, lkWins, lkTargetLabel;
     private Spinner lkPrize;
@@ -113,8 +125,12 @@ class AccountPanel extends LinearLayout {
 
     // ---------- giao diện ----------
     /** Các mục (tab con) của một tài khoản: chỉ hiện một mục, khỏi phải kéo dài. */
-    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👤 Tài khoản"};
-    private static final int SEC_RUN = 0, SEC_2K = 1, SEC_LO = 2, SEC_FIGHT = 3, SEC_CB = 4, SEC_STAGE = 5, SEC_LOHK = 6, SEC_ACC = 7;
+    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👻 Hồn", "👤 Tài khoản"};
+    private static final int SEC_RUN = 0, SEC_2K = 1, SEC_LO = 2, SEC_FIGHT = 3, SEC_CB = 4, SEC_STAGE = 5, SEC_LOHK = 6,
+            SEC_SOUL = 7, SEC_ACC = 8;
+
+    /** Mục chỉ có ở TS Legend (Lật ô, Hồn). */
+    private static boolean legendOnly(int idx) { return idx == SEC_LOHK || idx == SEC_SOUL; }
     private final LinearLayout[] secViews = new LinearLayout[SECTIONS.length];
     private final TextView[] secChips = new TextView[SECTIONS.length];
     private int curSec = -1;
@@ -149,8 +165,8 @@ class AccountPanel extends LinearLayout {
     }
 
     void showSection(int idx) {
-        if (legend) idx = SEC_LOHK;                    // TS Legend: chỉ có Lật ô
-        else if (idx == SEC_LOHK) idx = SEC_RUN;       // TS Realm: không có Lật ô
+        if (legend) { if (!legendOnly(idx)) idx = SEC_LOHK; }   // TS Legend: chỉ có Lật ô + Hồn
+        else if (legendOnly(idx)) idx = SEC_RUN;                 // TS Realm: không có 2 mục này
         if (idx == curSec) return;
         curSec = idx;
         for (int i = 0; i < secViews.length; i++) {
@@ -160,6 +176,7 @@ class AccountPanel extends LinearLayout {
         if (idx != SEC_ACC) prefs.edit().putInt("section", idx).apply();
         if (bodyScroll != null) bodyScroll.scrollTo(0, 0);
         if (idx == SEC_STAGE) { removeCallbacks(stageTick); post(stageTick); }
+        if (idx == SEC_SOUL) pollSoul();
     }
 
     /** Chỉ hỏi dữ liệu trận khi tab Sân đấu đang hiện. */
@@ -242,11 +259,12 @@ class AccountPanel extends LinearLayout {
         }
         hs.addView(bar);
         addView(hs, new LinearLayout.LayoutParams(-1, -2));
-        if (legend) {                                  // không dùng phiên TS Realm: bỏ đầu trang + thanh mục
+        if (legend) {                                  // không dùng phiên TS Realm: bỏ đầu trang, thanh mục chỉ còn Lật ô + Hồn
             head.setVisibility(GONE);
-            hs.setVisibility(GONE);
+            for (int i = 0; i < secChips.length; i++) if (!legendOnly(i)) secChips[i].setVisibility(GONE);
         } else {
             secChips[SEC_LOHK].setVisibility(GONE);
+            secChips[SEC_SOUL].setVisibility(GONE);
         }
 
         bodyScroll = new ScrollView(c);
@@ -259,7 +277,7 @@ class AccountPanel extends LinearLayout {
         LinearLayout secRun = section(c, body, SEC_RUN), sec2k = section(c, body, SEC_2K),
                 secLo = section(c, body, SEC_LO), secFight = section(c, body, SEC_FIGHT),
                 secCb = section(c, body, SEC_CB), secStage = section(c, body, SEC_STAGE), secAcc = section(c, body, SEC_ACC);
-        LinearLayout secLohk = section(c, body, SEC_LOHK);
+        LinearLayout secLohk = section(c, body, SEC_LOHK), secSoul = section(c, body, SEC_SOUL);
 
         // đăng nhập
         loginCard = Ui.card(c, "Tài khoản");
@@ -470,8 +488,9 @@ class AccountPanel extends LinearLayout {
                 12, Ui.DIM));
 
         buildLohk(c, secLohk);
+        buildSoul(c, secSoul);
         showLoadout(Math.max(0, Math.min(3, prefs.getInt("lo_tab", 2))));
-        showSection(SEC_ACC);
+        showSection(legend ? prefs.getInt("section", SEC_LOHK) : SEC_ACC);
     }
 
     // ---------- Lò Hoàng Kim (TS Legend) ----------
@@ -664,13 +683,7 @@ class AccountPanel extends LinearLayout {
             showLohkWins(x.optJSONArray("wins"));
             lkState.setText(st);
             refreshLohk();
-            if (legend) {                              // chấm màu trên tab + giữ dịch vụ nền khi đang lật
-                String ns = lkRunning ? "running" : "offline";
-                if (!ns.equals(state)) {
-                    state = ns;
-                    if (listener != null) listener.onStateChanged(this);
-                }
-            }
+            updateLegendState();
         }, "lohk_status", tab, lkNext);
     }
 
@@ -701,6 +714,394 @@ class AccountPanel extends LinearLayout {
         lkStop.setAlpha(lkRunning ? 1f : 0.4f);
         lkState.setTextColor(lkRunning ? Ui.OK : Ui.DIM);
         for (View v : new View[]{lkUser, lkPass, lkTarget, lkGold, lkXu, lkPer, lkPrize}) v.setEnabled(!lkRunning);
+    }
+
+    // ---------- Hồn (TS Legend) ----------
+    private static final String[] HN_Q_NAMES = {"Trắng", "Xanh lục", "Xanh lam", "Tím"};
+    private static final int[] HN_Q_COLORS = {0xFFE6E6E6, 0xFF50C850, 0xFF4682F0, 0xFFAA50DC};
+
+    private static int hnColor(int q) { return HN_Q_COLORS[Math.max(0, Math.min(3, q))]; }
+
+    private void buildSoul(Context c, LinearLayout sec) {
+        LinearLayout card = Ui.card(c, "👻 Hồn · TS Legend");
+        card.addView(Ui.text(c, "Đăng nhập riêng vào server TS Legend (dùng chung tài khoản với tab Lật ô; đừng lật ô và ghép "
+                + "hồn cùng lúc, cũng đừng mở game cùng tài khoản).", 12, Ui.DIM));
+        hnUser = Ui.field(c, "Tài khoản TS Legend", false);
+        hnPass = Ui.field(c, "Mật khẩu", true);
+        hnUser.setText(lkUser.getText());
+        mirror(hnUser, lkUser);
+        mirror(hnPass, lkPass);
+        card.addView(hnUser);
+        card.addView(hnPass);
+        LinearLayout r0 = Ui.row(c);
+        hnLoad = Ui.button(c, "📥  Tải túi hồn", Ui.ACCENT);
+        hnLoad.setOnClickListener(v -> onSoulLoad());
+        hnOut = Ui.button(c, "Đăng xuất", Ui.FIELD);
+        hnOut.setOnClickListener(v -> onSoulLogout());
+        r0.addView(hnLoad);
+        r0.addView(hnOut);
+        card.addView(r0);
+        sec.addView(card);
+
+        // ghép hồn
+        LinearLayout cc = Ui.card(c, "⚗ Ghép hồn");
+        cc.addView(Ui.text(c, "Ghép 3 hồn cùng phẩm chất → 1 hồn (miễn phí). Cơ hội lên phẩm: Trắng 25% · Xanh lục 5% · "
+                + "Xanh lam 1% · Tím 0%. Phẩm thấp ghép trước; không bao giờ đụng tới hồn đang khoá, đang mang, "
+                + "đã đánh dấu Hiếm hoặc đã cường hoá.", 12, Ui.DIM));
+        cc.addView(label(c, "Phẩm chất được đem đi ghép"));
+        LinearLayout qr = Ui.row(c);
+        qr.setOrientation(LinearLayout.VERTICAL);
+        for (int q = 0; q < 4; q++) {
+            hnQ[q] = Ui.check(c, HN_Q_NAMES[q], prefs.getBoolean("hn_q" + q, q < 3));
+            hnQ[q].setTextColor(hnColor(q));
+            final int qq = q;
+            hnQ[q].setOnCheckedChangeListener((b, on) -> {
+                prefs.edit().putBoolean("hn_q" + qq, on).apply();
+                if (qq == 3 && on) toast("Hồn Tím ghép không bao giờ lên phẩm (0%) — chỉ đổi 3 tím lấy 1 tím khác");
+            });
+            qr.addView(hnQ[q]);
+        }
+        cc.addView(qr);
+        TextView warn = Ui.text(c, "⚠ Tím: ghép không lên phẩm được nữa, chỉ nên tick khi muốn đổi tím xấu lấy tím khác.", 12, Ui.WARN);
+        cc.addView(warn);
+        hnMax = Ui.number(c, "0 = tới khi hết bộ 3", prefs.getString("hn_max", "0"));
+        cc.addView(label(c, "Số lần ghép tối đa (0 = không giới hạn)"));
+        cc.addView(hnMax);
+        hnFull = Ui.check(c, "Giữ hồn đủ ô skill (lục 2 · lam 3 · tím 4 skill)", prefs.getBoolean("hn_full", true));
+        hnAutoLock = Ui.check(c, "Tự khoá hồn hiếm trong game khi ghép ra", prefs.getBoolean("hn_autolock", true));
+        cc.addView(hnFull);
+        cc.addView(hnAutoLock);
+        hnSkills = Ui.field(c, "vd: 11025, Hỏa Long Quyển", false);
+        hnSkills.setText(prefs.getString("hn_skills", ""));
+        hnIds = Ui.field(c, "vd: Lưu Bị, Quan Vũ", false);
+        hnIds.setText(prefs.getString("hn_ids", ""));
+        cc.addView(label(c, "Skill hiếm cần giữ (mã hoặc tên, cách bằng dấu phẩy)"));
+        cc.addView(hnSkills);
+        cc.addView(label(c, "Hồn cần giữ (mã hoặc tên, cách bằng dấu phẩy)"));
+        cc.addView(hnIds);
+        LinearLayout r = Ui.row(c);
+        r.setPadding(0, Ui.dp(c, 8), 0, 0);
+        hnGo = Ui.button(c, "⚗  Bắt đầu ghép", Ui.OK);
+        hnGo.setOnClickListener(v -> onSoulStart());
+        hnStop = Ui.button(c, "■  Dừng", Ui.BAD);
+        hnStop.setOnClickListener(v -> Py.call(x -> pollSoul(), "soul_stop", tab));
+        r.addView(hnGo);
+        r.addView(hnStop);
+        cc.addView(r);
+        hnState = Ui.text(c, "Chưa tải túi hồn", 13, Ui.DIM);
+        hnState.setTypeface(Typeface.DEFAULT_BOLD);
+        cc.addView(hnState);
+        hnLog = Ui.text(c, "", 12, Ui.TEXT);
+        hnLog.setTypeface(Typeface.MONOSPACE);
+        hnLog.setTextIsSelectable(true);
+        hnLog.setMaxLines(14);
+        cc.addView(hnLog);
+        sec.addView(cc);
+
+        // bộ sưu tập
+        LinearLayout col = Ui.card(c, "📚 Bộ sưu tập hồn");
+        hnHead = Ui.text(c, "Bấm 📥 Tải túi hồn để xem.", 13, Ui.DIM);
+        col.addView(hnHead);
+        hnAlbum = Ui.check(c, "Xem Album (cả 94 hồn, hồn chưa có hiện mờ)", false);
+        hnAlbum.setOnCheckedChangeListener((b, on) -> showSoulBag());
+        col.addView(hnAlbum);
+        col.addView(Ui.text(c, "Chạm một hồn để đánh dấu Hiếm (không đem ghép), khoá / mở khoá trong game, hoặc giữ "
+                + "mọi hồn có cùng skill.", 12, Ui.DIM));
+        hnList = new LinearLayout(c);
+        hnList.setOrientation(LinearLayout.VERTICAL);
+        col.addView(hnList);
+        sec.addView(col);
+        refreshSoul();
+    }
+
+    /** Hai ô cùng nội dung (tài khoản / mật khẩu ở Lật ô và Hồn). */
+    private static void mirror(EditText a, EditText b) {
+        android.text.TextWatcher w1 = new SimpleWatcher(b), w2 = new SimpleWatcher(a);
+        a.addTextChangedListener(w1);
+        b.addTextChangedListener(w2);
+    }
+
+    private static final class SimpleWatcher implements android.text.TextWatcher {
+        private final EditText other;
+        SimpleWatcher(EditText other) { this.other = other; }
+        @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+        @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+        @Override public void afterTextChanged(android.text.Editable s) {
+            if (!s.toString().equals(other.getText().toString())) other.setText(s.toString());
+        }
+    }
+
+    private JSONObject soulOpts() {
+        JSONObject o = new JSONObject();
+        try {
+            JSONArray qs = new JSONArray();
+            for (int q = 0; q < 4; q++) if (hnQ[q].isChecked()) qs.put(q);
+            o.put("qualities", qs).put("max", hnMax.getText().toString())
+                    .put("keep_skills", hnSkills.getText().toString()).put("keep_ids", hnIds.getText().toString())
+                    .put("full_slots", hnFull.isChecked()).put("auto_lock", hnAutoLock.isChecked());
+        } catch (Exception ignored) {}
+        return o;
+    }
+
+    private void saveSoulOpts() {
+        prefs.edit().putString("hn_max", hnMax.getText().toString()).putString("hn_skills", hnSkills.getText().toString())
+                .putString("hn_ids", hnIds.getText().toString()).putBoolean("hn_full", hnFull.isChecked())
+                .putBoolean("hn_autolock", hnAutoLock.isChecked()).apply();
+    }
+
+    private void onSoulLoad() {
+        String u = hnUser.getText().toString().trim();
+        String pw = hnPass.getText().toString();
+        if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Nhập tài khoản + mật khẩu TS Legend"); return; }
+        if (lkRunning) { toast("Đang lật ô bằng tài khoản này — dừng Lật ô trước"); return; }
+        prefs.edit().putString("lk_user", u).apply();
+        hnLoading = true;
+        hnLoaded = false;
+        refreshSoul();
+        Py.call(x -> { if (!x.optBoolean("ok")) { hnLoading = false; toast(x.optString("error")); } pollSoul(); },
+                "soul_load", tab, u, pw);
+    }
+
+    private void onSoulStart() {
+        boolean any = false;
+        for (CheckBox q : hnQ) any |= q.isChecked();
+        if (!any) { toast("Chọn ít nhất 1 phẩm chất"); return; }
+        saveSoulOpts();
+        hnRunning = true;
+        hnRounds = -1;
+        refreshSoul();
+        Py.call(x -> { if (!x.optBoolean("ok")) { hnRunning = false; toast(x.optString("error")); } pollSoul(); },
+                "soul_start", tab, soulOpts().toString());
+    }
+
+    private void onSoulLogout() {
+        Py.call(x -> {
+            hnRunning = hnLoading = hnAlive = hnLoaded = false;
+            hnBag = null;
+            showSoulBag();
+            hnState.setText("Đã đăng xuất");
+            refreshSoul();
+            updateLegendState();
+        }, "soul_logout", tab);
+    }
+
+    private void pollSoul() {
+        if (hnPolling) return;
+        hnPolling = true;
+        Py.call(x -> {
+            hnPolling = false;
+            JSONArray ls = x.optJSONArray("lines");
+            if (ls != null) for (int i = 0; i < ls.length(); i++) {
+                hnLines.addLast(ls.optString(i));
+                while (hnLines.size() > 200) hnLines.removeFirst();
+            }
+            hnNext = x.optInt("next", hnNext);
+            if (ls != null && ls.length() > 0) {
+                StringBuilder sb = new StringBuilder();
+                java.util.Iterator<String> it = hnLines.descendingIterator();   // mới nhất ở trên
+                while (it.hasNext()) sb.append(it.next()).append('\n');
+                hnLog.setText(sb.toString());
+            }
+            boolean wasBusy = hnRunning || hnLoading;
+            hnRunning = x.optBoolean("running");
+            hnLoading = x.optBoolean("loading");
+            hnAlive = x.optBoolean("alive");
+            boolean loaded = x.optBoolean("loaded");
+            int rounds = x.optInt("rounds");
+            // tải lại túi khi vừa đọc xong / vừa ghép xong / đang ghép mỗi ~5 giây
+            boolean reload = (loaded && !hnLoaded) || (wasBusy && !hnRunning && !hnLoading && loaded)
+                    || (hnRunning && rounds != hnRounds && ++hnPolls % 5 == 0);
+            hnLoaded = loaded;
+            hnRounds = rounds;
+            String st;
+            if (hnLoading) st = "● Đang đăng nhập, đọc túi hồn…";
+            else if (hnRunning) st = "● Đang ghép";
+            else if (hnAlive) st = "● Đã kết nối";
+            else st = loaded ? "● Mất kết nối" : "Chưa tải túi hồn";
+            if (rounds > 0 || hnRunning) st += "\nĐã ghép " + rounds + " lần  ·  lên phẩm " + x.optInt("up") + " lần";
+            if (!x.optString("reason").isEmpty() && !hnRunning) st += "\nDừng vì: " + x.optString("reason");
+            if (!x.optString("error").isEmpty()) st += "\n❌ " + x.optString("error");
+            hnState.setText(st);
+            refreshSoul();
+            updateLegendState();
+            if (reload) loadSoulBag();
+        }, "soul_status", tab, hnNext);
+    }
+
+    private void loadSoulBag() {
+        if (hnBagBusy) return;
+        hnBagBusy = true;
+        Py.call(x -> {
+            hnBagBusy = false;
+            if (!x.optBoolean("ok")) return;
+            hnBag = x;
+            showSoulBag();
+        }, "soul_bag", tab, soulOpts().toString());
+    }
+
+    private android.graphics.Bitmap soulIcon(int id) {
+        if (hnIcons.containsKey(id)) return hnIcons.get(id);
+        android.graphics.Bitmap b = null;
+        try (InputStream in = getContext().getAssets().open("soul_icons/" + id + ".png")) {
+            b = android.graphics.BitmapFactory.decodeStream(in);
+        } catch (Exception ignored) {}
+        hnIcons.put(id, b);
+        return b;
+    }
+
+    /** Ô hình hồn có viền màu phẩm chất. */
+    private View soulIconView(Context c, int id, int q, boolean dim) {
+        android.widget.ImageView iv = new android.widget.ImageView(c);
+        android.graphics.Bitmap b = soulIcon(id);
+        if (b != null) iv.setImageBitmap(b);
+        iv.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        android.graphics.drawable.GradientDrawable g = Ui.round(c, 0xFF101216, 8);
+        g.setStroke(Ui.dp(c, 2), hnColor(q));
+        iv.setBackground(g);
+        int p = Ui.dp(c, 3);
+        iv.setPadding(p, p, p, p);
+        if (dim) iv.setAlpha(0.3f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(c, 52), Ui.dp(c, 52));
+        lp.rightMargin = Ui.dp(c, 10);
+        iv.setLayoutParams(lp);
+        return iv;
+    }
+
+    private void showSoulBag() {
+        Context c = getContext();
+        hnList.removeAllViews();
+        if (hnBag == null) { hnHead.setText("Bấm 📥 Tải túi hồn để xem."); return; }
+        JSONObject byQ = hnBag.optJSONObject("by_quality");
+        JSONArray album = hnBag.optJSONArray("album");
+        int owned = 0, total = album == null ? 0 : album.length();
+        if (album != null) for (int i = 0; i < album.length(); i++) if (album.optJSONObject(i).optInt("count") > 0) owned++;
+        StringBuilder h = new StringBuilder();
+        h.append(hnBag.optInt("count")).append(" hồn  ·  Đã sưu tập ").append(owned).append("/").append(total).append('\n');
+        for (int q = 3; q >= 0; q--) {
+            h.append(HN_Q_NAMES[q]).append(" ").append(byQ == null ? 0 : byQ.optInt(String.valueOf(q)));
+            if (q > 0) h.append("  ·  ");
+        }
+        h.append("  (trong túi)");
+        hnHead.setText(h.toString());
+        hnHead.setTextColor(Ui.TEXT);
+        if (hnAlbum.isChecked()) {
+            if (album != null) for (int i = 0; i < album.length(); i++) {
+                JSONObject a = album.optJSONObject(i);
+                int n = a.optInt("count"), q = a.optInt("quality");
+                LinearLayout row = Ui.row(c);
+                row.setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 4));
+                row.addView(soulIconView(c, a.optInt("id"), q, n == 0));
+                TextView t = Ui.text(c, a.optString("name") + (n > 0 ? "  ×" + n : "  (chưa có)"), 14,
+                        n > 0 ? hnColor(q) : Ui.OFF);
+                row.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
+                hnList.addView(row);
+            }
+            return;
+        }
+        JSONArray souls = hnBag.optJSONArray("souls");
+        if (souls == null || souls.length() == 0) { hnList.addView(Ui.text(c, "Túi hồn trống.", 13, Ui.DIM)); return; }
+        int shown = Math.min(souls.length(), 400);
+        for (int i = 0; i < shown; i++) {
+            JSONObject s = souls.optJSONObject(i);
+            hnList.addView(soulRow(c, s));
+        }
+        if (shown < souls.length()) hnList.addView(Ui.text(c, "… còn " + (souls.length() - shown) + " hồn", 12, Ui.DIM));
+    }
+
+    private View soulRow(Context c, JSONObject s) {
+        int q = s.optInt("quality");
+        LinearLayout row = Ui.row(c);
+        row.setGravity(android.view.Gravity.TOP);
+        row.setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 6));
+        row.addView(soulIconView(c, s.optInt("id"), q, false));
+        LinearLayout txt = new LinearLayout(c);
+        txt.setOrientation(LinearLayout.VERTICAL);
+        StringBuilder name = new StringBuilder(s.optString("name"));
+        int star = s.optInt("star");
+        if (star > 0) { name.append("  "); for (int k = 0; k < star; k++) name.append('★'); }
+        if (s.optInt("lv") > 1) name.append("  +").append(s.optInt("lv"));
+        TextView nt = Ui.text(c, name.toString(), 15, hnColor(q));
+        nt.setTypeface(Typeface.DEFAULT_BOLD);
+        txt.addView(nt);
+        JSONArray sk = s.optJSONArray("skills");
+        StringBuilder ks = new StringBuilder();
+        if (sk != null) for (int k = 0; k < sk.length(); k++) {
+            JSONObject o = sk.optJSONObject(k);
+            if (k > 0) ks.append(" · ");
+            ks.append(o.optString("name")).append(" Lv").append(o.optInt("lv"));
+        }
+        txt.addView(Ui.text(c, ks.length() == 0 ? "không skill" : ks.toString(), 12, Ui.TEXT));
+        StringBuilder badge = new StringBuilder();
+        if (s.optBoolean("protected")) badge.append("⭐ Hiếm  ");
+        if (s.optBoolean("locked")) badge.append("🔒 Khoá  ");
+        if (s.optInt("equip") != 0) badge.append("🛡 Đang mang  ");
+        String keep = s.optString("keep");
+        if (!keep.isEmpty() && !s.optBoolean("protected") && !s.optBoolean("locked") && s.optInt("equip") == 0)
+            badge.append("Giữ: ").append(keep);
+        if (badge.length() > 0) txt.addView(Ui.text(c, badge.toString().trim(), 12, Ui.WARN));
+        row.addView(txt, new LinearLayout.LayoutParams(0, -2, 1f));
+        row.setOnClickListener(v -> soulMenu(s));
+        return row;
+    }
+
+    /** Chạm một hồn: đánh dấu Hiếm, khoá trong game, giữ mọi hồn có skill của nó. */
+    private void soulMenu(JSONObject s) {
+        String sn = s.optString("sn");
+        boolean prot = s.optBoolean("protected"), locked = s.optBoolean("locked");
+        List<String> labels = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        labels.add(prot ? "Bỏ đánh dấu Hiếm" : "⭐ Đánh dấu Hiếm (không đem ghép)");
+        acts.add(() -> Py.call(x -> { toast(prot ? "Đã bỏ Hiếm" : "Đã đánh dấu Hiếm"); loadSoulBag(); },
+                "soul_protect", tab, sn, prot ? "false" : "true"));
+        labels.add(locked ? "🔓 Mở khoá trong game" : "🔒 Khoá trong game");
+        acts.add(() -> Py.call(x -> { toast(x.optBoolean("ok") ? (locked ? "Đã mở khoá" : "Đã khoá") : x.optString("error"));
+            loadSoulBag(); }, "soul_lock", tab, sn, locked ? "false" : "true"));
+        JSONArray sk = s.optJSONArray("skills");
+        if (sk != null) for (int k = 0; k < sk.length(); k++) {
+            JSONObject o = sk.optJSONObject(k);
+            String id = String.valueOf(o.optInt("id"));
+            labels.add("Giữ mọi hồn có skill " + o.optString("name"));
+            acts.add(() -> addKeep(hnSkills, id, o.optString("name")));
+        }
+        labels.add("Giữ mọi hồn " + s.optString("name"));
+        acts.add(() -> addKeep(hnIds, String.valueOf(s.optInt("id")), s.optString("name")));
+        new android.app.AlertDialog.Builder(getContext())
+                .setTitle(s.optString("name") + " · " + s.optString("quality_name"))
+                .setItems(labels.toArray(new String[0]), (d, w) -> acts.get(w).run())
+                .setNegativeButton("Đóng", null)
+                .show();
+    }
+
+    private void addKeep(EditText f, String id, String name) {
+        String cur = f.getText().toString().trim();
+        for (String t : cur.split("[,;]")) if (t.trim().equals(id)) { toast("Đã có trong danh sách giữ"); return; }
+        f.setText(cur.isEmpty() ? id : cur + ", " + id);
+        saveSoulOpts();
+        toast("Giữ " + name + " (mã " + id + ")");
+        loadSoulBag();
+    }
+
+    private void refreshSoul() {
+        boolean busy = hnRunning || hnLoading;
+        hnLoad.setEnabled(!busy);
+        hnLoad.setAlpha(busy ? 0.4f : 1f);
+        hnGo.setEnabled(!busy && hnAlive);
+        hnGo.setAlpha(!busy && hnAlive ? 1f : 0.4f);
+        hnStop.setEnabled(hnRunning);
+        hnStop.setAlpha(hnRunning ? 1f : 0.4f);
+        hnState.setTextColor(busy ? Ui.OK : Ui.DIM);
+        for (View v : new View[]{hnUser, hnPass, hnMax, hnSkills, hnIds, hnFull, hnAutoLock}) v.setEnabled(!hnRunning);
+        for (CheckBox q : hnQ) q.setEnabled(!hnRunning);
+    }
+
+    /** TS Legend: chấm màu trên tab + giữ dịch vụ nền khi đang lật ô / ghép hồn / còn kết nối. */
+    private void updateLegendState() {
+        if (!legend) return;
+        String ns = (lkRunning || hnRunning || hnLoading) ? "running" : hnAlive ? "online" : "offline";
+        if (!ns.equals(state)) {
+            state = ns;
+            if (listener != null) listener.onStateChanged(this);
+        }
     }
 
     /** Hai ô số cạnh nhau, mỗi ô có nhãn riêng (gọn hơn xếp dọc). */
@@ -1460,7 +1861,11 @@ class AccountPanel extends LinearLayout {
     private boolean polling;
 
     void poll() {
-        if (legend) { pollLohk(); return; }            // TS Legend không có phiên TS Realm để hỏi
+        if (legend) {                                  // TS Legend không có phiên TS Realm để hỏi
+            pollLohk();
+            if (hnRunning || hnLoading || hnAlive || curSec == SEC_SOUL) pollSoul();
+            return;
+        }
         if (lkRunning || curSec == SEC_LOHK) pollLohk();
         if (polling) return;                       // lượt trước chưa về thì bỏ qua
         polling = true;
