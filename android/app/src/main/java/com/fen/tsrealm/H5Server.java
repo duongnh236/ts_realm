@@ -136,7 +136,7 @@ final class H5Server {
                         body = data(java.net.URLDecoder.decode(name, "UTF-8"));
                     } else {
                         name = path.substring(1);
-                        body = entry("client/" + name);
+                        body = client(name);
                     }
                 } catch (Exception e) {
                     body = null;
@@ -173,7 +173,11 @@ final class H5Server {
     }
 
     private byte[] index() throws IOException {
-        String html = new String(entry("client/index.html"), StandardCharsets.UTF_8);
+        byte[] live = fetch(SITE + "index.html");
+        File ci = new File(cache, "client/index.html");
+        if (live != null && new String(live, StandardCharsets.UTF_8).contains("<head>") && prefetchClient(live)) save(ci, live);
+        else live = ci.isFile() ? readFile(ci) : null;
+        String html = new String(live != null ? live : entry("client/index.html"), StandardCharsets.UTF_8);
         String inj = "<script>window.__TSNEWBIE_APP='android';window.__TSNEWBIE_SERVER=location.origin;</script>";
         return html.replaceFirst("<head>", "<head>" + inj).getBytes(StandardCharsets.UTF_8);
     }
@@ -187,8 +191,140 @@ final class H5Server {
         }
     }
 
+    // ---------------------------------------------- bản mới nhất từ trang H5 gốc
+    private static final String SITE = "https://game.tsonline.x10.mx/";
+    private final Object manLock = new Object();
+    private boolean manDone;
+    private byte[] liveManifest;
+    private final Map<String, String> liveHash = new HashMap<>(), pakHash = new HashMap<>();
+
+    /** Đọc manifest của trang gốc (1 lần): file nào khác bản pak thì tải bản mới. */
+    private void loadManifests() {
+        synchronized (manLock) {
+            if (manDone) return;
+            manDone = true;
+            try {
+                byte[] pm = entry("data/manifest.json");
+                if (pm != null) hashes(new String(pm, StandardCharsets.UTF_8), pakHash);
+                byte[] lm = fetch(CDN + "manifest.json");
+                File cf = new File(cache, "manifest.live.json");
+                if (lm != null && lm.length > 1000 && new String(lm, 0, 200, StandardCharsets.UTF_8).contains("tsm-web-assets")) {
+                    lm = tse1(lm);
+                    hashes(new String(lm, StandardCharsets.UTF_8), liveHash);   // ném lỗi nếu file bị cắt
+                    save(cf, lm);
+                } else if (cf.isFile()) {
+                    lm = readFile(cf);
+                    hashes(new String(lm, StandardCharsets.UTF_8), liveHash);
+                } else lm = null;
+                liveManifest = lm;
+                int diff = 0;
+                for (Map.Entry<String, String> e : liveHash.entrySet()) if (!e.getValue().equals(pakHash.get(e.getKey()))) diff++;
+                log.log(lm == null ? "📦 Dùng bản H5 trong file pak (không tải được bản mới)"
+                        : "📦 Dùng bản H5 mới nhất của trang gốc (" + diff + " file mới so với file pak)");
+            } catch (Exception e) {
+                liveHash.clear();
+                liveManifest = null;
+                log.log("📦 Không đọc được bản H5 mới (" + e.getMessage() + "), dùng file pak");
+            }
+        }
+    }
+
+    private static void hashes(String json, Map<String, String> out) throws org.json.JSONException {
+        org.json.JSONObject f = new org.json.JSONObject(json).getJSONObject("files");
+        java.util.Iterator<String> it = f.keys();
+        while (it.hasNext()) {
+            String k = it.next();
+            org.json.JSONObject o = f.optJSONObject(k);
+            if (o != null) out.put(k, o.optString("hash"));
+        }
+    }
+
+    private static byte[] fetch(String url) {
+        try {
+            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(60000);
+            try {
+                if (c.getResponseCode() != 200) return null;
+                try (InputStream in = c.getInputStream()) { return readAll(in); }
+            } finally { c.disconnect(); }
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static byte[] readFile(File f) throws IOException {
+        try (InputStream in = new java.io.FileInputStream(f)) { return readAll(in); }
+    }
+
+    private static void save(File f, byte[] b) {
+        File dir = f.getParentFile();
+        if (dir == null || !(dir.isDirectory() || dir.mkdirs())) return;
+        File tmp = new File(f.getPath() + ".part");
+        try (FileOutputStream o = new FileOutputStream(tmp)) { o.write(b); } catch (IOException e) { tmp.delete(); return; }
+        if (!tmp.renameTo(f)) tmp.delete();
+    }
+
+    private static final java.util.regex.Pattern ASSET = java.util.regex.Pattern.compile("assets/[A-Za-z0-9_.-]+\\.(?:js|css|wasm)");
+
+    /** Tải trước mọi file JS của bản H5 mới (theo chuỗi assets/... trong trang và trong từng file). false = thiếu file. */
+    private boolean prefetchClient(byte[] html) {
+        java.util.ArrayDeque<String> q = new java.util.ArrayDeque<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        java.util.regex.Matcher m = ASSET.matcher(new String(html, StandardCharsets.UTF_8));
+        while (m.find()) if (seen.add(m.group())) q.add(m.group());
+        int got = 0;
+        while (!q.isEmpty()) {
+            String name = q.poll();
+            byte[] b;
+            try { b = clientFile(name, 3); } catch (IOException e) { b = null; }
+            if (b == null) { log.log("📦 Thiếu " + name + " của bản H5 mới, dùng bản cũ"); return false; }
+            got++;
+            if (name.endsWith(".js")) {
+                java.util.regex.Matcher mm = ASSET.matcher(new String(b, StandardCharsets.UTF_8));
+                while (mm.find()) if (seen.add(mm.group())) q.add(mm.group());
+                java.util.regex.Matcher rel = java.util.regex.Pattern.compile("\\./([A-Za-z0-9_-]+\\.js)").matcher(new String(b, StandardCharsets.UTF_8));
+                while (rel.find()) { String n = "assets/" + rel.group(1); if (seen.add(n)) q.add(n); }
+            }
+        }
+        return got > 0;
+    }
+
+    private byte[] clientFile(String name, int tries) throws IOException {
+        byte[] b = entry("client/" + name);
+        if (b != null && name.startsWith("assets/")) return b;
+        File f = new File(cache, "client/" + name);
+        if (f.isFile()) return readFile(f);
+        for (int i = 0; i < tries; i++) {
+            byte[] live = fetch(SITE + name);
+            if (live != null) { save(f, live); return live; }
+        }
+        return null;
+    }
+
+    /** File giao diện (JS/CSS) của client: trang gốc trước (lưu lại), không được thì file pak. */
+    private byte[] client(String name) throws IOException {
+        if (name.contains("..")) return null;
+        byte[] b = entry("client/" + name);
+        if (b != null && name.startsWith("assets/")) return b;     // file JS có mã băm trong tên: pak có thì giống hệt
+        File f = new File(cache, "client/" + name);
+        if (f.isFile()) return readFile(f);
+        byte[] live = fetch(SITE + name);
+        if (live != null) { save(f, live); return live; }
+        return b;
+    }
+
     private byte[] data(String rel) throws IOException {
         if (rel.contains("..")) return null;
+        loadManifests();
+        if (rel.equals("manifest.json") && liveManifest != null) return liveManifest;
+        String lh = liveHash.get(rel);
+        if (lh != null && !lh.equals(pakHash.get(rel))) {          // trang gốc có bản mới hơn
+            File nf = new File(cache, "live/" + rel + "." + lh);
+            if (nf.isFile()) return readFile(nf);
+            byte[] raw = fetch(CDN + rel);
+            if (raw != null) { byte[] plain = tse1(raw); save(nf, plain); return plain; }
+        }
         byte[] b = entry("data/" + rel);
         if (b != null) return b;
         File f = new File(cache, rel);
