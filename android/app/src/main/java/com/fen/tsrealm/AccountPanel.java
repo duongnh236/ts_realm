@@ -130,15 +130,16 @@ class AccountPanel extends LinearLayout {
 
     // ---------- giao diện ----------
     /** Các mục (tab con) của một tài khoản: chỉ hiện một mục, khỏi phải kéo dài. */
-    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👻 Hồn", "👤 Tài khoản"};
+    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👻 Hồn", "👤 Tài khoản", "🎮 Game H5"};
     private static final int SEC_RUN = 0, SEC_2K = 1, SEC_LO = 2, SEC_FIGHT = 3, SEC_CB = 4, SEC_STAGE = 5, SEC_LOHK = 6,
-            SEC_SOUL = 7, SEC_ACC = 8;
+            SEC_SOUL = 7, SEC_ACC = 8, SEC_H5 = 9;
 
     /** Mục chỉ có ở TS Legend (Lật ô, Hồn). */
-    private static boolean legendOnly(int idx) { return idx == SEC_LOHK || idx == SEC_SOUL; }
+    private static boolean legendOnly(int idx) { return idx == SEC_LOHK || idx == SEC_SOUL || idx == SEC_H5; }
     private final LinearLayout[] secViews = new LinearLayout[SECTIONS.length];
     private final TextView[] secChips = new TextView[SECTIONS.length];
     private int curSec = -1;
+    private H5Panel h5;
     private ScrollView bodyScroll;
     private TextView btnLogout, fightMini;
     private final LinearLayout[] loViews = new LinearLayout[4];
@@ -278,6 +279,7 @@ class AccountPanel extends LinearLayout {
         } else {
             secChips[SEC_LOHK].setVisibility(GONE);
             secChips[SEC_SOUL].setVisibility(GONE);
+            secChips[SEC_H5].setVisibility(GONE);
         }
 
         bodyScroll = new ScrollView(c);
@@ -290,7 +292,7 @@ class AccountPanel extends LinearLayout {
         LinearLayout secRun = section(c, body, SEC_RUN), sec2k = section(c, body, SEC_2K),
                 secLo = section(c, body, SEC_LO), secFight = section(c, body, SEC_FIGHT),
                 secCb = section(c, body, SEC_CB), secStage = section(c, body, SEC_STAGE), secAcc = section(c, body, SEC_ACC);
-        LinearLayout secLohk = section(c, body, SEC_LOHK), secSoul = section(c, body, SEC_SOUL);
+        LinearLayout secLohk = section(c, body, SEC_LOHK), secSoul = section(c, body, SEC_SOUL), secH5 = section(c, body, SEC_H5);
 
         // đăng nhập
         loginCard = Ui.card(c, "Tài khoản");
@@ -502,6 +504,8 @@ class AccountPanel extends LinearLayout {
 
         buildLohk(c, secLohk);
         buildSoul(c, secSoul);
+        h5 = new H5Panel(c);
+        h5.build(secH5);
         showLoadout(Math.max(0, Math.min(3, prefs.getInt("lo_tab", 2))));
         showSection(legend ? prefs.getInt("section", SEC_LOHK) : SEC_ACC);
         if (legend) setLegendIn(false);
@@ -713,6 +717,15 @@ class AccountPanel extends LinearLayout {
         lgSkip.setOnClickListener(v -> setLegendIn(true));
         card.addView(lgSkip);
         lgGate.addView(card);
+        LinearLayout hc = Ui.card(c, "🎮 Game H5 trong app");
+        hc.addView(Ui.text(c, "Chơi TS Legend bản H5 ngay trong app (đăng nhập trong game) và cho bot chạy phó bản đơn / đội.",
+                12, Ui.DIM));
+        LinearLayout hr0 = Ui.row(c);
+        Button h5Btn = Ui.button(c, "🎮 Vào mục Game H5", Ui.OK);
+        h5Btn.setOnClickListener(v -> { setLegendIn(true); showSection(SEC_H5); });
+        hr0.addView(h5Btn);
+        hc.addView(hr0);
+        lgGate.addView(hc);
 
         lgHead = Ui.card(c, null);
         lgHead.setPadding(Ui.dp(c, 12), Ui.dp(c, 8), Ui.dp(c, 12), Ui.dp(c, 8));
@@ -2567,6 +2580,7 @@ class AccountPanel extends LinearLayout {
         if (legend) {                                  // TS Legend không có phiên TS Realm để hỏi
             pollLohk();
             if (hnRunning || hnLoading || hnAlive || lgLogging || curSec == SEC_SOUL) pollSoul();
+            if (curSec == SEC_H5 && h5 != null) h5.refresh();
             return;
         }
         if (lkRunning || curSec == SEC_LOHK) pollLohk();
