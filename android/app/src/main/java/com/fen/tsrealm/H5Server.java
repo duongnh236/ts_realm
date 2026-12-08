@@ -288,6 +288,11 @@ final class H5Server {
                     System.arraycopy(d, 0, n, 0, d.length);
                     System.arraycopy(LOGIN_TAIL, 0, n, d.length, LOGIN_TAIL.length);
                     d = n;
+                    try {
+                        int al = d[12] & 0xFF, pl = d[13 + al] & 0xFF;
+                        String who = new String(d, 13, al, "UTF-8");
+                        log.log("🔑 Game gửi đăng nhập: tài khoản \"" + who + "\" (" + al + " ký tự), mật khẩu " + pl + " ký tự");
+                    } catch (Exception ignored) {}
                 }
                 byte[] raw = new byte[6 + d.length];
                 raw[0] = (byte) 0xC0; raw[1] = (byte) 0x91;
@@ -325,6 +330,11 @@ final class H5Server {
                     if (n - off < len) break;
                     byte[] body = new byte[len - 6];
                     System.arraycopy(buf, off + 6, body, 0, body.length);
+                    if (body.length >= 4 && body[0] == 0 && body[1] == 0) {
+                        int cause = body[3] & 0xFF;
+                        log.log("⛔ Server ngắt kết nối, mã " + cause + (cause == 17 ? " (game hiện \"Sai phiên bản\": thường là sai tài khoản / mật khẩu)"
+                                : cause == 19 ? " (tài khoản đang đăng nhập nơi khác)" : cause == 3 ? " (sai đăng nhập 3 lần)" : ""));
+                    }
                     synchronized (out) { wsSend(out, 2, body); }
                     off += len;
                 }

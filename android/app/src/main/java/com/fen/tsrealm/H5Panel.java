@@ -34,8 +34,12 @@ final class H5Panel {
     private Button btnGo;
     private H5FightUi fight;
 
-    H5Panel(Context c) {
+    interface Creds { String[] get(); }
+    private final Creds creds;
+
+    H5Panel(Context c, Creds creds) {
         this.c = c;
+        this.creds = creds;
         prefs = c.getSharedPreferences("h5", Context.MODE_PRIVATE);
     }
 
@@ -71,6 +75,12 @@ final class H5Panel {
         r.addView(open);
         r.addView(off);
         g.addView(r);
+        LinearLayout r3 = Ui.row(c);
+        Button auto = Ui.button(c, "🔑 Đăng nhập game bằng tài khoản TS Legend đã lưu trong app", Ui.FIELD);
+        auto.setTextSize(13);
+        auto.setOnClickListener(v -> autoLogin());
+        r3.addView(auto);
+        g.addView(r3);
         sec.addView(g);
 
         // ----- phó bản
@@ -199,6 +209,33 @@ final class H5Panel {
         Intent i = new Intent(c, H5GameActivity.class);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         c.startActivity(i);
+    }
+
+    /** Chuỗi Lua an toàn cho mọi ký tự (\ddd từng byte UTF-8). */
+    private static String luaStr(String s) {
+        StringBuilder b = new StringBuilder("\"");
+        for (byte x : s.getBytes(java.nio.charset.StandardCharsets.UTF_8)) b.append('\\').append(x & 0xFF);
+        return b.append('"').toString();
+    }
+
+    private void autoLogin() {
+        H5Game g = H5Game.peek();
+        if (g == null || !g.running()) { toast("Bấm 🎮 Mở game trước, chờ hiện màn đăng nhập"); return; }
+        String[] u = creds == null ? null : creds.get();
+        if (u == null || u[0].isEmpty() || u[1].isEmpty()) {
+            toast("Chưa có tài khoản + mật khẩu TS Legend lưu trong app (nhập ở màn Đăng nhập TS Legend, tick Nhớ mật khẩu)");
+            return;
+        }
+        String lua = "if Network.loginFinished then return 'đã vào game' end "
+                + "if Network.connecting then return 'đang kết nối' end "
+                + "local s = Network.servers[1] "
+                + "Network.loginKind = ELogin.AccPwd Network.account = " + luaStr(u[0]) + " Network.password = " + luaStr(u[1])
+                + " Network.serverId = s.id Network.host = s.host Network.port = s.port Network.connectCode = 0 "
+                + "Network.Connect() return 'ok'";
+        g.lua(lua, r -> {
+            g.log("🔑 Đăng nhập game bằng tài khoản " + u[0] + ": " + r);
+            toast("ok".equals(r) ? "Đang đăng nhập " + u[0] + "…" : r);
+        });
     }
 
     private static int num(EditText e, int def) {

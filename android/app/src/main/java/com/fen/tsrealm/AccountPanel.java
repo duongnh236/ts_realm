@@ -504,7 +504,8 @@ class AccountPanel extends LinearLayout {
 
         buildLohk(c, secLohk);
         buildSoul(c, secSoul);
-        h5 = new H5Panel(c);
+        h5 = new H5Panel(c, () -> new String[]{lkUser == null ? "" : lkUser.getText().toString().trim(),
+                lkPass == null ? "" : lkPass.getText().toString()});
         h5.build(secH5);
         showLoadout(Math.max(0, Math.min(3, prefs.getInt("lo_tab", 2))));
         showSection(legend ? prefs.getInt("section", SEC_LOHK) : SEC_ACC);
