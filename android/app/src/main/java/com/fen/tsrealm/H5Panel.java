@@ -32,6 +32,7 @@ final class H5Panel {
     private Spinner quality, teamMode;
     private EditText buyMax, teamMin;
     private Button btnGo;
+    private H5FightUi fight;
 
     H5Panel(Context c) {
         this.c = c;
@@ -125,6 +126,9 @@ final class H5Panel {
         d.addView(r2);
         sec.addView(d);
 
+        fight = new H5FightUi(c, prefs);
+        fight.build(sec);
+
         // ----- nhật ký
         LinearLayout lg = Ui.card(c, "📜 Nhật ký game H5");
         logView = Ui.text(c, "", 12, Ui.DIM);
@@ -183,6 +187,7 @@ final class H5Panel {
         e.putString("tmode", teamMode.getSelectedItemPosition() == 1 ? "join" : "create");
         e.putString("tmin", teamMin.getText().toString().trim());
         e.putString("buy", buyMax.getText().toString().trim());
+        fight.save(e);
         e.apply();
     }
 
@@ -217,6 +222,7 @@ final class H5Panel {
         o.put("autoFight", cAutoFight.isChecked());
         o.put("teamMode", mode);
         o.put("teamMin", Math.max(1, num(teamMin, 1)));
+        o.put("ai", fight.config());
         return o;
     }
 

@@ -13,7 +13,7 @@ import java.io.InputStream;
  * Agent tự vào phó bản đơn / đội, mua thêm lượt, bật tự đi + tự đánh, qua thoại, nhận thưởng.
  */
 final class H5Bot {
-    static final int AGENT_V = 3;
+    static final int AGENT_V = 4;
 
     /** Phó bản đơn (kind 2) và đội (kind 1); mỗi tên gồm các bản theo cấp, agent tự chọn bản hợp cấp. */
     static final String[] SOLO_NAMES = {"Tìm Đậu Đậu", "Khiêu Chiến Đậu Đậu", "Săn Kho Báu", "Quá Ngũ Quan Trảm Lục Tướng"};
@@ -64,12 +64,16 @@ final class H5Bot {
             try {
                 if (!g.running()) { status = "game chưa mở"; Thread.sleep(1500); loaded = false; continue; }
                 if (!loaded) {
-                    String v = g.luaNow("return __tsr and __tsr.v or 0", 5000);
+                    String v = g.luaNow("return (__tsr and TSR_AI and TSR_SKILLDB) and __tsr.v or 0", 5000);
                     if (!String.valueOf(AGENT_V).equals(v)) {
                         if (v.startsWith("ERR")) { status = "chờ game nạp xong"; Thread.sleep(1500); continue; }
-                        String r = g.luaNow(asset(app, "h5/tsr_agent.lua"), 8000);
-                        if (r.startsWith("ERR")) { status = "lỗi nạp agent"; g.log("⚠ " + r); Thread.sleep(3000); continue; }
-                        g.log("🤖 Đã nạp agent: " + r);
+                        String err = null;
+                        for (String f : new String[]{"h5bot/tsr_skilldb.lua", "h5bot/tsr_smartai.lua", "h5/tsr_agent.lua"}) {
+                            String r = g.luaNow(asset(app, f), 15000);
+                            if (r.startsWith("ERR")) { err = f + ": " + r; break; }
+                        }
+                        if (err != null) { status = "lỗi nạp agent"; g.log("⚠ " + err); Thread.sleep(3000); continue; }
+                        g.log("🤖 Đã nạp bot + AUTO thông minh (bảng skill)");
                     }
                     loaded = true;
                     cfgDirty = true;
@@ -114,6 +118,21 @@ final class H5Bot {
             while ((n = in.read(b)) > 0) o.write(b, 0, n);
             return o.toString("UTF-8");
         }
+    }
+
+    /** Nhân vật + pet kèm skill dùng được (JSON từ __tsr.units()); tự nạp agent nếu chưa có. */
+    static void units(Context c, H5Game g, H5Game.Res done) {
+        new Thread(() -> {
+            try {
+                String v = g.luaNow("return (__tsr and TSR_AI and TSR_SKILLDB) and __tsr.v or 0", 5000);
+                if (!String.valueOf(AGENT_V).equals(v) && !v.startsWith("ERR"))
+                    for (String f : new String[]{"h5bot/tsr_skilldb.lua", "h5bot/tsr_smartai.lua", "h5/tsr_agent.lua"})
+                        g.luaNow(asset(c, f), 15000);
+                done.on(g.luaNow("return __tsr.units()", 8000));
+            } catch (Exception e) {
+                done.on("ERR:" + e.getMessage());
+            }
+        }).start();
     }
 
     /** Lua trạng thái nhân vật (để xem nhanh). */

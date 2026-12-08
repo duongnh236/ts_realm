@@ -4,7 +4,7 @@
 __tsr = __tsr or {}
 local T = __tsr
 local json = rawget(_G, "json") or require("cjson")
-T.v = 3
+T.v = 4
 T.logs = T.logs or {}
 T.done = T.done or {}      -- [dungeonId] = số lượt đã xong trong phiên bot
 T.bought = T.bought or {}  -- [dungeonId] = số lượt đã mua trong phiên bot
@@ -16,6 +16,8 @@ local function L(s)
   table.insert(T.logs, tostring(s))
   if #T.logs > 80 then table.remove(T.logs, 1) end
 end
+
+T.log = L
 
 local function safe(f, ...)
   local ok, r = pcall(f, ...)
@@ -232,8 +234,12 @@ local function nextJob(c, t)
 end
 
 function T.tick(cfgJson)
-  if cfgJson and cfgJson ~= "" then T.cfg = json.decode(cfgJson) end
+  if cfgJson and cfgJson ~= "" then T.cfg = json.decode(cfgJson); T.aiDirty = true end
   local c = T.cfg or {}
+  if T.aiDirty and rawget(_G, "TSR_AI") and FightField and MachineBox then
+    T.aiDirty = false
+    pcall(T.applyAI, c.ai or {})
+  end
   local t = now()
   local out = { v = T.v }
   local ok, err = pcall(function()
@@ -297,6 +303,70 @@ function T.tick(cfgJson)
   out.done = {}
   for k, v in pairs(T.done) do out.done[tostring(k)] = v end
   return json.encode(out)
+end
+
+-- -------------------------------------------------------------- AUTO thông minh (tsr_smartai.lua)
+function T.applyAI(a)
+  local AI = TSR_AI
+  AI.install()
+  local cf = AI.config
+  cf.enabled = a.mode == "auto" or a.mode == "manual"
+  cf.mode = a.mode == "manual" and "manual" or "auto"
+  for _, k in ipairs({"revive", "cleanse", "dispel", "buffs", "control"}) do
+    if a[k] ~= nil then cf[k] = a[k] and true or false end
+  end
+  if a.heal_hp then cf.heal_hp = a.heal_hp end
+  if a.heal_main_hp then cf.heal_main_hp = a.heal_main_hp end
+  if a.aoe_min then cf.aoe_min = a.aoe_min end
+  cf.manual = a.manual or {}
+  if a.fightLog then cf.log = function(m) L("⚔ " .. m) end else cf.log = nil end
+  L("🧠 Đánh trận: " .. (not cf.enabled and "tự đánh của game" or cf.mode == "manual" and "skill chọn sẵn" or "AUTO thông minh"))
+end
+
+local function skillList(role, ids)
+  local out, seen = {}, {}
+  for _, id in ipairs(ids) do
+    if id and id > 0 and not seen[id] then
+      seen[id] = true
+      local s = TSR_SKILLDB and TSR_SKILLDB[id]
+      local ok, lv = pcall(role.GetSkillLv, role, id)
+      if s and ok and lv and lv > 0 then
+        local tags = {}
+        if s.atk then table.insert(tags, (s.n or 1) >= 3 and "aoe" or "single") end
+        if s.hcc or s.scc then table.insert(tags, "cc") end
+        if s.heal then table.insert(tags, "heal") end
+        if s.buff or s.shield then table.insert(tags, "buff") end
+        if #tags > 0 then
+          table.insert(out, { id = id, name = s.name, lv = lv, sp = s.sp, n = s.n, icon = s.icon and true or false,
+            tags = table.concat(tags, ",") })
+        end
+      end
+    end
+  end
+  return out
+end
+
+-- nhân vật + pet đang theo, kèm skill dùng được trong trận (để chọn skill)
+function T.units()
+  local res = { units = {} }
+  if not (Network.loginFinished and Role.player ~= nil) then res.err = "chưa vào game"; return json.encode(res) end
+  if not rawget(_G, "TSR_SKILLDB") then res.err = "chưa nạp bảng skill"; return json.encode(res) end
+  local p = Role.player
+  local ids = {}
+  for id, _ in pairs(p.data and p.data.skills or {}) do table.insert(ids, id) end
+  table.sort(ids)
+  table.insert(res.units, { key = "main", name = p.name .. " (nhân vật)", skills = skillList(p, ids) })
+  for _, n in pairs(Role.GetFollowNpcs(Role.playerId)) do
+    local nd = npcDatas[n.npcId]
+    local list = {}
+    if nd then
+      for k = 1, (Role.maxNpcSkill or 3) do table.insert(list, nd.skills and nd.skills[k]) end
+      table.insert(list, nd.specialSkill)
+      table.insert(list, nd.upgradeSkill)
+    end
+    table.insert(res.units, { key = tostring(n.npcId), name = n.name, skills = skillList(n, list) })
+  end
+  return json.encode(res)
 end
 
 function T.reset()
