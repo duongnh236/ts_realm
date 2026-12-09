@@ -72,6 +72,12 @@ def _busy_other(tab):
             return "Hồn"
     except Exception:
         pass
+    try:
+        from . import boss_api
+        if boss_api.busy(tab):
+            return "Boss / Ải truyền thuyết"
+    except Exception:
+        pass
     return None
 
 

@@ -18,6 +18,7 @@ Java gọi các hàm cấp module, mọi giá trị trả về là chuỗi JSON 
     soul_load/soul_bag/soul_start/...  -> Hồn TS Legend: túi hồn, ghép, khoá (realm/soul_api.py)
     pb_start/pb_status/pb_stop/pb_list -> phó bản đơn TS Legend: quét/đánh + mua lượt (realm/pb_api.py)
     ltk_start/ltk_status/ltk_stop/ltk_go/ltk_tabs -> 2K TS Legend: tập trung đội + leo tháp (realm/ltk_api.py)
+    boss_start/boss_status/boss_stop -> Boss + Ải truyền thuyết TS Legend (realm/boss_api.py)
 Chạy được cả trên máy tính (test) nếu đã ``bootstrap.prepare``.
 """
 from __future__ import annotations
@@ -643,6 +644,7 @@ from .soul_api import (soul_bag, soul_catalog, soul_draw, soul_export, soul_impo
                        soul_logout, soul_protect, soul_start, soul_status, soul_stop)  # (tab Hồn TS Legend)
 from .pb_api import pb_list, pb_start, pb_status, pb_stop  # noqa: E402,F401  (tab PB đơn TS Legend)
 from .ltk_api import ltk_go, ltk_start, ltk_status, ltk_stop, ltk_tabs  # noqa: E402,F401  (tab 2K TS Legend)
+from .boss_api import boss_start, boss_status, boss_stop  # noqa: E402,F401  (tab Boss / Ải TS Legend)
 
 
 def busy_count():

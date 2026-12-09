@@ -1,0 +1,142 @@
+"""Cầu nối app cho Boss / Ải truyền thuyết TS Legend (realm/legend_boss.py), dùng chung kết nối TS Legend của tab.
+
+    boss_start(tab, user, pw, opts) -> {"ok"}  opts: {mode: "boss"|"legend", max_losses: n (0 = không giới hạn),
+                                                     smart: bool (AUTO thông minh, mặc định bật)}
+    boss_stop(tab)                  -> {"ok"}
+    boss_status(tab, since)         -> {"running", "next", "lines", "boss": {mode, title, state, fights, wins, losses,
+                                        max_losses, left, stages: [...], items: [...], ai, in_battle}}
+"""
+from __future__ import annotations
+
+import json
+import threading
+import time
+
+from . import legend_boss as B
+from . import legend_session as sess
+
+_RUNS = {}
+_LOCK = threading.Lock()
+MAX_LINES = 400
+
+
+class _Run:
+    def __init__(self):
+        self.lines, self.base = [], 0
+        self.running = False
+        self.stop = threading.Event()
+        self.st = {}
+        self.error = ""
+
+    def add(self, msg):
+        with _LOCK:
+            self.lines.append(time.strftime("%H:%M:%S ") + str(msg))
+            if len(self.lines) > MAX_LINES:
+                drop = len(self.lines) - MAX_LINES
+                del self.lines[:drop]
+                self.base += drop
+
+
+def _j(o):
+    return json.dumps(o, ensure_ascii=False)
+
+
+def busy(tab):
+    r = _RUNS.get(str(tab))
+    return r is not None and r.running
+
+
+def _busy_other(tab):
+    try:
+        from . import ltk_api
+        if ltk_api.busy(tab):
+            return "2K"
+        return ltk_api._busy_other(tab)
+    except Exception:
+        return None
+
+
+def boss_start(tab, user, pw, opts_json="{}"):
+    tab = str(tab)
+    if busy(tab):
+        return _j({"ok": False, "error": "đang chạy rồi"})
+    other = _busy_other(tab)
+    if other:
+        return _j({"ok": False, "error": "tab đang chạy %s — dừng trước" % other})
+    if sess.alive(tab) is None and not (user and pw):
+        return _j({"ok": False, "error": "nhập tài khoản + mật khẩu TS Legend"})
+    try:
+        o = json.loads(opts_json or "{}")
+    except ValueError:
+        o = {}
+    mode = "legend" if str(o.get("mode")) == "legend" else "boss"
+    try:
+        max_losses = max(0, int(str(o.get("max_losses", 3)).strip() or 0))
+    except ValueError:
+        max_losses = 3
+    smart = o.get("smart", True) is not False
+    r = _Run()
+    r.running = True
+    r.st = {"mode": mode, "title": B.MODES[mode]["name"], "state": "Đang kết nối", "fights": 0, "wins": 0,
+            "losses": 0, "max_losses": max_losses, "stages": {}, "items": []}
+    _RUNS[tab] = r
+
+    def work():
+        try:
+            c = sess.alive(tab)
+            if c is None:
+                c = sess.connect(tab, user, pw, log=r.add)
+            r.add("%s %s · %s · thua tối đa %s" % (B.MODES[mode]["icon"], B.MODES[mode]["name"],
+                                                  "AUTO thông minh" if smart else "đánh thường",
+                                                  max_losses or "∞"))
+            B.run(c, mode=mode, max_losses=max_losses, smart=smart, log=r.add, should_stop=r.stop.is_set,
+                  state=r.st)
+        except Exception as e:
+            r.error = str(e)
+            r.add("Lỗi: %s" % e)
+            r.st["state"] = "Lỗi: %s" % e
+        finally:
+            r.running = False
+
+    threading.Thread(target=work, name="boss-%s" % tab, daemon=True).start()
+    return _j({"ok": True})
+
+
+def boss_stop(tab):
+    r = _RUNS.get(str(tab))
+    if r:
+        r.stop.set()
+        r.add("Đang dừng (đang trong trận thì đánh xong trận rồi dừng)…")
+    return _j({"ok": True})
+
+
+def boss_status(tab, since=0):
+    tab = str(tab)
+    r = _RUNS.get(tab)
+    c = sess.get(tab)
+    alive = c is not None and c.alive
+    if r is None:
+        return _j({"running": False, "next": 0, "lines": [], "connected": alive, "boss": None})
+    since = int(since or 0)
+    with _LOCK:
+        lines = r.lines[max(0, since - r.base):]
+        nxt = r.base + len(r.lines)
+    st = {k: v for k, v in dict(r.st).items() if not k.startswith("_")}
+    stages = []
+    for did, row in sorted((st.get("stages") or {}).items()):
+        row = dict(row)
+        row["id"] = did
+        row["current"] = did == st.get("current")
+        stages.append(row)
+    st["stages"] = stages
+    st["left"] = sum(1 for x in stages if x["done"] < x["max"] and not x.get("skip"))
+    rn = r.st.get("_runner")
+    f = getattr(rn, "fighter", None) if rn is not None else None
+    if f is not None:
+        st["ai"] = list(f.lines[-6:])
+        st["in_battle"] = bool(f.battle)
+    elif rn is not None:
+        st["in_battle"] = bool(rn.d.battle)
+    if alive:
+        st["gold_now"] = getattr(c, "gold", None)
+    return _j({"running": r.running, "next": nxt, "lines": lines, "error": r.error, "connected": alive, "boss": st})

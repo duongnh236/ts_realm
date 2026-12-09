@@ -138,12 +138,12 @@ class AccountPanel extends LinearLayout {
 
     // ---------- giao diện ----------
     /** Các mục (tab con) của một tài khoản: chỉ hiện một mục, khỏi phải kéo dài. */
-    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👻 Hồn", "👤 Tài khoản", "🏰 Phó bản", "🗼 2K"};
+    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👻 Hồn", "👤 Tài khoản", "🏰 Phó bản", "🗼 2K", "👹 Boss · Ải"};
     private static final int SEC_RUN = 0, SEC_2K = 1, SEC_LO = 2, SEC_FIGHT = 3, SEC_CB = 4, SEC_STAGE = 5, SEC_LOHK = 6,
-            SEC_SOUL = 7, SEC_ACC = 8, SEC_PB = 9, SEC_LTK = 10;
+            SEC_SOUL = 7, SEC_ACC = 8, SEC_PB = 9, SEC_LTK = 10, SEC_BOSS = 11;
 
-    /** Mục chỉ có ở TS Legend (Lật ô, Hồn, Phó bản, 2K). */
-    private static boolean legendOnly(int idx) { return idx == SEC_LOHK || idx == SEC_SOUL || idx == SEC_PB || idx == SEC_LTK; }
+    /** Mục chỉ có ở TS Legend (Lật ô, Hồn, Phó bản, 2K, Boss · Ải). */
+    private static boolean legendOnly(int idx) { return idx == SEC_LOHK || idx == SEC_SOUL || idx == SEC_PB || idx == SEC_LTK || idx == SEC_BOSS; }
     private final LinearLayout[] secViews = new LinearLayout[SECTIONS.length];
     private final TextView[] secChips = new TextView[SECTIONS.length];
     private int curSec = -1;
@@ -193,6 +193,7 @@ class AccountPanel extends LinearLayout {
         if (idx == SEC_SOUL) pollSoul();
         if (idx == SEC_PB) pollPb();
         if (idx == SEC_LTK) pollLtk();
+        if (idx == SEC_BOSS) pollBoss();
     }
 
     /** Chỉ hỏi dữ liệu trận khi tab Sân đấu đang hiện. */
@@ -291,6 +292,7 @@ class AccountPanel extends LinearLayout {
             secChips[SEC_SOUL].setVisibility(GONE);
             secChips[SEC_PB].setVisibility(GONE);
             secChips[SEC_LTK].setVisibility(GONE);
+            secChips[SEC_BOSS].setVisibility(GONE);
         }
 
         bodyScroll = new ScrollView(c);
@@ -304,7 +306,7 @@ class AccountPanel extends LinearLayout {
                 secLo = section(c, body, SEC_LO), secFight = section(c, body, SEC_FIGHT),
                 secCb = section(c, body, SEC_CB), secStage = section(c, body, SEC_STAGE), secAcc = section(c, body, SEC_ACC);
         LinearLayout secLohk = section(c, body, SEC_LOHK), secSoul = section(c, body, SEC_SOUL), secPb = section(c, body, SEC_PB),
-                secLtk = section(c, body, SEC_LTK);
+                secLtk = section(c, body, SEC_LTK), secBoss = section(c, body, SEC_BOSS);
 
         // đăng nhập
         loginCard = Ui.card(c, "Tài khoản");
@@ -518,6 +520,7 @@ class AccountPanel extends LinearLayout {
         buildSoul(c, secSoul);
         buildPb(c, secPb);
         buildLtk(c, secLtk);
+        buildBoss(c, secBoss);
         showLoadout(Math.max(0, Math.min(3, prefs.getInt("lo_tab", 2))));
         showSection(legend ? prefs.getInt("section", SEC_LOHK) : SEC_ACC);
         if (legend) setLegendIn(false);
@@ -671,6 +674,7 @@ class AccountPanel extends LinearLayout {
         if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
         if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
+        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 👹 Boss · Ải trước"); return; }
         prefs.edit().putBoolean("lk_auto", lkAuto.isChecked()).putString("lk_auto_gold", lkAutoGold.getText().toString())
                 .putString("lk_target", lkTarget.getText().toString())
                 .putString("lk_gold", lkGold.getText().toString()).putString("lk_xu", lkXu.getText().toString())
@@ -1046,6 +1050,7 @@ class AccountPanel extends LinearLayout {
         if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
         if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
+        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 👹 Boss · Ải trước"); return; }
         if (!pbSolo.isChecked() && !pbTeam.isChecked()) { toast("Chọn PB đơn hoặc PB đội"); return; }
         prefs.edit().putBoolean("pb_solo", pbSolo.isChecked()).putBoolean("pb_team", pbTeam.isChecked())
                 .putBoolean("pb_sweep", pbSweep.isChecked()).putBoolean("pb_buy", pbBuy.isChecked())
@@ -1250,6 +1255,248 @@ class AccountPanel extends LinearLayout {
         refreshLtk();
     }
 
+    // ---------- Boss + Ải truyền thuyết TS Legend (realm/boss_api.py, dùng chung kết nối TS Legend) ----------
+    private android.widget.RadioButton bossModeBoss, bossModeLegend;
+    private CheckBox bossSmart;
+    private EditText bossMaxLoss;
+    private Button bossGo, bossStop;
+    private TextView bossTitle, bossStats, bossLine, bossItems, bossAi, bossLog;
+    private LinearLayout bossStages;
+    private android.widget.ProgressBar bossBar;
+    private boolean bossRunning, bossPolling;
+    private int bossNext;
+    private final java.util.ArrayDeque<String> bossLines = new java.util.ArrayDeque<>();
+
+    private void buildBoss(Context c, LinearLayout sec) {
+        LinearLayout card = Ui.card(c, "👹 Boss · 🏯 Ải truyền thuyết · TS Legend");
+        card.addView(Ui.text(c, "Mở bảng như trong game, đánh lần lượt từng Boss (6 con) hoặc từng Ải (5 ải) còn lượt hôm nay. "
+                + "Thắng thì xong mã đó, thua không mất lượt nên vòng sau đánh lại. Thua đủ số lần cài bên dưới thì dừng. "
+                + "Dùng chung kết nối với Lật ô / Hồn / Phó bản / 2K (chạy cái này thì các mục đó phải dừng).", 12, Ui.DIM));
+        card.addView(label(c, "Chế độ"));
+        android.widget.RadioGroup mg = new android.widget.RadioGroup(c);
+        bossModeBoss = radio(c, mg, "👹 Đánh Boss (Boss 1 → 6)");
+        bossModeLegend = radio(c, mg, "🏯 Ải truyền thuyết (Ải 1 → 5)");
+        ("legend".equals(prefs.getString("boss_mode", "boss")) ? bossModeLegend : bossModeBoss).setChecked(true);
+        card.addView(mg);
+        bossSmart = Ui.check(c, "🧠 AUTO thông minh (skill vũ khí / hồn, khống chế, hồi máu, hồi sinh…; tắt thì đánh thường)",
+                prefs.getBoolean("boss_smart", true));
+        card.addView(bossSmart);
+        bossMaxLoss = Ui.number(c, "3", prefs.getString("boss_max_loss", "3"));
+        LinearLayout fr = Ui.row(c);
+        fr.addView(label(c, "Số lần thua tối đa (0 = không giới hạn)"), new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(Ui.dp(c, 72), -2);
+        flp.leftMargin = Ui.dp(c, 8);
+        fr.addView(bossMaxLoss, flp);
+        card.addView(fr);
+        LinearLayout r = Ui.row(c);
+        r.setPadding(0, Ui.dp(c, 8), 0, 0);
+        bossGo = Ui.button(c, "⚔  Bắt đầu", Ui.OK);
+        bossStop = Ui.button(c, "■  Dừng", Ui.BAD);
+        bossGo.setOnClickListener(v -> onBossStart());
+        bossStop.setOnClickListener(v -> Py.call(x -> pollBoss(), "boss_stop", tab));
+        r.addView(bossGo);
+        r.addView(bossStop);
+        card.addView(r);
+        int gap = Ui.dp(c, 6);
+        // --- thẻ trạng thái
+        LinearLayout box = new LinearLayout(c);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(Ui.round(c, Ui.FIELD, 12));
+        box.setPadding(gap * 2, gap * 2, gap * 2, gap * 2);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
+        blp.topMargin = gap * 2;
+        card.addView(box, blp);
+        bossTitle = Ui.text(c, "👹 Chưa chạy", 18, Ui.TEXT);
+        bossTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        box.addView(bossTitle);
+        bossBar = new android.widget.ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal);
+        bossBar.setMax(6);
+        bossBar.setProgress(0);
+        bossBar.setProgressTintList(android.content.res.ColorStateList.valueOf(Ui.OK));
+        bossBar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Ui.LINE));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, Ui.dp(c, 10));
+        plp.topMargin = gap;
+        plp.bottomMargin = gap;
+        box.addView(bossBar, plp);
+        bossStats = Ui.text(c, "", 13, Ui.DIM);
+        box.addView(bossStats);
+        bossLine = Ui.text(c, "", 14, Ui.TEXT);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
+        slp.topMargin = gap;
+        box.addView(bossLine, slp);
+        card.addView(label(c, "🎯 Từng mã"));
+        bossStages = new LinearLayout(c);
+        bossStages.setOrientation(LinearLayout.VERTICAL);
+        card.addView(bossStages);
+        card.addView(label(c, "🎁 Đồ nhận được (trong túi)"));
+        bossItems = Ui.text(c, "", 13, 0xFFFFC857);
+        card.addView(label(c, "🧠 Trận đánh"));
+        bossAi = Ui.text(c, "", 12, Ui.TEXT);
+        for (TextView t : new TextView[]{bossItems, bossAi}) {
+            t.setBackground(Ui.round(c, Ui.FIELD, 10));
+            t.setPadding(gap * 2, gap, gap, gap);
+            t.setLineSpacing(0, 1.15f);
+        }
+        card.addView(bossItems, card.getChildCount() - 1);
+        card.addView(bossAi);
+        card.addView(label(c, "📜 Nhật ký (100 dòng mới nhất ở trên)"));
+        bossLog = Ui.text(c, "", 12, Ui.TEXT);
+        bossLog.setTypeface(Typeface.MONOSPACE);
+        bossLog.setTextIsSelectable(true);
+        bossLog.setLineSpacing(0, 1.1f);
+        bossLog.setBackground(Ui.round(c, 0xFF181B21, 10));
+        bossLog.setPadding(gap * 2, gap, gap, gap);
+        card.addView(bossLog);
+        sec.addView(card);
+        applyBoss(null);
+        refreshBoss();
+    }
+
+    private void onBossStart() {
+        String u = lkUser.getText().toString().trim();
+        String pw = lkPass.getText().toString();
+        if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
+        if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
+        if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
+        if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
+        if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
+        String mode = bossModeLegend.isChecked() ? "legend" : "boss";
+        prefs.edit().putString("boss_mode", mode).putBoolean("boss_smart", bossSmart.isChecked())
+                .putString("boss_max_loss", bossMaxLoss.getText().toString().trim()).apply();
+        JSONObject o = new JSONObject();
+        try {
+            o.put("mode", mode).put("smart", bossSmart.isChecked()).put("max_losses", bossMaxLoss.getText().toString().trim());
+        } catch (Exception ignored) {}
+        bossLines.clear();
+        bossNext = 0;
+        bossLog.setText("");
+        bossRunning = true;
+        refreshBoss();
+        Py.call(x -> { if (!x.optBoolean("ok")) { bossRunning = false; toast(x.optString("error")); refreshBoss(); } pollBoss(); },
+                "boss_start", tab, u, pw, o.toString());
+    }
+
+    private void pollBoss() {
+        if (bossPolling || bossLog == null) return;
+        bossPolling = true;
+        Py.call(x -> {
+            bossPolling = false;
+            JSONArray ls = x.optJSONArray("lines");
+            if (ls != null) for (int i = 0; i < ls.length(); i++) {
+                bossLines.addLast(ls.optString(i));
+                while (bossLines.size() > LTK_LOG_MAX) bossLines.removeFirst();
+            }
+            bossNext = x.optInt("next", bossNext);
+            bossRunning = x.optBoolean("running");
+            if (ls != null && ls.length() > 0) {
+                android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
+                java.util.Iterator<String> it = bossLines.descendingIterator();
+                while (it.hasNext()) {
+                    ltkAppend(sb, it.next().replace("  🧠 ", ""));
+                    if (it.hasNext()) sb.append('\n');
+                }
+                bossLog.setText(sb);
+            }
+            applyBoss(x.optJSONObject("boss"));
+            refreshBoss();
+            if (legend && bossRunning && !lgIn) setLegendIn(true);
+        }, "boss_status", tab, bossNext);
+    }
+
+    private void applyBoss(JSONObject b) {
+        if (bossTitle == null) return;
+        Context c = getContext();
+        if (b == null) {
+            bossTitle.setText(bossRunning ? "👹 Đang chuẩn bị…" : "👹 Chưa chạy");
+            bossStats.setText("Chọn chế độ rồi bấm Bắt đầu.");
+            bossLine.setText("");
+            bossItems.setText("Chưa có");
+            bossAi.setText("—");
+            bossStages.removeAllViews();
+            bossBar.setProgress(0);
+            return;
+        }
+        boolean legendMode = "legend".equals(b.optString("mode"));
+        String icon = legendMode ? "🏯 " : "👹 ";
+        JSONArray stages = b.optJSONArray("stages");
+        int total = stages == null ? 0 : stages.length(), cleared = 0;
+        if (stages != null) for (int i = 0; i < stages.length(); i++) {
+            JSONObject s = stages.optJSONObject(i);
+            if (s != null && s.optInt("done") >= s.optInt("max", 1)) cleared++;
+        }
+        bossTitle.setText(icon + b.optString("title") + "  " + cleared + "/" + total);
+        bossBar.setMax(Math.max(1, total));
+        bossBar.setProgress(cleared);
+        int ml = b.optInt("max_losses");
+        bossStats.setText("⚔ " + b.optInt("fights") + " trận  ·  ✅ thắng " + b.optInt("wins") + "  ·  💀 thua "
+                + b.optInt("losses") + "/" + (ml > 0 ? String.valueOf(ml) : "∞") + "  ·  🎟 còn lượt " + b.optInt("left"));
+        String state = b.optString("state");
+        if (b.optBoolean("in_battle")) state = "⚔ " + state;
+        bossLine.setText(state);
+        bossLine.setTextColor(state.contains("XONG") ? Ui.OK : state.startsWith("dừng") || state.startsWith("lỗi")
+                || state.startsWith("Lỗi") || state.contains("mất kết nối") ? Ui.BAD : Ui.TEXT);
+        // từng mã: tên + chip trạng thái
+        bossStages.removeAllViews();
+        if (stages != null) for (int i = 0; i < stages.length(); i++) {
+            JSONObject s = stages.optJSONObject(i);
+            if (s == null) continue;
+            LinearLayout row = Ui.row(c);
+            row.setPadding(0, Ui.dp(c, 3), 0, Ui.dp(c, 3));
+            TextView nm = Ui.text(c, (s.optBoolean("current") ? "▶ " : "") + s.optString("name"), 14,
+                    s.optBoolean("current") ? Ui.ACCENT : Ui.TEXT);
+            nm.setTypeface(Typeface.DEFAULT_BOLD);
+            row.addView(nm, new LinearLayout.LayoutParams(Ui.dp(c, 84), -2));
+            String chip;
+            int col;
+            if (s.optInt("wins") > 0) { chip = "✅ đã thắng"; col = Ui.OK; }
+            else if (s.optInt("done") >= s.optInt("max", 1)) { chip = "✔ đã qua hôm nay"; col = Ui.DIM; }
+            else if (s.optBoolean("skip")) { chip = "⏭ " + s.optString("note"); col = Ui.WARN; }
+            else if (s.optBoolean("current")) { chip = "⚔ đang đánh"; col = Ui.ACCENT; }
+            else { chip = "🎟 còn lượt"; col = 0xFF8FC1FF; }
+            row.addView(ltkChip(c, chip, col));
+            if (s.optInt("losses") > 0) {
+                TextView l = ltkChip(c, "💀 thua " + s.optInt("losses"), Ui.BAD);
+                LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(-2, -2);
+                llp.leftMargin = Ui.dp(c, 6);
+                row.addView(l, llp);
+            }
+            bossStages.addView(row);
+        }
+        // đồ nhận được + số đang có trong túi
+        JSONArray it = b.optJSONArray("items");
+        if (it == null || it.length() == 0) bossItems.setText("Chưa có");
+        else {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < it.length(); i++) {
+                JSONObject o = it.optJSONObject(i);
+                if (o == null) continue;
+                if (sb.length() > 0) sb.append('\n');
+                sb.append("• ").append(o.optString("name")).append("  +").append(String.format(VI, "%,d", o.optLong("got")));
+                if (o.optLong("bag") > 0) sb.append("   (túi: ").append(String.format(VI, "%,d", o.optLong("bag"))).append(')');
+            }
+            bossItems.setText(sb.toString());
+        }
+        JSONArray ai = b.optJSONArray("ai");
+        if (ai == null || ai.length() == 0) bossAi.setText("—");
+        else {
+            android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
+            for (int i = ai.length() - 1; i >= 0; i--) {
+                ltkAppend(sb, ai.optString(i));
+                if (i > 0) sb.append('\n');
+            }
+            bossAi.setText(sb);
+        }
+    }
+
+    private void refreshBoss() {
+        if (bossGo == null) return;
+        bossGo.setEnabled(!bossRunning);
+        bossGo.setAlpha(bossRunning ? 0.4f : 1f);
+        bossStop.setEnabled(bossRunning);
+        bossStop.setAlpha(bossRunning ? 1f : 0.4f);
+        for (View v : new View[]{bossModeBoss, bossModeLegend, bossSmart, bossMaxLoss}) v.setEnabled(!bossRunning);
+    }
+
     // ---- tô màu nhật ký 2K
     private static final java.util.regex.Pattern LTK_ACT = java.util.regex.Pattern.compile(
             "\\[L(\\d+)\\] (.+?) -> (.+?) \\(([^)]*)\\) @(\\(\\d+, ?\\d+\\))");
@@ -1346,6 +1593,8 @@ class AccountPanel extends LinearLayout {
             col = Ui.BAD;
         } else if (rest.matches(".*Tầng \\d+/\\d+.*— \\d+ trận.*")) {
             col = Ui.ACCENT; bold = true;
+        } else if (rest.contains("🎁")) {
+            col = 0xFFFFC857; bold = true;
         } else if (rest.contains("⚠") || rest.contains("chưa ")) {
             col = Ui.WARN;
         } else if (rest.contains("mời") || rest.contains("đội")) {
@@ -1395,6 +1644,7 @@ class AccountPanel extends LinearLayout {
         if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
         if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
         if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
+        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 👹 Boss · Ải trước"); return; }
         SharedPreferences.Editor ed = prefs.edit();
         for (int i = 0; i < ltkNames.length; i++) ed.putString("ltk_name" + i, ltkNames[i].getText().toString().trim());
         ed.putBoolean("ltk_bots", ltkBots.isChecked()).putBoolean("ltk_auto", ltkAuto.isChecked())
@@ -2056,6 +2306,7 @@ class AccountPanel extends LinearLayout {
         if (lkRunning) { toast("Đang lật ô bằng tài khoản này — dừng Lật ô trước"); return; }
         if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
+        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 👹 Boss · Ải trước"); return; }
         hnLoading = true;
         hnLoaded = false;
         refreshSoul();
@@ -2070,6 +2321,7 @@ class AccountPanel extends LinearLayout {
         if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
         if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
+        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 👹 Boss · Ải trước"); return; }
         saveSoulOpts();
         hnRunning = true;
         hnRounds = -1;
@@ -2196,6 +2448,7 @@ class AccountPanel extends LinearLayout {
         if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
         if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
+        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 👹 Boss · Ải trước"); return; }
         if (hnRunning) { toast("Đang ghép / rút — dừng trước"); return; }
         if (!hnAlive) { toast("Chưa kết nối — bấm ⟳ Tải lại túi hồn trước"); return; }
         prefs.edit().putString("hn_times", hnTimes.getText().toString()).apply();
@@ -3442,6 +3695,7 @@ class AccountPanel extends LinearLayout {
             if (hnRunning || hnLoading || hnAlive || lgLogging || curSec == SEC_SOUL) pollSoul();
             if (pbRunning || curSec == SEC_PB) pollPb();
             if (ltkRunning || curSec == SEC_LTK) pollLtk();
+            if (bossRunning || curSec == SEC_BOSS) pollBoss();
             return;
         }
         if (lkRunning || curSec == SEC_LOHK) pollLohk();
