@@ -164,11 +164,11 @@ COIN_GOLD, COIN_RAINBOW = 65345, 65346          # vật phẩm Xu Linh Hồn / X
 CUR_OF = {"gold": 10, "rainbow": 11}
 ITEM_OF = {"gold": COIN_GOLD, "rainbow": COIN_RAINBOW}
 COIN_NAMES = {"gold": "Xu vàng (Xu Linh Hồn)", "rainbow": "Xu 7 màu (Xu Linh Hồn Huyễn Sắc)"}
-# (loại xu, số lần) -> (vị trí trong trang shop, sellId, giá). Xu vàng x10 lấy từ capture; x1 và xu 7 màu
-# suy từ bảng shop (GS_C: 32992/32993 tiền tệ 10, 34167/34168 tiền tệ 11) — chưa thấy trong capture.
+# (loại xu, số lần) -> (vị trí trong trang shop, sellId, giá). Xu vàng x1/x10 và 7 màu x1 khớp capture;
+# 7 màu x10 (34168) suy từ bảng shop GS_C theo cùng mẫu. Xu 7 màu chỉ nằm ở tiền tệ 11, không có trong túi.
 GACHA = {("gold", 1): (1, 32992, 1), ("gold", 10): (2, 32993, 10),
          ("rainbow", 1): (3, 34167, 1), ("rainbow", 10): (4, 34168, 10)}
-GACHA_VERIFIED = {("gold", 10)}
+GACHA_VERIFIED = {("gold", 1), ("gold", 10), ("rainbow", 1)}   # capture 09/12 14:02 + 14:33; 7 màu x10 suy theo mẫu xu vàng
 MALL_ERRORS = {1: "server bận, thử lại sau", 2: "shop đang bảo trì", 3: "dữ liệu shop không khớp", 4: "hàng giới hạn đã hết",
                5: "túi không đủ chỗ", 6: "đang trong trận, không mua được", 7: "đã hết lượt mua", 8: "sai loại xu",
                9: "thiếu dấu gói thưởng", 10: "món này đang đóng", 11: "dấu mua không khớp", 12: "ngoài giờ bán"}

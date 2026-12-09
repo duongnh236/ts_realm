@@ -32,7 +32,11 @@ def bag_pkt(coins):
 class Parse(unittest.TestCase):
     def test_buy_body_matches_capture(self):
         self.assertEqual(S.gacha_body("gold", 10), REAL_BUY)
+        # rút 1 lần xu vàng / 1 lần xu 7 màu: đúng byte trong capture 09/12 14:33 và 14:34
         self.assertEqual(S.gacha_body("gold", 1), bytes.fromhex("05010101e0800100010000"))
+        self.assertEqual(S.gacha_body("rainbow", 1), bytes.fromhex("05010103778501000100" "00"))
+        self.assertEqual(S.gacha_body("rainbow", 10), bytes.fromhex("05" "010104" "7885" "0a00" "0100" "00"))
+        self.assertIn(("rainbow", 1), S.GACHA_VERIFIED)
 
     def test_draw_currency_mall(self):
         d = S.parse_draw(raw(0x17, 0x96, REAL_DRAW))
