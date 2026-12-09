@@ -20,6 +20,9 @@ sys.path.insert(0, ROOT)
 from realm import combat_rules as cr  # noqa: E402
 from realm import features  # noqa: E402
 from realm import status_logic as sl  # noqa: E402
+from realm import realm_login as _rl  # noqa: E402
+
+_rl._version_cache["v"] = _rl.REALM_VERSION   # test không gọi CDN
 
 CHAR, PET = 3, 2
 
@@ -1480,12 +1483,30 @@ class RealmLoginPacketTest(unittest.TestCase):
 
     def test_packet_layout(self):
         from realm.realm_login import build_realm_auth_packet
-        x = bytes(b ^ 0xAD for b in build_realm_auth_packet("acc", "pw12", 1))
+        x = bytes(b ^ 0xAD for b in build_realm_auth_packet("acc", "pw12", 1, version=0x2971))
         self.assertEqual(x[:2], b"\xc0\x91")
         self.assertEqual(int.from_bytes(x[2:4], "little"), len(x))
         self.assertEqual(x[6], 0x01)
         self.assertEqual(x[7:20].hex(), "0000712901000000000001" + "0000")
         self.assertEqual(x[20:], b"\x03nil\x03acc\x04pw12\x0a\x00")
+
+    def test_version_after_0912_patch(self):
+        """09/12: server đá client < 1.9.0 sau ~88s (mã 0x11). Mặc định gửi 0x2A94, đọc thêm ExeVer trên CDN."""
+        from realm import realm_login as R
+        self.assertEqual(R.version_code("1.7"), 0x29CC)
+        self.assertEqual(R.version_code("1.9.0"), 0x2A94)
+        self.assertEqual(R.version_code("0x2a94"), 0x2A94)
+        cdn = (b'\xef\xbb\xbf[\r\n  {"ExeVer":"1.5","DataVer":"2.0.40.1"},\r\n  {"ExeVer":"1.9","DataVer":"2.0.40.1"},'
+               b'\r\n  {"ExeVer":"1.10","DataVer":"2.0.41.1"}\r\n]')
+        self.assertEqual(R.cdn_version(cdn), 11000)
+        old = dict(R._version_cache)
+        self.addCleanup(lambda: (R._version_cache.clear(), R._version_cache.update(old)))
+        R._version_cache.clear()
+        self.assertEqual(R.current_version(fetch=lambda: b"not json"), 0x2A94)   # CDN hỏng -> mặc định
+        R._version_cache.clear()
+        self.assertEqual(R.current_version(fetch=lambda: cdn), 11000)
+        x = bytes(b ^ 0xAD for b in R.build_realm_auth_packet("a", "b", 1))
+        self.assertEqual(int.from_bytes(x[9:11], "little"), 11000)
 
     def test_install_patches_client(self):
         import types

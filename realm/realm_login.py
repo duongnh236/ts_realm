@@ -18,12 +18,59 @@ Cả gói XOR 0xAD như ts_bot. Server trả S:001-002 (tài khoản + mã serve
 """
 from __future__ import annotations
 
+import json
+import os
 import struct
+import threading
 
 REALM_SERVERS = {
     "ts_realm": {"label": "TS Realm", "ip": "136.85.11.211", "id": 1},
 }
-REALM_VERSION = 0x2971
+# 版本編號 = major*10000 + minor*100 + patch (game v1.7.0 gửi 0x29CC = 10700). Từ 09/12 server đá client cũ
+# đúng ~88s sau đăng nhập (S:001-002 mã 0x11 "sai phiên bản" + S:000-000 mã 4); 0x2971/0x29CC đều bị đá,
+# 1.9.0 = 0x2A94 thì đứng được (thử từ Mac 09/12 15:15). Lúc đăng nhập đọc thêm ExeVer mới nhất trên CDN của
+# game để khỏi phải sửa tay lần sau; đổi tay bằng biến môi trường TSR_VERSION (vd "1.9.0" hoặc "0x2a94").
+REALM_VERSION = 0x2A94
+VERSION_URL = "https://cdn.tsrealm.net/tsn/ResourcePath_ANDROID.dat"
+_version_cache = {}
+_version_lock = threading.Lock()
+
+
+def version_code(text: str) -> int:
+    """'1.9' / '1.9.0' -> 10900; '0x2a94' -> 0x2A94."""
+    text = str(text).strip()
+    if text.lower().startswith("0x"):
+        return int(text, 16)
+    parts = [int(x) for x in text.split(".")[:3]] + [0, 0]
+    return parts[0] * 10000 + parts[1] * 100 + parts[2]
+
+
+def cdn_version(data: bytes) -> int:
+    """ExeVer lớn nhất trong ResourcePath_ANDROID.dat ([{"ExeVer":"1.9","DataVer":"2.0.40.1"}, ...])."""
+    rows = json.loads(data.decode("utf-8-sig"))
+    return max(version_code(r["ExeVer"]) for r in rows if r.get("ExeVer"))
+
+
+def current_version(fetch=None) -> int:
+    """Số phiên bản gửi trong 001-000: TSR_VERSION, nếu không thì max(REALM_VERSION, ExeVer trên CDN)."""
+    env = os.environ.get("TSR_VERSION")
+    if env:
+        return version_code(env)
+    with _version_lock:
+        if "v" not in _version_cache:
+            v = REALM_VERSION
+            try:
+                if fetch is None:
+                    import urllib.request
+                    with urllib.request.urlopen(VERSION_URL, timeout=5) as r:
+                        data = r.read()
+                else:
+                    data = fetch()
+                v = max(v, cdn_version(data))
+            except Exception:
+                pass
+            _version_cache["v"] = v
+        return _version_cache["v"]
 LOGIN_KIND = 1
 OP_LOGIN = 0x01
 XOR_KEY = 0xAD
@@ -41,8 +88,10 @@ def _byte_l(text: str) -> bytes:
 
 
 def build_realm_auth_packet(account: str, password: str, server_id: int = 1,
-                            connect_code: int = 0, version: int = REALM_VERSION) -> bytes:
+                            connect_code: int = 0, version: int = None) -> bytes:
     """Gói C:001-000 đã XOR, sẵn sàng gửi."""
+    if version is None:
+        version = current_version()
     payload = (b"\x00\x00"
                + struct.pack("<HHI", version & 0xFFFF, server_id & 0xFFFF, connect_code & 0xFFFFFFFF)
                + bytes([LOGIN_KIND]) + b"\x00\x00"
