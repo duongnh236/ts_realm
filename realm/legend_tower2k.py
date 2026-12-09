@@ -37,6 +37,13 @@ ACTIVITY_2K = 1                 # ActivityInfo_C.dat: id 1 = Nhị Kiều / 搶�
 ENTER_WAIT = 25.0
 IDLE_SCALE = 1.0                # test đặt nhỏ để khỏi chờ thật (chờ hết trận / hết thoại)
 HARD_DIALOG = (3,)              # kiểu trang thoại = vào trận: thành viên không bấm tiếp
+MAX_CARRY = 4                   # Role.maxFollowNpc: tối đa 4 võ tướng mang theo
+TEAM_INVITE = {1: "đã đồng ý vào đội", 2: "từ chối lời mời", 3: "không phản hồi lời mời"}
+TEAM_MSG = {                    # S:013-013 (TextData 40142/40143/40322/30152/30153/20388/20755)
+    1: "đội bên kia đã đủ người", 2: "đội mình đã đủ người", 3: "người đó đang bận (đang trong sự kiện)",
+    4: "khác tầng tháp: tầng của bạn thấp hơn đội", 5: "khác tầng tháp: người đó ở tầng cao hơn đội",
+    6: "đội đã giải tán", 7: "mình đang trong tổ đội phó bản", 8: "người đó đang trong tổ đội phó bản",
+}
 MSG_2K = {1: "chưa tới giờ / không vào được tháp", 2: "tháp 2K đã mở", 3: "tháp 2K đã đóng"}
 
 
@@ -91,6 +98,9 @@ class LegendTower:
         self._gate_choice_pending = False
         self._realm_pet_slots = []
         self._realm_pet_count = None
+        self.cart = {}                     # ô xe ngựa -> (mã võ tướng, cấp) — S:015-010 / S:015-011
+        self.invite_notes = {}             # entity -> (giờ, lý do server báo khi mời / vào đội)
+        self._last_invited = None
         self.accept_from = set()           # i64 roleId được phép mời mình (thành viên)
         self.warps = 0
         self.act_result = None
@@ -178,6 +188,8 @@ class LegendTower:
                 self.players[ent]["pos"] = struct.unpack_from("<HH", b, 9)
         elif op == 0x0D:
             self._team(sub, b)
+        elif op == 0x01 and sub == 0x01 and len(b) >= 8:      # S:001-001 người chơi thoát game
+            self._team_remove(struct.unpack_from("<q", b)[0])
         elif op == 0x14:
             self._dialog(sub, b, pkt)
         elif op == 0x02 and sub == 0x0A:
@@ -241,13 +253,21 @@ class LegendTower:
                     if r not in self.team_order:
                         self.team_order.append(r)
         elif sub == 0x04 and len(b) >= 8:
-            rid = struct.unpack_from("<q", b)[0]
-            if self.teams.get(rid) == rid:                  # đội trưởng rời: giải tán
-                for r in [r for r, l in self.teams.items() if l == rid]:
-                    self.teams.pop(r, None)
-            else:
-                self.teams.pop(rid, None)
-            self.team_order = [r for r in self.team_order if r in self.teams]
+            self._team_remove(struct.unpack_from("<q", b)[0])
+        elif sub == 0x0A and len(b) >= 2:                   # S:013-010 kết quả lời mời: 1 đồng ý, 2 từ chối, 3 im
+            res, n = b[0], b[1]
+            name = bytes(b[2:2 + n]).decode("utf-8", "replace").strip()
+            ent = tk.find_entity(self, name) or self._last_invited
+            why = TEAM_INVITE.get(res, "kết quả mời %d" % res)
+            if ent is not None and res != 1:
+                self.invite_notes[bytes(ent)] = (time.time(), why)
+            self.log("[%s] 2K: %s %s" % (self._label, name or "?", why))
+        elif sub == 0x0D and b:                             # S:013-013 thông báo tổ đội
+            why = TEAM_MSG.get(b[0])
+            if why:
+                if self._last_invited is not None:
+                    self.invite_notes[bytes(self._last_invited)] = (time.time(), why)
+                self.log("[%s] 2K: server báo \"%s\"" % (self._label, why))
         elif sub == 0x0E and len(b) >= 8:
             lead = struct.unpack_from("<q", b)[0]
             old = self.teams.get(lead)
@@ -263,6 +283,27 @@ class LegendTower:
                 self.log("[%s] 2K: nhận lời mời vào đội của %s" % (self._label, self._realm_names.get(
                     struct.pack("<q", rid), rid)))
                 self.lc.send(0x0D, 0x08, b"\x01" + struct.pack("<q", rid))
+
+    def _team_remove(self, rid):
+        """Như Team.RemoveMember của client: đội trưởng rời = giải tán; đội chỉ còn đội trưởng = giải tán."""
+        lead = self.teams.get(rid)
+        if lead is None:
+            return
+        if lead == rid:
+            for r in [r for r, l in self.teams.items() if l == rid]:
+                self.teams.pop(r, None)
+        else:
+            self.teams.pop(rid, None)
+            if not any(l == lead and r != lead for r, l in self.teams.items()):
+                self.teams.pop(lead, None)
+        self.team_order = [r for r in self.team_order if r in self.teams]
+
+    def invite_note(self, ent):
+        """Lý do server vừa báo cho lần mời ``ent`` (≤ 2 phút) — hiện trên app cạnh tên."""
+        got = self.invite_notes.get(bytes(ent)) if ent else None
+        if got and time.time() - got[0] < 120:
+            return got[1]
+        return None
 
     def _dialog(self, sub, b, pkt):
         if self.current_map not in tk.tower_scenes() and not self.member:
@@ -310,6 +351,16 @@ class LegendTower:
             slot = b[8]
             self._realm_pet_slots = [(s, p) for s, p in self._realm_pet_slots if s != slot]
             self._realm_pet_count = len(self._realm_pet_slots)
+        elif sub == 0x0A:                                   # S:015-010 xe ngựa: n x {ô, u16 mã, u8 cấp, u32 hp, L tên}
+            o = 0
+            while len(b) - o >= 9:
+                slot, nid, lv = struct.unpack_from("<BHB", b, o)
+                o += 8
+                n = b[o]
+                o += 1 + n
+                self.cart[slot] = (nid, lv)
+        elif sub == 0x0B and b:                             # S:015-011 bớt 1 con trong xe ngựa
+            self.cart.pop(b[0], None)
         elif sub == 0x01 and len(b) >= 13 and struct.unpack_from("<q", b)[0] == self.me:
             slot, nid = b[8], struct.unpack_from("<I", b, 9)[0]
             self._realm_pet_slots = [(s, p) for s, p in self._realm_pet_slots if s != slot] + [(slot, nid)]
@@ -346,6 +397,8 @@ class LegendTower:
         self.lc.send(0x07, 0x01)
 
     def invite_entity(self, ent):
+        self._last_invited = bytes(ent)[:8]
+        self.invite_notes.pop(self._last_invited, None)
         self.lc.send(0x0D, 0x07, bytes(ent)[:8])
 
     def leave_party(self, leader_entity=None):
@@ -532,6 +585,46 @@ def gather(t, g, st, go, opts, wait_people, stop, say):
     st["members"] = g.members()
 
 
+def take_pets_out(t, stop=None, say=print):
+    """Lấy võ tướng trong xe ngựa ra (C:015-011 ``u8 ô``, con cấp cao trước) tới khi mang đủ ``MAX_CARRY``.
+    -> số con đang mang theo."""
+    have = len(tk.carried_pets(t))
+    want = sorted(t.cart.items(), key=lambda kv: -kv[1][1])[:max(0, MAX_CARRY - have)]
+    if not want:
+        return have
+    if t.fighter.battle:
+        t._wait_combat_clear(idle=2.0, cap=120.0)
+    for slot, _ in want:
+        if stop is not None and stop.is_set():
+            break
+        t.lc.send(0x0F, 0x0B, bytes([slot & 0xFF]))
+        time.sleep(0.8 if tk.STEP_GAP else 0.01)
+    end = time.time() + (3.0 if tk.STEP_GAP else 0.3)
+    while time.time() < end and len(tk.carried_pets(t)) < have + len(want):
+        time.sleep(0.1 if tk.STEP_GAP else 0.005)
+    now = len(tk.carried_pets(t))
+    say("[%s] 2K: lấy %d võ tướng từ xe ngựa ra -> đang mang %d con" % (t._label, max(0, now - have), now))
+    return now
+
+
+def arrange_pets(t, bots, pet_mode, stop, st, say):
+    """Sau khi chốt đội: ≤ 2 người -> mỗi tab bot mang tối đa võ tướng (10 ô trận - số người, chia đều = 4 con,
+    đúng bằng số mang theo tối đa) nên lấy hết trong xe ngựa ra; ≥ 3 người + chọn xe ngựa -> cất hết."""
+    size = len(t.party_members) or 1
+    mine = [t] + [b for b in bots if b.running and b.teams.get(b.me) == t.me]
+    if size <= 2:
+        st["state"] = "Đội %d người -> mang tối đa võ tướng" % size
+        say("[%s] 2K: đội %d người -> mỗi người ra tối đa %d võ tướng%s" % (
+            t._label, size, MAX_CARRY, " (bỏ qua cất xe ngựa)" if pet_mode == "cart" else ""))
+        for c in mine:
+            take_pets_out(c, stop=stop, say=say)
+    elif pet_mode == "cart":
+        st["state"] = "Cất võ tướng vào xe ngựa"
+        for c in mine:
+            tk.stash_all_pets(c, stop=stop, say=say)
+    st["carried"] = len(tk.carried_pets(t))
+
+
 def run_leader(t, stop, st, go, opts, bots=(), say=print):
     """Đội trưởng (hoặc đi 1 mình): vào tháp, cất pet (nếu chọn), mời đội, leo hết tháp. -> (xong?, lý do)."""
     pet_mode = "cart" if opts.get("pet_mode") == "cart" else "use"
@@ -539,10 +632,11 @@ def run_leader(t, stop, st, go, opts, bots=(), say=print):
               max_fails=int(opts.get("max_fails") or tk.MAX_FAILS))
     if not enter(t, stop, st, say):
         return False, st.get("state", "không vào được tháp")
-    if pet_mode == "cart":
-        st["state"] = "Cất võ tướng vào xe ngựa"
-        tk.stash_all_pets(t, stop=stop, say=say)
-        st["carried"] = len(tk.carried_pets(t))
+    lead = t.teams.get(t.me)
+    if lead is not None and lead != t.me:            # đang là thành viên đội người khác -> rời trước khi mời
+        say("[%s] 2K: đang ở trong đội người khác -> rời đội để tự lập đội" % t._label)
+        t.leave_party()
+        time.sleep(1.0 if tk.STEP_GAP else 0)
     for b in bots:
         b.accept_from.add(t.me)
     names = [n for n in (opts.get("names") or []) if str(n or "").strip()]
@@ -555,6 +649,10 @@ def run_leader(t, stop, st, go, opts, bots=(), say=print):
     if not _active(t, stop):
         st.update(phase="stopped", state="Dừng lúc đang tập trung")
         return False, "dừng lúc đang tập trung"
+    arrange_pets(t, bots, pet_mode, stop, st, say)
+    if not _active(t, stop):
+        st.update(phase="stopped", state="Dừng lúc sắp xếp võ tướng")
+        return False, "dừng lúc sắp xếp võ tướng"
     st.update(phase="run", state="Bắt đầu leo")
     done, why = tk.Climb(t, stop, heal_party=None, max_fails=st["max_fails"], status=st, say=say).run()
     if done:
@@ -575,9 +673,6 @@ def run_member(t, leader, stop, done, st, opts, say=print):
     t.accept_from.add(leader.me)
     if not enter(t, stop, st, say):
         return False
-    if opts.get("pet_mode") == "cart":
-        st["state"] = "Cất võ tướng vào xe ngựa"
-        tk.stash_all_pets(t, stop=stop, say=say)
     st.update(phase="member", state="Chờ đội trưởng %s mời rồi đi theo" % (leader.char_name or leader._label))
     out_since = None
     while _active(t, stop):

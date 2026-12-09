@@ -451,6 +451,10 @@ class Gather:
                 st = "không đứng cùng map"
             else:
                 st = "đã mời, chờ đồng ý" if ent in self._last else "chờ tới lượt mời"
+            note = getattr(self.c, "invite_note", None)
+            note = note(ent) if (note and ent and not st.startswith("đã vào đội")) else None
+            if note:
+                st += " · server báo: " + note
             out.append({"name": nm, "kind": kind, "state": st, "ok": st.startswith("đã vào đội"),
                         "pos": pos})
         return out

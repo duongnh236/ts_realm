@@ -366,6 +366,11 @@ class FakeServer:
                     self.warp(self.party(c), s["to"])
         elif (op, sub) == (0x0F, 0x0A):
             self.push(c, pkt(0x0F, 0x02, struct.pack("<q", pid) + body[:1] + b"\x00"))
+        elif (op, sub) == (0x0F, 0x0B):                                  # lấy võ tướng từ xe ngựa
+            slot = body[0]
+            nid = 20000 + slot
+            self.push(c, pkt(0x0F, 0x0B, bytes([slot])))
+            self.push(c, pkt(0x0F, 0x01, struct.pack("<qBIBB", pid, 10 + slot, nid, 0, 0)))
 
 
 class TowerTest(unittest.TestCase):
@@ -426,6 +431,93 @@ class TowerTest(unittest.TestCase):
         left = tk.stash_all_pets(t, say=lambda m: None)
         self.assertEqual(left, 0)
         self.assertIn((0x0F, 0x0A, b"\x01"), c.sent)
+
+    def test_invite_refused_shows_server_reason(self):
+        c = FakeLC(LEAD, "Lead")
+        t = LT.LegendTower(c)
+        c.feed(pkt(0x07, 0x00, struct.pack("<qHHH", LEAD, 12922, 10, 20)))
+        c.feed(appear(MEM, 12922, 5, 6, "Vô Kỵ"))
+        g = tk.Gather(t, ["Vô Kỵ"], say=lambda m: None)
+        g.tick()
+        self.assertIn((0x0D, 0x07, struct.pack("<q", MEM)), c.sent)
+        c.feed(pkt(0x0D, 0x0D, b"\x08"))                                   # người đó đang trong tổ đội phó bản
+        m = g.members()[0]
+        self.assertFalse(m["ok"])
+        self.assertIn("tổ đội phó bản", m["state"])
+        nm = "Vô Kỵ".encode("utf-8")
+        c.feed(pkt(0x0D, 0x0A, b"\x02" + bytes([len(nm)]) + nm))           # từ chối
+        self.assertIn("từ chối", g.members()[0]["state"])
+        self.assertFalse(g.full())
+
+    def test_not_joined_when_bot_is_member_of_other_team(self):
+        """Tab đội trưởng đang là thành viên đội người khác: không được báo 'đã vào đội', phải rời đội trước."""
+        srv = FakeServer(self.route)
+        c = srv.add(FakeLC(LEAD, "Lead"))
+        t = LT.LegendTower(c, label="Lead")
+        c.feed(pkt(0x0D, 0x05, struct.pack("<qq", MEM, LEAD)))            # MEM (người ngoài) là đội trưởng của mình
+        srv.teams.update({MEM: MEM, LEAD: MEM})
+        g = tk.Gather(t, ["Vô Kỵ"], say=lambda m: None)
+        t.entity_names[struct.pack("<q", MEM)] = {"Vô Kỵ"}
+        self.assertTrue(g.members()[0]["ok"])                              # trạng thái cũ (lỗi) trước khi rời
+        st, stop, go = {}, threading.Event(), threading.Event()
+        go.set()
+        LT.run_leader(t, stop, st, go, {"max_fails": 1, "names": ["Vô Kỵ"]}, say=lambda m: None)
+        self.assertIn((0x0D, 0x04, struct.pack("<q", MEM)), c.sent)
+        self.assertNotIn(LEAD, srv.teams)
+        self.assertFalse(st["members"][0]["ok"])
+        t.detach()
+
+    def test_member_offline_or_alone_disbands(self):
+        c = FakeLC(LEAD, "Lead")
+        t = LT.LegendTower(c)
+        c.feed(pkt(0x0D, 0x05, struct.pack("<qq", LEAD, MEM)))
+        self.assertEqual(len(t.party_members), 2)
+        c.feed(pkt(0x01, 0x01, struct.pack("<q", MEM)))                   # thoát game
+        self.assertEqual(t.party_members, [])
+        self.assertIsNone(t.party_leader)
+        c.feed(pkt(0x0D, 0x06, struct.pack("<qB", LEAD, 2) + struct.pack("<qq", MEM, 1003)))
+        c.feed(pkt(0x0D, 0x04, struct.pack("<q", MEM) + bytes(4)))
+        self.assertEqual(len(t.party_members), 2)                          # còn 1003
+        c.feed(pkt(0x0D, 0x04, struct.pack("<q", 1003) + bytes(4)))
+        self.assertEqual(t.party_members, [])                              # chỉ còn đội trưởng -> giải tán
+
+    def test_two_people_take_all_pets_out_of_cart(self):
+        srv = FakeServer(self.route)
+        c = srv.add(FakeLC(LEAD, "Lead"))
+        m = srv.add(FakeLC(MEM, "Mem"))
+        t, b = LT.LegendTower(c, label="Lead"), LT.LegendTower(m, label="Mem", member=True)
+        c.feed(pets_pkt([(1, 10001, [1, 1, 1])]))
+        m.feed(pets_pkt([]))
+        cart = b"".join(struct.pack("<BHBI", i, 10010 + i, lv, 100) + b"\x01x" for i, lv in ((1, 5), (2, 50), (3, 9), (4, 30), (5, 70)))
+        c.feed(pkt(0x0F, 0x0A, cart))
+        m.feed(pkt(0x0F, 0x0A, cart[:2 * 10]))
+        self.assertEqual(t.cart[5], (10015, 70))
+        for x in (c, m):
+            x.feed(pkt(0x0D, 0x05, struct.pack("<qq", LEAD, MEM)))
+        st = {}
+        LT.arrange_pets(t, [b], "cart", threading.Event(), st, lambda s: None)
+        took = [x[2][0] for x in c.sent if x[:2] == (0x0F, 0x0B)]
+        self.assertEqual(took, [5, 2, 4])                                  # 1 con mang theo + 3 con cấp cao nhất
+        self.assertNotIn((0x0F, 0x0A), [x[:2] for x in c.sent])            # 2 người: không cất xe ngựa
+        self.assertEqual(sorted(x[2][0] for x in m.sent if x[:2] == (0x0F, 0x0B)), [1, 2])
+        self.assertEqual(len(tk.carried_pets(t)), 4)
+
+    def test_three_people_cart_mode_stashes(self):
+        c = FakeLC(LEAD, "Lead")
+        t = LT.LegendTower(c, label="Lead")
+        c.feed(pets_pkt([(1, 10001, [1, 1, 1]), (2, 10002, [1, 1, 1])]))
+        c.feed(pkt(0x0D, 0x06, struct.pack("<qB", LEAD, 2) + struct.pack("<qq", MEM, 1003)))
+        stash = []
+        orig = tk.stash_all_pets
+        tk.stash_all_pets = lambda cl, stop=None, say=None: stash.append(cl) or 0
+        try:
+            LT.arrange_pets(t, [], "cart", threading.Event(), {}, lambda s: None)
+            self.assertEqual(stash, [t])
+            stash.clear()
+            LT.arrange_pets(t, [], "use", threading.Event(), {}, lambda s: None)
+            self.assertEqual(stash, [])
+        finally:
+            tk.stash_all_pets = orig
 
     def test_solo_full_climb(self):
         srv = FakeServer(self.route, lose_first={(12934, 2)})

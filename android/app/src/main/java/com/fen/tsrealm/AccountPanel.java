@@ -1165,9 +1165,10 @@ class AccountPanel extends LinearLayout {
         card.addView(label(c, "Võ tướng"));
         android.widget.RadioGroup rg = new android.widget.RadioGroup(c);
         android.widget.RadioButton use = radio(c, rg, "Dùng võ tướng đang mang theo");
-        ltkCart = radio(c, rg, "Không dùng pet, cất hết vào xe ngựa (cả tab bot)");
+        ltkCart = radio(c, rg, "Đội ≥ 3 người: cất hết pet vào xe ngựa (cả tab bot)");
         (prefs.getBoolean("ltk_cart", false) ? ltkCart : use).setChecked(true);
         card.addView(rg);
+        card.addView(Ui.text(c, "Đội 1–2 người: tab bot tự lấy võ tướng trong xe ngựa ra cho đủ 4 con mang theo (ra trận tối đa).", 12, Ui.DIM));
         ltkFails = Ui.number(c, "10", prefs.getString("ltk_fails", "10"));
         LinearLayout fr = Ui.row(c);
         fr.addView(label(c, "Thua liền bao nhiêu lần thì đứng tại chỗ"), new LinearLayout.LayoutParams(0, -2, 1f));
