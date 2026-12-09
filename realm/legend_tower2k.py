@@ -37,6 +37,7 @@ ACTIVITY_2K = 1                 # ActivityInfo_C.dat: id 1 = Nhị Kiều / 搶�
 ENTER_WAIT = 25.0
 IDLE_SCALE = 1.0                # test đặt nhỏ để khỏi chờ thật (chờ hết trận / hết thoại)
 HARD_DIALOG = (3,)              # kiểu trang thoại = vào trận: thành viên không bấm tiếp
+RESCAN_GAP = 20.0               # giây: chưa thấy người cần mời thì xin lại danh sách người chơi trên map
 MAX_CARRY = 4                   # Role.maxFollowNpc: tối đa 4 võ tướng mang theo
 TEAM_INVITE = {1: "đã đồng ý vào đội", 2: "từ chối lời mời", 3: "không phản hồi lời mời"}
 TEAM_MSG = {                    # S:013-013 (TextData 40142/40143/40322/30152/30153/20388/20755)
@@ -563,6 +564,7 @@ def gather(t, g, st, go, opts, wait_people, stop, say):
     auto = opts.get("auto_start", True) is not False
     limit = float(opts.get("gather_timeout") or 0)
     t0 = time.time()
+    asked = 0.0
     st["state"] = "Đang mời đội ở điểm tập trung"
     say("[%s] 2K: tập trung ở %s — chờ %s" % (t._label, tk.scene_name(t.current_map),
                                              ", ".join(m["name"] for m in g.members()) or "(đi một mình)"))
@@ -580,6 +582,15 @@ def gather(t, g, st, go, opts, wait_people, stop, say):
         if limit and time.time() - t0 > limit:
             say("[%s] 2K: chờ quá %d giây -> đi với người đã vào" % (t._label, int(limit)))
             break
+        unseen = [nm for nm in g.names if tk.find_entity(t, nm) is None]
+        if unseen and time.time() - asked >= RESCAN_GAP:
+            # Kết nối mở khi đã đứng sẵn trên tầng (leo tiếp) thì server không gửi lại S:003-000 của người
+            # đang đứng quanh đó -> bot không biết roleId để mời. C:012-001 (đổi map xong) = xin lại danh sách.
+            asked = time.time()
+            say("[%s] 2K: chưa thấy %s quanh đây -> xin server danh sách người chơi trên map" % (
+                t._label, ", ".join(unseen)))
+            t.scene_resume()
+            time.sleep(1.0 if tk.STEP_GAP else 0.01)
         g.tick()
         time.sleep(1.0 if tk.STEP_GAP else 0.01)
     st["members"] = g.members()

@@ -449,6 +449,28 @@ class TowerTest(unittest.TestCase):
         self.assertIn("từ chối", g.members()[0]["state"])
         self.assertFalse(g.full())
 
+    def test_gather_asks_player_list_when_name_not_seen(self):
+        """Mở kết nối khi đã đứng trên tầng: server chưa gửi S:003-000 của người đứng sẵn -> xin lại bằng C:012-001
+        rồi mời ngay khi thấy."""
+        c = FakeLC(LEAD, "Lead")
+        t = LT.LegendTower(c, label="Lead")
+        c.feed(pkt(0x07, 0x00, struct.pack("<qHHH", LEAD, 12928, 10, 20)))
+        orig = c.send
+
+        def send(op, sub, body=b""):
+            orig(op, sub, body)
+            if (op, sub) == (0x0C, 0x01):
+                c.feed(appear(MEM, 12928, 5, 6, "NghichThien"))
+            elif (op, sub) == (0x0D, 0x07):
+                c.feed(pkt(0x0D, 0x05, struct.pack("<qq", LEAD, MEM)))
+        c.send = send
+        g = tk.Gather(t, ["NghichThien"], say=lambda m: None)
+        logs = []
+        LT.gather(t, g, {}, threading.Event(), {}, True, threading.Event(), logs.append)
+        self.assertIn((0x0C, 0x01, b""), c.sent)
+        self.assertIn((0x0D, 0x07, struct.pack("<q", MEM)), c.sent)
+        self.assertTrue(any("đủ đội" in m for m in logs))
+
     def test_not_joined_when_bot_is_member_of_other_team(self):
         """Tab đội trưởng đang là thành viên đội người khác: không được báo 'đã vào đội', phải rời đội trước."""
         srv = FakeServer(self.route)
