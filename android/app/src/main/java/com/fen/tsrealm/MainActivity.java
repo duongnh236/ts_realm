@@ -407,13 +407,6 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
     }
 
     @Override
-    protected void onActivityResult(int req, int res, Intent data) {
-        super.onActivityResult(req, res, data);
-        if (req == H5Panel.REQ_PAK && res == RESULT_OK && data != null && data.getData() != null)
-            H5Panel.onPicked(this, data.getData());
-    }
-
-    @Override
     protected void onDestroy() {
         ui.removeCallbacks(ticker);
         super.onDestroy();

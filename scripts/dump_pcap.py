@@ -4,6 +4,7 @@
     python3 scripts/dump_pcap.py file.pcap --stats               # đếm theo opcode
     python3 scripts/dump_pcap.py file.pcap --op 14-08,0b         # chỉ in các opcode này
     python3 scripts/dump_pcap.py file.pcap --from 120 --to 200   # theo giây tính từ đầu file
+    python3 scripts/dump_pcap.py file.pcap --port 6613           # server TS Legend
 
 Dòng in: giây  C/S  OP-SUB  len  hex(thân sau header 6 byte)
 """
@@ -13,6 +14,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__))))
+import gen_tower2k_route  # noqa: E402
 from gen_tower2k_route import packets  # noqa: E402
 
 NOISE = {(0x06, 0x01), (0x0a, 0x00)}  # đi bộ C, heartbeat
@@ -26,10 +28,12 @@ def main():
     ap.add_argument("--all", action="store_true", help="không bỏ gói đi bộ/heartbeat")
     ap.add_argument("--from", dest="t0", type=float, default=0)
     ap.add_argument("--to", dest="t1", type=float, default=1e12)
+    ap.add_argument("--port", type=int, default=6614, help="cổng server game (6614 TS Realm, 6613 TS Legend)")
     a = ap.parse_args()
+    gen_tower2k_route.PORT = a.port
     pk = packets(a.pcap)
     if not pk:
-        print("không có gói cổng 6614")
+        print("không có gói cổng %d" % a.port)
         return
     base = pk[0][0]
     want = set()

@@ -48,7 +48,29 @@ import time
 HOST, PORT = "45.77.41.161", 6613
 XOR = 0xAD
 LOGIN_HEAD = bytes.fromhex("020101000000000001")
-LOGIN_TAIL = bytes.fromhex("4356" "07322e342e383037" "474c014c5001")
+# Đuôi gói đăng nhập: "CV" + L(phiên bản client) + "GL" 01 "LP" 01. Server so phiên bản với bản vá mới nhất:
+# cũ hơn thì gửi S:002-010 "bản vá chưa mới nhất" rồi ngắt S:000-000 mã 0x11. Bản vá 07/12/2026 nâng tối
+# thiểu lên 2.4.811 (2.4.807 của capture 06/12 bị từ chối). Đổi được bằng biến môi trường TSL_VERSION;
+# bị từ chối thì connect() tự dò phiên bản tối thiểu bằng tài khoản giả rồi đăng nhập lại.
+CLIENT_VERSION = os.environ.get("TSL_VERSION") or "2.4.811"
+KICK_OLD_PATCH = 0x11    # S:000-000 mã ngắt: client cũ
+# S:001-002 mã kết quả và S:000-000 mã ngắt (Common/protocal.lua của client H5)
+LOGIN_FAIL = {1: "sai tài khoản hoặc mật khẩu", 2: "DB không phản hồi", 3: "sai mã server",
+              4: "tài khoản có ký tự không hợp lệ", 5: "mật khẩu có ký tự không hợp lệ", 6: "sai phiên bản",
+              7: "không có tài khoản này", 8: "sai cách đăng nhập", 9: "server bảo trì", 10: "tài khoản bị khoá",
+              11: "độ dài tài khoản/mật khẩu sai", 12: "đăng nhập trùng", 13: "đang chờ lưu dữ liệu",
+              14: "server đầy", 15: "đang xử lý đăng nhập / bị từ chối", 16: "login server không phản hồi",
+              17: "lỗi hệ thống"}
+KICK_REASON = {3: "sai 3 lần", 0x11: "sai phiên bản client", 19: "đăng nhập trùng", 34: "đang online ở server khác",
+               45: "tài khoản bị khoá", 60: "server bảo trì", 90: "đăng nhập quá nhanh"}
+
+
+def login_tail(version: str) -> bytes:
+    v = version.encode("ascii")
+    return b"CV" + bytes([len(v)]) + v + bytes.fromhex("474c014c5001")
+
+
+LOGIN_TAIL = login_tail(CLIENT_VERSION)
 SELL_SUPER_REFRESH = 0x2E
 TOP_TIER = 4
 BOARD_REC = 11
@@ -74,8 +96,90 @@ def _l(text: str) -> bytes:
     return bytes([len(raw)]) + raw
 
 
-def login_packet(account: str, password: str) -> bytes:
-    return frame(0x01, 0x00, LOGIN_HEAD + _l(account) + _l(password) + LOGIN_TAIL)
+def login_packet(account: str, password: str, version: str = None) -> bytes:
+    return frame(0x01, 0x00, LOGIN_HEAD + _l(account) + _l(password) + login_tail(version or CLIENT_VERSION))
+
+
+def parse_login(pkt: bytes):
+    """S:001-002 -> mã kết quả đăng nhập (0 = vào được, 7 = sai tài khoản/mật khẩu)."""
+    if len(pkt) >= 10 and pkt[6] == 0x01 and pkt[7] == 0x02:
+        return pkt[9]
+    return None
+
+
+def parse_text(pkt: bytes):
+    """S:002-010 thông báo chữ của server (vd "bản vá chưa mới nhất", "client cũ (E-AC1)")."""
+    if len(pkt) >= 10 and pkt[6] == 0x02 and pkt[7] == 0x0A:
+        body = pkt[9:]
+        i = body.find(b"\xef\xbb\xbf")
+        body = body[i + 3:] if i >= 0 else body[3:]
+        return body.decode("utf-8", "replace").strip()
+    return None
+
+
+def parse_kick(pkt: bytes):
+    """S:000-000 -> mã lý do server ngắt kết nối (0x11 = client cũ, phải cập nhật)."""
+    if len(pkt) >= 10 and pkt[6] == 0x00 and pkt[7] == 0x00:
+        return pkt[9]
+    return None
+
+
+def _try_version(version, host, port, timeout=6):
+    """Đăng nhập tài khoản giả với ``version``: True = server qua bước kiểm tra phiên bản
+    (trả S:001-002), False = bị đá vì bản cũ, None = không rõ (mạng)."""
+    try:
+        s = socket.create_connection((host, port), timeout=timeout)
+    except OSError:
+        return None
+    try:
+        s.settimeout(timeout)
+        s.sendall(login_packet("zzprobe%04d" % random.randint(0, 9999), "x", version))
+        buf, end = bytearray(), time.time() + timeout
+        while time.time() < end:
+            try:
+                d = s.recv(65536)
+            except (socket.timeout, OSError):
+                return None
+            if not d:
+                return False
+            buf += bytes(b ^ XOR for b in d)
+            for pkt in split_frames(buf):
+                if parse_login(pkt) is not None:
+                    return True
+                if parse_kick(pkt) is not None:
+                    return False
+        return None
+    finally:
+        s.close()
+
+
+def detect_version(host=HOST, port=PORT, start=None, limit=3000):
+    """Tìm phiên bản 2.4.x nhỏ nhất server nhận (chia đôi, ~12 lần nối). Không tìm được thì None."""
+    try:
+        lo = int((start or CLIENT_VERSION).split(".")[2])
+    except (IndexError, ValueError):
+        lo = 0
+    hi = None
+    for cand in (lo + 50, lo + 200, limit):
+        r = _try_version("2.4.%d" % cand, host, port)
+        if r is None:
+            return None
+        if r:
+            hi = cand
+            break
+        lo = cand
+    if hi is None:
+        return None
+    while hi - lo > 1:
+        m = (lo + hi) // 2
+        r = _try_version("2.4.%d" % m, host, port)
+        if r is None:
+            return None
+        if r:
+            hi = m
+        else:
+            lo = m
+    return "2.4.%d" % hi
 
 
 def split_frames(buf: bytearray):
@@ -274,19 +378,51 @@ class LegendClient:
         self.cv = threading.Condition()
         self.events = []          # (kind, value)
         self.alive = False
+        self.login_code = None    # S:001-002 (0 = đăng nhập được)
+        self.kick = None          # S:000-000 mã ngắt
+        self.server_text = None   # S:002-010 lúc đăng nhập (lý do bị từ chối)
 
     # mạng
-    def connect(self, account, password, timeout=15):
-        self.sock = socket.create_connection((self.host, self.port), timeout=timeout)
-        self.sock.settimeout(1.0)
-        self.alive = True
-        threading.Thread(target=self._reader, daemon=True).start()
-        self.sock.sendall(login_packet(account, password))
-        if not self.wait(lambda: self.board is not None, 15):
-            raise RuntimeError("không nhận được bảng Lò Hoàng Kim sau đăng nhập (sai tài khoản/mật khẩu?)")
+    def connect(self, account, password, timeout=15, auto_version=True):
+        global CLIENT_VERSION
+        self._login(account, password, timeout)
+        if self.kick == KICK_OLD_PATCH and auto_version:
+            self.log("⚠️ server báo client %s đã cũ (bản vá mới) -> dò phiên bản mới..." % CLIENT_VERSION)
+            v = detect_version(self.host, self.port)
+            if v:
+                self.log("  server nhận phiên bản %s -> đăng nhập lại" % v)
+                CLIENT_VERSION = v
+                self._login(account, password, timeout)
+        if self.board is None:
+            self.close()
+            said = (" — server nói: \"%s\"" % self.server_text) if self.server_text else ""
+            if self.kick == KICK_OLD_PATCH:
+                raise RuntimeError("server TS Legend từ chối phiên bản client %s (bản vá mới, mã 0x11) — "
+                                   "cần cập nhật phiên bản trong bot%s" % (CLIENT_VERSION, said))
+            if self.login_code:
+                raise RuntimeError("đăng nhập TS Legend bị từ chối: %s (mã %d)%s"
+                                   % (LOGIN_FAIL.get(self.login_code, "lỗi"), self.login_code, said))
+            if self.kick is not None:
+                raise RuntimeError("server TS Legend ngắt kết nối khi đăng nhập: %s (mã %d)%s"
+                                   % (KICK_REASON.get(self.kick, "?"), self.kick, said))
+            if self.login_code == 0:
+                raise RuntimeError("đã đăng nhập nhưng không nhận được bảng Lò Hoàng Kim")
+            raise RuntimeError("server TS Legend không trả lời đăng nhập")
         self.send(0x0C, 0x01)
         self.send(0x01, 0x10)
         threading.Thread(target=self._heartbeat, daemon=True).start()
+
+    def _login(self, account, password, timeout):
+        if self.sock is not None:
+            self.close()
+        self.buf = bytearray()
+        self.board, self.login_code, self.kick, self.server_text = None, None, None, None
+        self.sock = socket.create_connection((self.host, self.port), timeout=timeout)
+        self.sock.settimeout(1.0)
+        self.alive = True
+        threading.Thread(target=self._reader, args=(self.sock,), daemon=True).start()
+        self.sock.sendall(login_packet(account, password))
+        self.wait(lambda: self.board is not None or bool(self.login_code) or self.kick is not None, timeout)
 
     def close(self):
         self.alive = False
@@ -306,10 +442,11 @@ class LegendClient:
             except OSError:
                 self.alive = False
 
-    def _reader(self):
-        while self.alive:
+    def _reader(self, sock=None):
+        sock = sock or self.sock
+        while self.alive and sock is self.sock:
             try:
-                data = self.sock.recv(65536)
+                data = sock.recv(65536)
             except socket.timeout:
                 continue
             except OSError:
@@ -322,12 +459,23 @@ class LegendClient:
                     self._on(pkt)
                 except Exception as e:             # gói lạ không được làm chết luồng đọc
                     self.log("⚠️ lỗi đọc gói %02x-%02x: %s" % (pkt[6], pkt[7], e))
+        if sock is not self.sock:
+            return
         self.alive = False
         with self.cv:
             self.cv.notify_all()
 
     def _on(self, pkt):
         with self.cv:
+            lc = parse_login(pkt)
+            if lc is not None:
+                self.login_code = lc
+            k = parse_kick(pkt)
+            if k is not None:
+                self.kick = k
+            t = parse_text(pkt)
+            if t and self.board is None:
+                self.server_text = t
             b = parse_board(pkt)
             if b is not None:
                 self.board = b

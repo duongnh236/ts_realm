@@ -282,3 +282,92 @@ class Run(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LoginReply(unittest.TestCase):
+    """Server giả trả lời đăng nhập như server thật (thăm dò 09/12/2026)."""
+
+    def serve(self, reply):
+        import socket
+        import threading
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(4)
+        self.addCleanup(srv.close)
+        got = []
+
+        def run():
+            while True:
+                try:
+                    c, _ = srv.accept()
+                except OSError:
+                    return
+                buf = bytearray()
+                while True:
+                    d = c.recv(65536)
+                    if not d:
+                        break
+                    buf += bytes(x ^ L.XOR for x in d)
+                    frames = L.split_frames(buf)
+                    if frames:
+                        got.append(frames[0][9:])
+                        for op, sub, body in reply(frames[0][9:]):
+                            c.sendall(L.frame(op, sub, body))
+                        break
+                c.close()
+        threading.Thread(target=run, daemon=True).start()
+        return srv.getsockname()[1], got
+
+    def test_version_in_login_tail(self):
+        raw = bytes(b ^ 0xAD for b in L.login_packet("a", "b", "2.4.811"))
+        self.assertTrue(raw.endswith(b"CV\x072.4.811GL\x01LP\x01"))
+        self.assertEqual(L.login_tail("2.4.807"), bytes.fromhex("4356" "07322e342e383037" "474c014c5001"))
+
+    def test_parse_login_and_kick(self):
+        self.assertEqual(L.parse_login(plain(1, 2, b"\x07")), 7)
+        self.assertEqual(L.parse_login(plain(1, 2, bytes.fromhex("0001000100"))), 0)
+        self.assertEqual(L.parse_kick(plain(0, 0, b"\x11")), 0x11)
+        self.assertIsNone(L.parse_kick(plain(1, 2, b"\x11")))
+
+    def test_old_patch_is_reported(self):
+        port, _ = self.serve(lambda body: [(0x8D, 1, b"\x01"), (0, 0, b"\x11")])
+        c = L.LegendClient("127.0.0.1", port, log=lambda *a: None)
+        with self.assertRaises(RuntimeError) as e:
+            c.connect("u", "p", timeout=3, auto_version=False)
+        self.assertIn("phiên bản", str(e.exception))
+
+    def test_wrong_password_is_reported(self):
+        port, _ = self.serve(lambda body: [(0x8D, 1, b"\x01"), (1, 2, b"\x01")])
+        c = L.LegendClient("127.0.0.1", port, log=lambda *a: None)
+        with self.assertRaises(RuntimeError) as e:
+            c.connect("u", "p", timeout=3)
+        self.assertIn("sai tài khoản", str(e.exception))
+
+    def test_anticheat_text_is_reported(self):
+        # tài khoản thật với 2.4.811 (09/12/2026): S:002-010 "client cũ (E-AC1)" + S:001-002 mã 15
+        msg = "ตัวเกมรุ่นเก่า (E-AC1)".encode()
+        port, _ = self.serve(lambda body: [(2, 0x0A, b"\x02\x00" + bytes([len(msg) + 3]) + b"\xef\xbb\xbf" + msg),
+                                           (1, 2, b"\x0f")])
+        c = L.LegendClient("127.0.0.1", port, log=lambda *a: None)
+        with self.assertRaises(RuntimeError) as e:
+            c.connect("u", "p", timeout=3)
+        self.assertIn("mã 15", str(e.exception))
+        self.assertIn("E-AC1", str(e.exception))
+
+    def test_auto_version_relogin(self):
+        def reply(body):
+            ver = body[body.index(b"CV") + 3:body.index(b"GL")].decode()
+            if tuple(map(int, ver.split("."))) < (2, 4, 900):
+                return [(0x8D, 1, b"\x01"), (0, 0, b"\x11")]
+            if body[9 + 1:9 + 1 + 7].startswith(b"zzprobe"):
+                return [(1, 2, b"\x07")]
+            return [(1, 2, b"\x00"), (0x5C, 2, full(0xFF8B)[9:])]
+        port, got = self.serve(reply)
+        old = L.CLIENT_VERSION
+        self.addCleanup(setattr, L, "CLIENT_VERSION", old)
+        L.CLIENT_VERSION = "2.4.811"
+        c = L.LegendClient("127.0.0.1", port, log=lambda *a: None)
+        c.connect("u", "p", timeout=3)
+        self.addCleanup(c.close)
+        self.assertEqual(L.CLIENT_VERSION, "2.4.900")
+        self.assertEqual(len(c.board), 25)
