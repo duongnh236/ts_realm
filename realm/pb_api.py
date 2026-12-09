@@ -1,0 +1,122 @@
+"""Cầu nối app cho phó bản đơn TS Legend (legend_pb), dùng chung kết nối TS Legend của tab (Lật ô / Hồn).
+
+    pb_list()                       -> [{"id", "name"}]  các PB đơn biết được (Dungeon_C.dat)
+    pb_start(tab, user, pw, opts)   -> {"ok"}  opts: {mode: "sweep"|"fight", buy: bool, max_gold, max_buys, ids: "all"|[..]}
+    pb_stop(tab)                    -> {"ok"}
+    pb_status(tab, since)           -> {"running", "next", "lines", "summary", "runs", "bought", "gold", "gold_now"}
+"""
+from __future__ import annotations
+
+import json
+import threading
+import time
+
+from . import legend_pb as P
+from . import legend_session as sess
+
+_RUNS = {}
+_LOCK = threading.Lock()
+MAX_LINES = 400
+
+
+class _Run:
+    def __init__(self):
+        self.lines, self.base = [], 0
+        self.running = False
+        self.stop = threading.Event()
+        self.st = {}
+        self.client = None
+        self.error = ""
+
+    def add(self, msg):
+        with _LOCK:
+            self.lines.append(time.strftime("%H:%M:%S ") + str(msg))
+            if len(self.lines) > MAX_LINES:
+                drop = len(self.lines) - MAX_LINES
+                del self.lines[:drop]
+                self.base += drop
+
+
+def _j(o):
+    return json.dumps(o, ensure_ascii=False)
+
+
+def _int(v):
+    try:
+        v = int(str(v).strip())
+        return v if v > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def pb_list():
+    return _j({"list": [{"id": k, "name": P.dname(k)} for k in sorted(P.DUNGEONS)]})
+
+
+def pb_start(tab, user, pw, opts_json="{}"):
+    tab = str(tab)
+    cur = _RUNS.get(tab)
+    if cur and cur.running:
+        return _j({"ok": False, "error": "đang chạy rồi"})
+    if not user or not pw:
+        return _j({"ok": False, "error": "nhập tài khoản + mật khẩu TS Legend"})
+    try:
+        o = json.loads(opts_json or "{}")
+    except ValueError:
+        o = {}
+    ids = o.get("ids")
+    ids = [int(x) for x in ids] if isinstance(ids, list) and ids else None
+    mode = "fight" if str(o.get("mode", "sweep")) == "fight" else "sweep"
+    buy = bool(o.get("buy", True))
+    max_gold, max_buys = _int(o.get("max_gold")), _int(o.get("max_buys"))
+    r = _Run()
+    r.running = True
+    _RUNS[tab] = r
+
+    def work():
+        try:
+            c = sess.alive(tab)
+            if c is None:
+                c = sess.connect(tab, user, pw, log=r.add)
+            r.client = c
+            r.add("Bắt đầu PB đơn: %s, %s, vàng tối đa %s%s" % (
+                "quét (chưa quét được thì đánh)" if mode == "sweep" else "luôn vào đánh",
+                "mua thêm lượt tới khi hết lượt mua" if buy else "không mua thêm lượt",
+                max_gold or "∞", (", mua tối đa %d lượt/PB" % max_buys) if max_buys else ""))
+            P.run(c, ids=ids, mode=mode, buy=buy, max_gold=max_gold, max_buys=max_buys, log=r.add,
+                  should_stop=r.stop.is_set, state=r.st)
+        except Exception as e:
+            r.error = str(e)
+            r.add("Lỗi: %s" % e)
+        finally:
+            r.running = False
+
+    threading.Thread(target=work, name="pb-%s" % tab, daemon=True).start()
+    return _j({"ok": True})
+
+
+def pb_stop(tab):
+    r = _RUNS.get(str(tab))
+    if r:
+        r.stop.set()
+        r.add("Đang dừng (xong lượt đang chạy rồi dừng)…")
+    return _j({"ok": True})
+
+
+def pb_status(tab, since=0):
+    tab = str(tab)
+    r = _RUNS.get(tab)
+    c = sess.get(tab)
+    gold = getattr(c, "gold", None) if c is not None and c.alive else None
+    if r is None:
+        return _j({"running": False, "next": 0, "lines": [], "summary": "", "gold_now": gold,
+                   "connected": c is not None and c.alive})
+    since = int(since or 0)
+    with _LOCK:
+        lines = r.lines[max(0, since - r.base):]
+        nxt = r.base + len(r.lines)
+    st = r.st or {}
+    return _j({"running": r.running, "next": nxt, "lines": lines, "error": r.error,
+               "summary": P.summary(st) if st.get("dungeons") else "", "runs": st.get("runs", 0),
+               "bought": st.get("bought", 0), "gold": st.get("gold", 0), "gold_now": gold,
+               "connected": c is not None and c.alive})

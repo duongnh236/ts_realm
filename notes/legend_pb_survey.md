@@ -111,3 +111,37 @@ Các gói đối chiếu với `Logic/Dungeon.lua` của client H5 TS Legend (b�
 - 9 capture TS Realm (cổng 6614, 27/11 – 03/12): 0 gói op 47.
 ➡ Cần anh/chị chụp pcap TS Legend: (a) đăng nhập bằng game đã cập nhật; (b) PB đơn: mở danh sách, vào,
    đánh xong, nhận thưởng, ra; (c) quét PB; (d) PB đội: tạo phòng, mời, chuẩn bị, bắt đầu, đi/đánh tới kết thúc.
+
+## 4. Phó bản đơn TS Legend: đã làm (09/12/2026)
+
+Capture dùng: `captures/PCAPdroid_09_thg 12_11_21_42.pcap` (kéo từ máy, không đưa lên git). Capture có 3 pha,
+đều ở PB 3 "Khiêu Chiến Đậu Đậu" (lv 81-150):
+
+| Pha | Gói (op viết hex) |
+|---|---|
+| Vào + đánh (lượt miễn phí) | C 2f-02 `03 00 00` → S 2f-02 `00` → S 2f-14 `03 00` → C 14-08 `02 00`, C 0c-01, C 07-01 → S 14-01 → C 14-06 → S 0b-fa (đội hình) → mỗi lượt S 34-01 → mỗi đơn vị một C 32-01 `[nguồn 2B][đích 2B] u16 skill, u8 1..220, u8` → S 0b-00 → S 2f-0c `kq, u16 id, n, n×{u16 đồ, u32 số}` → C 0d-04 `i64 roleId` → S 2f-0a |
+| Mua lượt → quét (×3) | C 54-01 `0d 00 03 00` → S 54-01 `0d 00 01 [u32 giá]` (50, 100, 150 vàng) → C 54-02 `02 0d 00 03 00` → S 2f-04 `00` + S 54-02 `0d 00 01` → C 2f-05 `03 00` → S 2f-05 `00 03 00 n {…}` |
+| Hết lượt mua | S 54-01 `0d 00 00 0b …` (kind 0, lý do 11 = đã mua tối đa) |
+
+Mã kết quả quét (Dungeon.lua): 4 hết lượt, 9 chưa có dấu quét (phải đánh 1 lần), 10 thiếu VIP, 1/2 không có PB / sai cấp.
+
+Bảng PB đơn (Dungeon_C.dat của client H5, kind 2):
+- 2-5 "Khiêu Chiến Đậu Đậu" (theo cấp; dùng chung cờ ngày 0x3030);
+- 6-9 "Săn Kho Báu";
+- 10-13 "Tìm Đậu Đậu".
+
+Bản data-vi chỉ có 2-5. Bot thử hết, server báo không có PB hoặc sai cấp thì bỏ qua.
+
+Code:
+- `realm/legend_pb.py`: giải gói; `Dungeon.sweep/fight/buy`; `run()` cho mọi PB.
+- `realm/pb_api.py`: pb_start / pb_stop / pb_status / pb_list.
+- App: mục **🏰 PB đơn**.
+
+Test: `tests/test_legend_pb.py`. Dùng gói thật từ capture (đã đổi tên nhân vật) và server giả chạy trọn một lượt: đánh
+lượt miễn phí, mua 3 lượt giá 50/100/150, quét 3 lần, rồi gặp hết lượt mua.
+
+**Chưa thử với tài khoản thật** (tốn vàng). Cần thử live:
+1. Đánh: bot đánh thường (skill 10000) bằng cả nhân vật lẫn đồ đệ, nhắm quái đầu tiên.
+2. PB 6-13 có trên server không.
+3. Quét lượt miễn phí khi đã có dấu quét.
+4. Đánh chỉ biết cách cho PB 2-5 (C 14-08 = id-1); PB khác chỉ quét được.

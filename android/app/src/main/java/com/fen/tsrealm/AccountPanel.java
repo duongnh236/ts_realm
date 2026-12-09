@@ -130,12 +130,12 @@ class AccountPanel extends LinearLayout {
 
     // ---------- giao diện ----------
     /** Các mục (tab con) của một tài khoản: chỉ hiện một mục, khỏi phải kéo dài. */
-    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👻 Hồn", "👤 Tài khoản"};
+    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👻 Hồn", "👤 Tài khoản", "🏰 PB đơn"};
     private static final int SEC_RUN = 0, SEC_2K = 1, SEC_LO = 2, SEC_FIGHT = 3, SEC_CB = 4, SEC_STAGE = 5, SEC_LOHK = 6,
-            SEC_SOUL = 7, SEC_ACC = 8;
+            SEC_SOUL = 7, SEC_ACC = 8, SEC_PB = 9;
 
-    /** Mục chỉ có ở TS Legend (Lật ô, Hồn). */
-    private static boolean legendOnly(int idx) { return idx == SEC_LOHK || idx == SEC_SOUL; }
+    /** Mục chỉ có ở TS Legend (Lật ô, Hồn, PB đơn). */
+    private static boolean legendOnly(int idx) { return idx == SEC_LOHK || idx == SEC_SOUL || idx == SEC_PB; }
     private final LinearLayout[] secViews = new LinearLayout[SECTIONS.length];
     private final TextView[] secChips = new TextView[SECTIONS.length];
     private int curSec = -1;
@@ -170,8 +170,8 @@ class AccountPanel extends LinearLayout {
     }
 
     void showSection(int idx) {
-        if (idx < 0 || idx >= SECTIONS.length) idx = SEC_RUN;   // mục đã bỏ (vd Game H5 cũ = 9) còn lưu trong prefs
-        if (legend) { if (!legendOnly(idx)) idx = SEC_LOHK; }   // TS Legend: chỉ có Lật ô + Hồn
+        if (idx < 0 || idx >= SECTIONS.length) idx = SEC_RUN;   // mục đã bỏ còn lưu trong prefs
+        if (legend) { if (!legendOnly(idx)) idx = SEC_LOHK; }   // TS Legend: chỉ có Lật ô + Hồn + PB đơn
         else if (legendOnly(idx)) idx = SEC_RUN;                 // TS Realm: không có 2 mục này
         if (idx == curSec) return;
         curSec = idx;
@@ -183,6 +183,7 @@ class AccountPanel extends LinearLayout {
         if (bodyScroll != null) bodyScroll.scrollTo(0, 0);
         if (idx == SEC_STAGE) { removeCallbacks(stageTick); post(stageTick); }
         if (idx == SEC_SOUL) pollSoul();
+        if (idx == SEC_PB) pollPb();
     }
 
     /** Chỉ hỏi dữ liệu trận khi tab Sân đấu đang hiện. */
@@ -279,6 +280,7 @@ class AccountPanel extends LinearLayout {
         } else {
             secChips[SEC_LOHK].setVisibility(GONE);
             secChips[SEC_SOUL].setVisibility(GONE);
+            secChips[SEC_PB].setVisibility(GONE);
         }
 
         bodyScroll = new ScrollView(c);
@@ -291,7 +293,7 @@ class AccountPanel extends LinearLayout {
         LinearLayout secRun = section(c, body, SEC_RUN), sec2k = section(c, body, SEC_2K),
                 secLo = section(c, body, SEC_LO), secFight = section(c, body, SEC_FIGHT),
                 secCb = section(c, body, SEC_CB), secStage = section(c, body, SEC_STAGE), secAcc = section(c, body, SEC_ACC);
-        LinearLayout secLohk = section(c, body, SEC_LOHK), secSoul = section(c, body, SEC_SOUL);
+        LinearLayout secLohk = section(c, body, SEC_LOHK), secSoul = section(c, body, SEC_SOUL), secPb = section(c, body, SEC_PB);
 
         // đăng nhập
         loginCard = Ui.card(c, "Tài khoản");
@@ -503,6 +505,7 @@ class AccountPanel extends LinearLayout {
 
         buildLohk(c, secLohk);
         buildSoul(c, secSoul);
+        buildPb(c, secPb);
         showLoadout(Math.max(0, Math.min(3, prefs.getInt("lo_tab", 2))));
         showSection(legend ? prefs.getInt("section", SEC_LOHK) : SEC_ACC);
         if (legend) setLegendIn(false);
@@ -654,6 +657,7 @@ class AccountPanel extends LinearLayout {
         String pw = lkPass.getText().toString();
         if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
         if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
+        if (pbRunning) { toast("Đang chạy PB đơn — dừng PB đơn trước"); return; }
         prefs.edit().putBoolean("lk_auto", lkAuto.isChecked()).putString("lk_auto_gold", lkAutoGold.getText().toString())
                 .putString("lk_target", lkTarget.getText().toString())
                 .putString("lk_gold", lkGold.getText().toString()).putString("lk_xu", lkXu.getText().toString())
@@ -691,7 +695,7 @@ class AccountPanel extends LinearLayout {
         int p = Ui.dp(c, 10);
         lgGate.setPadding(p, p, p, p);
         LinearLayout card = Ui.card(c, "🔐 Đăng nhập TS Legend");
-        card.addView(Ui.text(c, "Đăng nhập xong mới vào được 🎰 Lật ô và 👻 Hồn. App kết nối thẳng tới server TS Legend "
+        card.addView(Ui.text(c, "Đăng nhập xong mới vào được 🎰 Lật ô, 👻 Hồn và 🏰 PB đơn. App kết nối thẳng tới server TS Legend "
                 + "(đừng mở game cùng tài khoản trong lúc dùng).", 12, Ui.DIM));
         lkUser = Ui.field(c, "Tài khoản TS Legend", false);
         lkPass = Ui.field(c, "Mật khẩu", true);
@@ -967,6 +971,112 @@ class AccountPanel extends LinearLayout {
     private int hnFilter = -1;                         // -1 tất cả, 0..3 phẩm
     private android.widget.ListView hnListView;
     private SoulAdapter hnAdapter;
+
+    // ---------- Phó bản đơn TS Legend (realm/pb_api.py, dùng chung kết nối TS Legend) ----------
+    private CheckBox pbSweep, pbBuy;
+    private EditText pbGold, pbMaxBuys;
+    private Button pbGo, pbStop;
+    private TextView pbState, pbLog;
+    private boolean pbRunning, pbPolling;
+    private int pbNext;
+    private final java.util.ArrayDeque<String> pbLines = new java.util.ArrayDeque<>();
+
+    private void buildPb(Context c, LinearLayout sec) {
+        LinearLayout card = Ui.card(c, "🏰 Phó bản đơn · TS Legend");
+        card.addView(Ui.text(c, "Dùng hết lượt mọi phó bản đơn hợp cấp: quét nếu đã có dấu quét, chưa có thì tự vào đánh "
+                + "(đánh thường cả nhân vật + đồ đệ). Hết lượt thì mua thêm lượt (giá tăng dần: 50, 100, 150… vàng) "
+                + "tới khi server báo đã mua tối đa. Dùng chung kết nối với Lật ô / Hồn (đừng mở game cùng tài khoản).", 12, Ui.DIM));
+        pbSweep = Ui.check(c, "Ưu tiên quét (chưa quét được thì vào đánh)", prefs.getBoolean("pb_sweep", true));
+        pbBuy = Ui.check(c, "Hết lượt thì mua thêm lượt tới khi hết lượt mua", prefs.getBoolean("pb_buy", true));
+        pbGold = Ui.number(c, "0 = không giới hạn", prefs.getString("pb_gold", "0"));
+        pbMaxBuys = Ui.number(c, "0 = tới khi server báo hết", prefs.getString("pb_max_buys", "0"));
+        card.addView(pbSweep);
+        card.addView(pbBuy);
+        LinearLayout bo = indent(c);
+        bo.addView(pairFields(c, "Vàng tối đa để mua lượt", pbGold, "Số lượt mua tối đa / PB", pbMaxBuys));
+        card.addView(bo);
+        bindToggle(pbBuy, bo);
+        LinearLayout r = Ui.row(c);
+        r.setPadding(0, Ui.dp(c, 8), 0, 0);
+        pbGo = Ui.button(c, "🏰  Bắt đầu", Ui.OK);
+        pbStop = Ui.button(c, "■  Dừng", Ui.BAD);
+        pbGo.setOnClickListener(v -> onPbStart());
+        pbStop.setOnClickListener(v -> Py.call(x -> pollPb(), "pb_stop", tab));
+        r.addView(pbGo);
+        r.addView(pbStop);
+        card.addView(r);
+        pbState = Ui.text(c, "Chưa chạy", 13, Ui.DIM);
+        pbState.setTypeface(Typeface.DEFAULT_BOLD);
+        card.addView(pbState);
+        pbLog = Ui.text(c, "", 12, Ui.TEXT);
+        pbLog.setTypeface(Typeface.MONOSPACE);
+        pbLog.setTextIsSelectable(true);
+        card.addView(pbLog);
+        sec.addView(card);
+        refreshPb();
+    }
+
+    private void onPbStart() {
+        String u = lkUser.getText().toString().trim();
+        String pw = lkPass.getText().toString();
+        if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
+        if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
+        if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
+        prefs.edit().putBoolean("pb_sweep", pbSweep.isChecked()).putBoolean("pb_buy", pbBuy.isChecked())
+                .putString("pb_gold", pbGold.getText().toString()).putString("pb_max_buys", pbMaxBuys.getText().toString()).apply();
+        JSONObject o = new JSONObject();
+        try {
+            o.put("mode", pbSweep.isChecked() ? "sweep" : "fight").put("buy", pbBuy.isChecked())
+                    .put("max_gold", pbGold.getText().toString()).put("max_buys", pbMaxBuys.getText().toString());
+        } catch (Exception ignored) {}
+        pbLines.clear();
+        pbNext = 0;
+        pbLog.setText("");
+        pbRunning = true;
+        refreshPb();
+        Py.call(x -> { if (!x.optBoolean("ok")) { pbRunning = false; toast(x.optString("error")); } pollPb(); },
+                "pb_start", tab, u, pw, o.toString());
+    }
+
+    private void pollPb() {
+        if (pbPolling || pbLog == null) return;
+        pbPolling = true;
+        Py.call(x -> {
+            pbPolling = false;
+            JSONArray ls = x.optJSONArray("lines");
+            if (ls != null) for (int i = 0; i < ls.length(); i++) {
+                pbLines.addLast(ls.optString(i));
+                while (pbLines.size() > 200) pbLines.removeFirst();
+            }
+            pbNext = x.optInt("next", pbNext);
+            pbRunning = x.optBoolean("running");
+            if (ls != null && ls.length() > 0) {
+                StringBuilder sb = new StringBuilder();
+                java.util.Iterator<String> it = pbLines.descendingIterator();   // mới nhất ở trên
+                while (it.hasNext()) sb.append(it.next()).append('\n');
+                pbLog.setText(sb.toString());
+            }
+            String st = pbRunning ? "● Đang chạy PB đơn" : (pbLines.isEmpty() ? "Chưa chạy" : "● Đã dừng");
+            if (x.optInt("runs") > 0 || x.optInt("bought") > 0)
+                st += "\nĐã dùng " + x.optInt("runs") + " lượt  ·  Mua " + x.optInt("bought") + " lượt  ·  "
+                        + x.optInt("gold") + " vàng";
+            if (!x.isNull("gold_now") && x.has("gold_now"))
+                st += "\n💰 Vàng hiện có: " + String.format(VI, "%,d", x.optInt("gold_now"));
+            pbState.setText(st);
+            refreshPb();
+            if (legend && pbRunning && !lgIn) setLegendIn(true);
+        }, "pb_status", tab, pbNext);
+    }
+
+    private void refreshPb() {
+        if (pbGo == null) return;
+        pbGo.setEnabled(!pbRunning);
+        pbGo.setAlpha(pbRunning ? 0.4f : 1f);
+        pbStop.setEnabled(pbRunning);
+        pbStop.setAlpha(pbRunning ? 1f : 0.4f);
+        pbState.setTextColor(pbRunning ? Ui.OK : Ui.DIM);
+        for (View v : new View[]{pbSweep, pbBuy, pbGold, pbMaxBuys}) v.setEnabled(!pbRunning);
+    }
 
     private void buildSoul(Context c, LinearLayout sec) {
         // ghép hồn
@@ -1352,6 +1462,7 @@ class AccountPanel extends LinearLayout {
         String pw = lkPass.getText().toString();
         if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
         if (lkRunning) { toast("Đang lật ô bằng tài khoản này — dừng Lật ô trước"); return; }
+        if (pbRunning) { toast("Đang chạy PB đơn — dừng PB đơn trước"); return; }
         hnLoading = true;
         hnLoaded = false;
         refreshSoul();
@@ -1364,6 +1475,7 @@ class AccountPanel extends LinearLayout {
         for (CheckBox q : hnQ) any |= q.isChecked();
         if (!any) { toast("Chọn ít nhất 1 phẩm chất"); return; }
         if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
+        if (pbRunning) { toast("Đang chạy PB đơn — dừng PB đơn trước"); return; }
         saveSoulOpts();
         hnRunning = true;
         hnRounds = -1;
@@ -2568,6 +2680,7 @@ class AccountPanel extends LinearLayout {
         if (legend) {                                  // TS Legend không có phiên TS Realm để hỏi
             pollLohk();
             if (hnRunning || hnLoading || hnAlive || lgLogging || curSec == SEC_SOUL) pollSoul();
+            if (pbRunning || curSec == SEC_PB) pollPb();
             return;
         }
         if (lkRunning || curSec == SEC_LOHK) pollLohk();

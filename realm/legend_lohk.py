@@ -394,6 +394,8 @@ class LegendClient:
         self.login_code = None    # S:001-002 (0 = đăng nhập được)
         self.kick = None          # S:000-000 mã ngắt
         self.server_text = None   # S:002-010 lúc đăng nhập (lý do bị từ chối)
+        self.player_id = None     # i64 roleId của nhân vật (S:001-002 mã 0)
+        self.listeners = []       # hàm(pkt) nhận mọi gói (vd phó bản legend_pb), gọi trong luồng đọc
 
     # mạng
     def connect(self, account, password, timeout=15, auto_version=True):
@@ -490,6 +492,8 @@ class LegendClient:
             lc = parse_login(pkt)
             if lc is not None:
                 self.login_code = lc
+                if lc == 0 and len(pkt) >= 22:
+                    self.player_id = struct.unpack_from("<q", pkt, 14)[0]
             k = parse_kick(pkt)
             if k is not None:
                 self.kick = k
@@ -527,6 +531,11 @@ class LegendClient:
                 self.items[bd[0]][1] -= bd[1]
                 if self.items[bd[0]][1] <= 0:
                     del self.items[bd[0]]
+            for fn in list(self.listeners):
+                try:
+                    fn(pkt)
+                except Exception as e:             # lỗi của 1 tính năng không được làm hỏng luồng đọc
+                    self.log("⚠️ lỗi xử lý gói %02x-%02x: %s" % (pkt[6], pkt[7], e))
             self.cv.notify_all()
 
     def wait(self, cond, timeout):
