@@ -1114,7 +1114,10 @@ class AccountPanel extends LinearLayout {
     private android.widget.RadioButton ltkBotsFirst, ltkCart;
     private EditText ltkFails;
     private Button ltkGather, ltkGo, ltkStop;
-    private TextView ltkLine, ltkMembers, ltkHist, ltkAi, ltkLog;
+    private TextView ltkLine, ltkFloor, ltkStats, ltkHist, ltkAi, ltkLog;
+    private LinearLayout ltkMembers;
+    private android.widget.ProgressBar ltkBar;
+    private static final int LTK_LOG_MAX = 100;
     private boolean ltkRunning, ltkPolling, ltkLeader;
     private int ltkNext;
     private final java.util.ArrayDeque<String> ltkLines = new java.util.ArrayDeque<>();
@@ -1191,24 +1194,160 @@ class AccountPanel extends LinearLayout {
         r2.addView(ltkStop);
         card.addView(r2);
         int gap = Ui.dp(c, 6);
-        ltkLine = Ui.text(c, "Chưa chạy", 15, Ui.DIM);
-        ltkLine.setTypeface(Typeface.DEFAULT_BOLD);
-        ltkMembers = Ui.text(c, "", 13, Ui.TEXT);
+        // --- thẻ trạng thái: tầng x/32 + thanh tiến độ + số trận / thua
+        LinearLayout box = new LinearLayout(c);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(Ui.round(c, Ui.FIELD, 12));
+        box.setPadding(gap * 2, gap * 2, gap * 2, gap * 2);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
+        blp.topMargin = gap * 2;
+        card.addView(box, blp);
+        ltkFloor = Ui.text(c, "🗼 Chưa chạy", 18, Ui.TEXT);
+        ltkFloor.setTypeface(Typeface.DEFAULT_BOLD);
+        box.addView(ltkFloor);
+        ltkBar = new android.widget.ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal);
+        ltkBar.setMax(32);
+        ltkBar.setProgress(0);
+        ltkBar.setProgressTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+        ltkBar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Ui.LINE));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, Ui.dp(c, 10));
+        plp.topMargin = gap;
+        plp.bottomMargin = gap;
+        box.addView(ltkBar, plp);
+        ltkStats = Ui.text(c, "", 13, Ui.DIM);
+        box.addView(ltkStats);
+        ltkLine = Ui.text(c, "", 14, Ui.TEXT);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
+        slp.topMargin = gap;
+        box.addView(ltkLine, slp);
+        // --- đội: mỗi người 1 dòng chip
+        card.addView(label(c, "👥 Đội"));
+        ltkMembers = new LinearLayout(c);
+        ltkMembers.setOrientation(LinearLayout.VERTICAL);
+        card.addView(ltkMembers);
+        card.addView(label(c, "🏁 Tầng đã qua"));
         ltkHist = Ui.text(c, "", 12, 0xFFC9CED6);
-        ltkAi = Ui.text(c, "", 12, Ui.ACCENT);
-        for (TextView t : new TextView[]{ltkLine, ltkMembers, ltkHist, ltkAi}) {
-            t.setBackground(Ui.round(c, Ui.FIELD, 8));
-            t.setPadding(gap + gap, gap, gap, gap);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-            lp.topMargin = gap;
-            card.addView(t, lp);
+        card.addView(label(c, "🧠 Trận đánh"));
+        ltkAi = Ui.text(c, "", 12, Ui.TEXT);
+        for (TextView t : new TextView[]{ltkHist, ltkAi}) {
+            t.setBackground(Ui.round(c, Ui.FIELD, 10));
+            t.setPadding(gap * 2, gap, gap, gap);
+            t.setLineSpacing(0, 1.15f);
         }
+        int hi = card.indexOfChild(ltkMembers) + 2;
+        card.addView(ltkHist, hi);
+        card.addView(ltkAi);
+        card.addView(label(c, "📜 Nhật ký (" + LTK_LOG_MAX + " dòng gần nhất)"));
         ltkLog = Ui.text(c, "", 12, Ui.TEXT);
         ltkLog.setTypeface(Typeface.MONOSPACE);
         ltkLog.setTextIsSelectable(true);
+        ltkLog.setLineSpacing(0, 1.1f);
+        ltkLog.setBackground(Ui.round(c, 0xFF181B21, 10));
+        ltkLog.setPadding(gap * 2, gap, gap, gap);
         card.addView(ltkLog);
         sec.addView(card);
+        applyLtk(null);
         refreshLtk();
+    }
+
+    // ---- tô màu nhật ký 2K
+    private static final java.util.regex.Pattern LTK_ACT = java.util.regex.Pattern.compile(
+            "\\[L(\\d+)\\] (.+?) -> (.+?) \\(([^)]*)\\) @(\\(\\d+, ?\\d+\\))");
+    private static final java.util.regex.Pattern LTK_TIME = java.util.regex.Pattern.compile("^\\d\\d:\\d\\d:\\d\\d ");
+
+    private static int ltkWhyColor(String why) {
+        switch (why) {
+            case "dmg": return 0xFFFF9E64;       // đánh đơn: cam
+            case "aoe": return 0xFFFF5C7A;       // đánh lan: đỏ hồng
+            case "control": return 0xFFB98CFF;   // khống chế: tím
+            case "heal": return 0xFF5EE39B;      // hồi máu: xanh lá
+            case "revive": return 0xFF2BF0C8;    // hồi sinh: ngọc
+            case "cleanse": return 0xFF7FD4FF;   // giải trạng thái: xanh trời
+            case "buff": return 0xFFFFD45C;      // khiên / buff: vàng
+            case "dispel": return 0xFFFF8AD8;    // xoá khiên địch: hồng
+            default: return 0xFF9AA0AA;          // đánh thường / dự phòng
+        }
+    }
+
+    private static String ltkWhyLabel(String why) {
+        switch (why) {
+            case "dmg": return "đánh";
+            case "aoe": return "đánh lan";
+            case "control": return "khống chế";
+            case "heal": return "hồi máu";
+            case "revive": return "hồi sinh";
+            case "cleanse": return "giải";
+            case "buff": return "khiên/buff";
+            case "dispel": return "xoá khiên";
+            default: return why;
+        }
+    }
+
+    private static void ltkPaint(android.text.SpannableStringBuilder sb, int from, int to, int color, boolean bold) {
+        if (from >= to) return;
+        sb.setSpan(new android.text.style.ForegroundColorSpan(color), from, to, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (bold) sb.setSpan(new android.text.style.StyleSpan(Typeface.BOLD), from, to,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+
+    /** 1 dòng nhật ký -> chữ có màu: giờ mờ; lệnh AUTO: tên (NV vàng, võ tướng xanh) + skill theo vai + ô đích. */
+    private static void ltkAppend(android.text.SpannableStringBuilder sb, String line) {
+        int start = sb.length();
+        java.util.regex.Matcher tm = LTK_TIME.matcher(line);
+        String rest = line;
+        if (tm.find()) {
+            sb.append(line, 0, tm.end());
+            ltkPaint(sb, start, sb.length(), 0xFF6B717C, false);
+            rest = line.substring(tm.end());
+        }
+        java.util.regex.Matcher m = LTK_ACT.matcher(rest);
+        if (m.find()) {
+            sb.append("L").append(m.group(1)).append(' ');
+            ltkPaint(sb, sb.length() - m.group(1).length() - 2, sb.length(), 0xFF6B717C, false);
+            String who = m.group(2);
+            int a = sb.length();
+            sb.append(who);
+            ltkPaint(sb, a, sb.length(), "NV".equals(who) ? 0xFFFFC857 : 0xFF6FD3FF, true);
+            sb.append(" → ");
+            int col = ltkWhyColor(m.group(4));
+            a = sb.length();
+            sb.append(m.group(3));
+            ltkPaint(sb, a, sb.length(), col, true);
+            a = sb.length();
+            sb.append(" ·").append(ltkWhyLabel(m.group(4))).append(' ');
+            ltkPaint(sb, a, sb.length(), col, false);
+            a = sb.length();
+            sb.append("@").append(m.group(5).replace(" ", ""));
+            ltkPaint(sb, a, sb.length(), 0xFF8A93A3, false);
+            return;
+        }
+        int a = sb.length();
+        sb.append(rest);
+        int col = 0;
+        boolean bold = false;
+        if (rest.contains("THẮNG") || rest.contains("XONG") || rest.contains("đã đồng ý") || rest.contains("đủ đội")) {
+            col = Ui.OK; bold = rest.contains("XONG");
+        } else if (rest.contains("THUA") || rest.contains("thua trận") || rest.contains("dừng") || rest.contains("không ")
+                || rest.contains("từ chối") || rest.contains("lỗi")) {
+            col = Ui.BAD;
+        } else if (rest.matches(".*Tầng \\d+/\\d+.*— \\d+ trận.*")) {
+            col = Ui.ACCENT; bold = true;
+        } else if (rest.contains("⚠") || rest.contains("chưa ")) {
+            col = Ui.WARN;
+        } else if (rest.contains("mời") || rest.contains("đội")) {
+            col = 0xFF8FC1FF;
+        }
+        if (col != 0) ltkPaint(sb, a, sb.length(), col, bold);
+    }
+
+    private TextView ltkChip(Context c, String text, int color) {
+        TextView t = Ui.text(c, text, 12, color);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        int p = Ui.dp(c, 6);
+        t.setPadding(p + p / 2, p / 2, p + p / 2, p / 2);
+        android.graphics.drawable.GradientDrawable g = Ui.round(c, (color & 0x00FFFFFF) | 0x33000000, 99);
+        t.setBackground(g);
+        return t;
     }
 
     private void onLtkGather() {
@@ -1275,16 +1414,19 @@ class AccountPanel extends LinearLayout {
             JSONArray ls = x.optJSONArray("lines");
             if (ls != null) for (int i = 0; i < ls.length(); i++) {
                 ltkLines.addLast(ls.optString(i));
-                while (ltkLines.size() > 200) ltkLines.removeFirst();
+                while (ltkLines.size() > LTK_LOG_MAX) ltkLines.removeFirst();
             }
             ltkNext = x.optInt("next", ltkNext);
             ltkRunning = x.optBoolean("running");
             ltkLeader = "leader".equals(x.optString("role", "leader"));
             if (ls != null && ls.length() > 0) {
-                StringBuilder sb = new StringBuilder();
+                android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
                 java.util.Iterator<String> it = ltkLines.descendingIterator();
-                while (it.hasNext()) sb.append(it.next()).append('\n');
-                ltkLog.setText(sb.toString());
+                while (it.hasNext()) {
+                    ltkAppend(sb, it.next().replace("  🧠 ", ""));
+                    if (it.hasNext()) sb.append('\n');
+                }
+                ltkLog.setText(sb);
             }
             applyLtk(x.optJSONObject("tower2k"));
             refreshLtk();
@@ -1293,52 +1435,123 @@ class AccountPanel extends LinearLayout {
     }
 
     private void applyLtk(JSONObject t) {
+        Context c = ltkFloor.getContext();
         if (t == null) {
-            ltkLine.setText(ltkRunning ? "● Đang chạy 2K" : "Chưa chạy");
-            ltkMembers.setText("");
-            ltkHist.setText("");
+            ltkFloor.setText(ltkRunning ? "🗼 Đang chạy 2K…" : "🗼 Chưa chạy");
+            ltkBar.setProgress(0);
+            ltkStats.setText("Bấm 📍 Tập trung 2K để bắt đầu");
+            ltkLine.setText("");
+            ltkMembers.removeAllViews();
+            ltkHist.setText("Chưa qua tầng nào");
             ltkAi.setText("");
             return;
         }
         String phase = t.optString("phase");
-        StringBuilder h = new StringBuilder();
-        if ("run".equals(phase) || t.has("floor_no")) {
-            h.append(t.optString("label", "")).append("  (map ").append(t.optInt("scene")).append(")");
-            h.append("\nTrận ").append(t.optInt("won")).append("/").append(t.optInt("fights"));
-            h.append("  ·  Thua liền ").append(t.optInt("fails")).append("/").append(t.optInt("max_fails", 10));
-            h.append("\n").append(t.optString("state", ""));
+        int floorNo = t.optInt("floor_no"), floors = t.optInt("floors", 32);
+        if (floorNo > 0) {
+            ltkFloor.setText("🗼 Tầng " + floorNo + "/" + floors + "  ·  map " + t.optInt("scene"));
+            ltkBar.setMax(Math.max(1, floors));
+            ltkBar.setProgress("done".equals(phase) ? floors : Math.max(0, floorNo - 1));
         } else {
-            h.append(t.optString("state", ""));
+            ltkFloor.setText("done".equals(phase) ? "🗼 Xong 2K" : "🗼 Chuẩn bị");
+            ltkBar.setProgress("done".equals(phase) ? ltkBar.getMax() : 0);
         }
-        if (t.optBoolean("in_battle")) h.append("\n⚔ Đang trong trận");
-        ltkLine.setText(h.toString());
+        int tint = "done".equals(phase) ? Ui.OK : "stopped".equals(phase) ? Ui.WARN : Ui.ACCENT;
+        ltkBar.setProgressTintList(android.content.res.ColorStateList.valueOf(tint));
+        JSONArray hi = t.optJSONArray("history");
+        int passed = hi == null ? 0 : hi.length();
+        android.text.SpannableStringBuilder st = new android.text.SpannableStringBuilder();
+        if (floorNo > 0) {
+            int a = st.length();
+            st.append("⚔ ").append(String.valueOf(t.optInt("won"))).append("/").append(String.valueOf(t.optInt("fights")))
+                    .append(" trận");
+            ltkPaint(st, a, st.length(), Ui.OK, true);
+            st.append("   ");
+            a = st.length();
+            int fails = t.optInt("fails");
+            st.append("✖ thua liền ").append(String.valueOf(fails)).append("/").append(String.valueOf(t.optInt("max_fails", 10)));
+            ltkPaint(st, a, st.length(), fails > 0 ? Ui.BAD : Ui.DIM, fails > 0);
+            st.append("   ");
+        }
+        int a = st.length();
+        st.append("🏁 đã qua ").append(String.valueOf(passed)).append(" tầng");
+        ltkPaint(st, a, st.length(), 0xFF8FC1FF, false);
+        ltkStats.setText(st);
+        String state = t.optString("state", "");
+        if (t.optBoolean("in_battle") && !state.contains("Đang trong trận")) state += (state.isEmpty() ? "" : "\n") + "⚔ Đang trong trận";
+        ltkLine.setText(state);
         ltkLine.setTextColor("done".equals(phase) ? Ui.OK : "stopped".equals(phase) ? Ui.WARN : Ui.TEXT);
+        // đội
+        ltkMembers.removeAllViews();
         JSONArray m = t.optJSONArray("members");
-        StringBuilder ms = new StringBuilder();
-        if (m != null) for (int i = 0; i < m.length(); i++) {
+        if (m == null || m.length() == 0) {
+            ltkMembers.addView(Ui.text(c, "member".equals(phase) ? "Tab này là thành viên, đi theo đội trưởng"
+                    : "Không mời ai — đi một mình", 13, Ui.DIM));
+        } else for (int i = 0; i < m.length(); i++) {
             JSONObject o = m.optJSONObject(i);
             if (o == null) continue;
-            ms.append(i > 0 ? "\n" : "").append(o.optBoolean("ok") ? "✅ " : "⏳ ").append(o.optString("name"))
-                    .append(" (").append(o.optString("kind")).append(") — ").append(o.optString("state"));
+            boolean ok = o.optBoolean("ok");
+            LinearLayout row = Ui.row(c);
+            row.setBackground(Ui.round(c, Ui.FIELD, 10));
+            int p = Ui.dp(c, 6);
+            row.setPadding(p * 2, p, p, p);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            int pos = o.optInt("pos");
+            row.addView(ltkChip(c, ok ? (pos > 0 ? "ô " + pos : "✓") : "…", ok ? Ui.OK : Ui.WARN));
+            TextView nm = Ui.text(c, "  " + o.optString("name"), 14, Ui.TEXT);
+            nm.setTypeface(Typeface.DEFAULT_BOLD);
+            row.addView(nm);
+            boolean bot = "bot".equals(o.optString("kind"));
+            TextView kd = ltkChip(c, bot ? "tab bot" : "người ngoài", bot ? 0xFF6FD3FF : 0xFFB98CFF);
+            LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(-2, -2);
+            klp.leftMargin = p;
+            row.addView(kd, klp);
+            LinearLayout col = new LinearLayout(c);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.addView(row);
+            String s2 = o.optString("state");
+            if (!ok || !s2.startsWith("đã vào đội")) {
+                TextView sv = Ui.text(c, s2, 12, s2.contains("server báo") ? Ui.BAD : Ui.DIM);
+                sv.setPadding(p * 2, 0, p, p);
+                col.addView(sv);
+            }
+            col.setBackground(Ui.round(c, Ui.FIELD, 10));
+            row.setBackground(null);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = p;
+            ltkMembers.addView(col, lp);
         }
-        ltkMembers.setText(ms.length() == 0 ? ("member".equals(phase) ? "Tab này là thành viên, đi theo đội trưởng"
-                : "Không mời ai — đi một mình") : ms.toString());
-        JSONArray hi = t.optJSONArray("history");
-        StringBuilder hs = new StringBuilder();
+        // tầng đã qua
+        android.text.SpannableStringBuilder hs = new android.text.SpannableStringBuilder();
         if (hi != null) for (int i = hi.length() - 1; i >= 0; i--) {
             JSONObject o = hi.optJSONObject(i);
             if (o == null) continue;
             int s = o.optInt("secs");
-            hs.append("✓ ").append(o.optString("label")).append(" — ").append(o.optInt("fights")).append(" trận, ")
-                    .append(s / 60).append("p").append(String.format(VI, "%02d", s % 60)).append("s");
+            int b = hs.length();
+            hs.append("✓ ").append(o.optString("label"));
+            ltkPaint(hs, b, hs.length(), Ui.OK, false);
+            b = hs.length();
+            hs.append("  ").append(String.valueOf(o.optInt("fights"))).append(" trận · ")
+                    .append(String.valueOf(s / 60)).append("p").append(String.format(VI, "%02d", s % 60)).append("s");
+            ltkPaint(hs, b, hs.length(), Ui.DIM, false);
             if (i > 0) hs.append('\n');
         }
-        ltkHist.setText(hs.length() == 0 ? "Chưa qua tầng nào" : hs.toString());
+        if (hs.length() == 0) hs.append("Chưa qua tầng nào");
+        ltkHist.setText(hs);
+        // AUTO
         JSONArray ai = t.optJSONArray("ai");
-        StringBuilder as = new StringBuilder(t.optBoolean("smart", true) ? "🧠 AUTO thông minh" : "Đánh thường");
-        as.append(" · ").append(t.optInt("battles")).append(" trận");
-        if (ai != null) for (int i = ai.length() - 1; i >= 0; i--) as.append('\n').append(ai.optString(i));
-        ltkAi.setText(as.toString());
+        android.text.SpannableStringBuilder as = new android.text.SpannableStringBuilder();
+        a = as.length();
+        as.append(t.optBoolean("smart", true) ? "🧠 AUTO thông minh" : "Đánh thường");
+        ltkPaint(as, a, as.length(), Ui.ACCENT, true);
+        a = as.length();
+        as.append(" · ").append(String.valueOf(t.optInt("battles"))).append(" trận");
+        ltkPaint(as, a, as.length(), Ui.DIM, false);
+        if (ai != null) for (int i = ai.length() - 1; i >= 0; i--) {
+            as.append('\n');
+            ltkAppend(as, ai.optString(i));
+        }
+        ltkAi.setText(as);
     }
 
     private void refreshLtk() {

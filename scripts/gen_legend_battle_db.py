@@ -5,7 +5,7 @@
 * tsr_skilldb.lua: bảng skill đã phân loại (sinh từ Skill_C.dat bởi make_skilldb.py, commit e6f6008):
   ``git show e6f6008:android/app/src/main/assets/h5bot/tsr_skilldb.lua``.
 * Npc_C.dat (data-vi, đã giải mã TSE1): bố cục theo Data/NpcData.lua của client H5 (NpcData.New) — lấy
-  hệ, cấp, độ hiếm, 3 skill + skill đặc hữu + skill cường hoá của mọi NPC (võ tướng của mình + quái).
+  hệ, cấp, độ hiếm, 3 skill + skill đặc hữu + skill cường hoá, tên của mọi NPC (võ tướng của mình + quái).
 """
 import json
 import re
@@ -41,6 +41,7 @@ def npcs(path):
     o, out = 4, {}
     for _ in range(n):
         ln = struct.unpack_from("<H", b, o)[0]
+        name = b[o + 2:o + 2 + ln].decode("utf-16le", "replace").strip()
         o += 2 + ln
         kind, nid = struct.unpack_from("<BH", b, o)
         o += 3 + 4 + 16 + 4                                 # pic, mask, 4 màu, catch/body/weapon/level
@@ -57,7 +58,7 @@ def npcs(path):
         o += 2 + 2 + 8 + 1
         rare = b[o]
         o += 1
-        out[nid] = [el, rare, lv, [s for s in sk + [special, upgrade] if s]]
+        out[nid] = [el, rare, lv, [s for s in sk + [special, upgrade] if s], name]
     return out
 
 

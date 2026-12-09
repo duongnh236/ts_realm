@@ -526,7 +526,8 @@ class SmartAI:
                 return got[0], got[1], name
         got = self.damage(me, sks, units)
         if got:
-            return got[0], got[1], "dmg"
+            s = skill(got[0])
+            return got[0], got[1], "aoe" if s and s.get("n", 1) >= 3 else "dmg"
         return DEFEND, me, "def"
 
     def track_cc(self, units):
@@ -732,7 +733,7 @@ class Fighter:
         if u.main:
             return "NV"
         d = npc_info(u.npc)
-        return u.name or (str(u.npc) if not d else "VT%d" % u.npc)
+        return u.name or ((d[4] if len(d) > 4 and d[4] else "VT%d" % u.npc) if d else str(u.npc))
 
     def skills_of(self, u):
         if u.main:
@@ -768,5 +769,5 @@ class Fighter:
             self.sent[me.pos] = sid
             self.c.send(0x32, 0x01, bytes(me.pos) + bytes(tgt.pos) + struct.pack("<H", sid)
                         + bytes([self.rnd.randint(1, 220), self.rnd.randint(0, 255)]))
-            if self.smart and (sid != ATTACK or why not in ("dmg",)):
+            if self.smart and (sid != ATTACK or why not in ("dmg", "aoe")):
                 self._say("[L%d] %s -> %s (%s) @%s" % (self.turns, self._who(me), skill_name(sid), why, tgt.pos))
