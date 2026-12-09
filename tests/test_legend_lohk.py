@@ -320,8 +320,48 @@ class LoginReply(unittest.TestCase):
 
     def test_version_in_login_tail(self):
         raw = bytes(b ^ 0xAD for b in L.login_packet("a", "b", "2.4.811"))
-        self.assertTrue(raw.endswith(b"CV\x072.4.811GL\x01LP\x01"))
+        self.assertIn(b"CV\x072.4.811GL\x01LP\x01LS", raw)
         self.assertEqual(L.login_tail("2.4.807"), bytes.fromhex("4356" "07322e342e383037" "474c014c5001"))
+
+    def test_login_tail_matches_capture_0912(self):
+        # PCAPdroid 09/12 09:10 (game sau bản vá 07/12): CV 2.4.811 GL 01 LP 01 LS L=0x21 01 + 32 byte
+        cap = bytes.fromhex("435607322e342e383131474c014c5001" "4c5321"
+                            "01a5c1bbaf11bcce204259687fd76dce79ccd28604c09d4c23e62ae64035e6723d")
+        self.assertEqual(L.login_tail("2.4.811", L.LOGIN_LS), cap)
+        raw = bytes(b ^ 0xAD for b in L.login_packet("a", "b", "2.4.811"))
+        self.assertTrue(raw.endswith(cap))
+
+    def test_board_sent_only_after_8d05(self):
+        # server thật (09/12): S:001-002 mã 0 rồi chờ C:141-005 mới gửi S:092-001/002
+        import socket
+        import threading
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        self.addCleanup(srv.close)
+        seen = []
+
+        def run():
+            c, _ = srv.accept()
+            buf = bytearray()
+            while True:
+                d = c.recv(65536)
+                if not d:
+                    break
+                buf += bytes(x ^ L.XOR for x in d)
+                for f in L.split_frames(buf):
+                    seen.append((f[6], f[7], f[9:]))
+                    if (f[6], f[7]) == (1, 0):
+                        c.sendall(L.frame(0x8D, 1, b"\x01") + L.frame(1, 2, b"\x00" + bytes(34)))
+                    elif (f[6], f[7]) == (0x8D, 5):
+                        c.sendall(L.frame(0x5C, 1, b"\x00\x00") + L.frame(0x5C, 2, full(0xFF8B)[9:]))
+            c.close()
+        threading.Thread(target=run, daemon=True).start()
+        c = L.LegendClient("127.0.0.1", srv.getsockname()[1], log=lambda *a: None)
+        c.connect("u", "p", timeout=3, auto_version=False)
+        self.addCleanup(c.close)
+        self.assertEqual(len(c.board), 25)
+        self.assertIn((0x8D, 5, L.LOGIN_ACK_8D05), seen)
 
     def test_parse_login_and_kick(self):
         self.assertEqual(L.parse_login(plain(1, 2, b"\x07")), 7)

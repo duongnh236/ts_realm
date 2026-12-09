@@ -65,12 +65,25 @@ KICK_REASON = {3: "sai 3 lần", 0x11: "sai phiên bản client", 19: "đăng nh
                45: "tài khoản bị khoá", 60: "server bảo trì", 90: "đăng nhập quá nhanh"}
 
 
-def login_tail(version: str) -> bytes:
+# Bản vá 07/12 (capture 09/12 09:10, game 2.4.811) thêm thẻ "LS" L=0x21: 01 + token 32 byte. Thiếu token thì
+# tài khoản thật bị S:002-010 "client cũ (E-AC1)" + S:001-002 mã 15. Token không phải sha256/hmac đơn giản của
+# tài khoản/mật khẩu/phiên bản; gửi lại đúng token của capture thì server nhận (thử 09/12, dùng lại được nhiều
+# lần). Đổi bằng biến môi trường TSL_LS (hex 33 byte) khi game đổi token.
+LOGIN_LS = bytes.fromhex(os.environ.get("TSL_LS") or
+                         "01a5c1bbaf11bcce204259687fd76dce79ccd28604c09d4c23e62ae64035e6723d")
+# Sau S:001-002 mã 0 client gửi C:141-005 (8d-05); server giữ S:092-001/002 (bảng lò) tới khi nhận gói này.
+LOGIN_ACK_8D05 = bytes.fromhex("010102000000000000000000")
+
+
+def login_tail(version: str, ls: bytes = None) -> bytes:
     v = version.encode("ascii")
-    return b"CV" + bytes([len(v)]) + v + bytes.fromhex("474c014c5001")
+    tail = b"CV" + bytes([len(v)]) + v + bytes.fromhex("474c014c5001")
+    if ls:
+        tail += b"LS" + bytes([len(ls)]) + ls
+    return tail
 
 
-LOGIN_TAIL = login_tail(CLIENT_VERSION)
+LOGIN_TAIL = login_tail(CLIENT_VERSION, LOGIN_LS)
 SELL_SUPER_REFRESH = 0x2E
 TOP_TIER = 4
 BOARD_REC = 11
@@ -97,7 +110,7 @@ def _l(text: str) -> bytes:
 
 
 def login_packet(account: str, password: str, version: str = None) -> bytes:
-    return frame(0x01, 0x00, LOGIN_HEAD + _l(account) + _l(password) + login_tail(version or CLIENT_VERSION))
+    return frame(0x01, 0x00, LOGIN_HEAD + _l(account) + _l(password) + login_tail(version or CLIENT_VERSION, LOGIN_LS))
 
 
 def parse_login(pkt: bytes):
@@ -422,7 +435,14 @@ class LegendClient:
         self.alive = True
         threading.Thread(target=self._reader, args=(self.sock,), daemon=True).start()
         self.sock.sendall(login_packet(account, password))
-        self.wait(lambda: self.board is not None or bool(self.login_code) or self.kick is not None, timeout)
+        end = time.time() + timeout
+        self.wait(lambda: self.board is not None or self.login_code is not None or self.kick is not None, timeout)
+        if self.login_code == 0 and self.board is None and self.kick is None:
+            try:
+                self.send(0x8D, 0x05, LOGIN_ACK_8D05)     # server chỉ gửi bảng lò sau gói này
+            except OSError:
+                return
+            self.wait(lambda: self.board is not None or self.kick is not None, max(1.0, end - time.time()))
 
     def close(self):
         self.alive = False
