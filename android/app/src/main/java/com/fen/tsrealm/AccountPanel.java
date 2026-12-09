@@ -1311,14 +1311,28 @@ class AccountPanel extends LinearLayout {
             sb.append(" → ");
             int col = ltkWhyColor(m.group(4));
             a = sb.length();
-            sb.append(m.group(3));
-            ltkPaint(sb, a, sb.length(), col, true);
+            ltkSkill(sb, m.group(3), col);
             a = sb.length();
             sb.append(" ·").append(ltkWhyLabel(m.group(4))).append(' ');
             ltkPaint(sb, a, sb.length(), col, false);
             a = sb.length();
             sb.append("@").append(m.group(5).replace(" ", ""));
             ltkPaint(sb, a, sb.length(), 0xFF8A93A3, false);
+            return;
+        }
+        int li = rest.indexOf("📋 ");
+        int ci = li < 0 ? -1 : rest.indexOf(": ", li);
+        if (li >= 0 && ci > 0) {                       // đầu trận: "📋 Võ tướng: skill [VK], skill [Hồn], …"
+            sb.append("📋 ");
+            int a = sb.length();
+            sb.append(rest.substring(li + 3, ci));
+            ltkPaint(sb, a, sb.length(), 0xFF6FD3FF, true);
+            sb.append(": ");
+            String[] sks = rest.substring(ci + 2).split(", ");
+            for (int i = 0; i < sks.length; i++) {
+                if (i > 0) sb.append(", ");
+                ltkSkill(sb, sks[i], 0xFFC9CED6);
+            }
             return;
         }
         int a = sb.length();
@@ -1338,6 +1352,30 @@ class AccountPanel extends LinearLayout {
             col = 0xFF8FC1FF;
         }
         if (col != 0) ltkPaint(sb, a, sb.length(), col, bold);
+    }
+
+    private static final int LTK_VK = 0xFFFFB13B, LTK_SOUL = 0xFFE36BFF;   // nhãn skill vũ khí chuyên dụng / hồn
+
+    /** Tên skill (tô màu theo vai) + nhãn [VK] / [Hồn] nền màu riêng. */
+    private static void ltkSkill(android.text.SpannableStringBuilder sb, String name, int col) {
+        String tag = null;
+        int k = name.lastIndexOf(" [");
+        if (k > 0 && name.endsWith("]")) {
+            tag = name.substring(k + 2, name.length() - 1);
+            name = name.substring(0, k);
+        }
+        int a = sb.length();
+        sb.append(name);
+        ltkPaint(sb, a, sb.length(), col, true);
+        if (tag != null) {
+            int tc = "VK".equals(tag) ? LTK_VK : LTK_SOUL;
+            sb.append(' ');
+            a = sb.length();
+            sb.append(' ').append(tag).append(' ');
+            sb.setSpan(new android.text.style.BackgroundColorSpan((tc & 0x00FFFFFF) | 0x40000000), a, sb.length(),
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            ltkPaint(sb, a, sb.length(), tc, true);
+        }
     }
 
     private TextView ltkChip(Context c, String text, int color) {

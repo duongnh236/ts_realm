@@ -388,6 +388,11 @@ def describe(e) -> str:
 
 
 # ---------------------------------------------------------------- client
+# Gói server gửi lúc đăng nhập mà AUTO thông minh (gắn vào sau) cần: S:008-013 skill nhân vật, S:015-008 võ tướng
+# mang theo (trang bị: vũ khí chuyên dụng). Giữ gói cuối để Fighter đọc lại.
+KEEP_LAST = {(0x08, 0x0D), (0x0F, 0x08)}
+
+
 class LegendClient:
     def __init__(self, host=HOST, port=PORT, log=print):
         self.host, self.port, self.log = host, port, log
@@ -408,6 +413,7 @@ class LegendClient:
         self.scene = None         # map đang đứng + toạ độ (S:07-00 / S:0c-00 của chính mình), cho 2K
         self.pos = None
         self.char_name = None     # tên nhân vật (S:03-00 của chính mình)
+        self.last_pkts = {}       # (op, sub) -> gói cuối (KEEP_LAST): skill nhân vật, võ tướng mang theo…
 
     # mạng
     def connect(self, account, password, timeout=15, auto_version=True):
@@ -545,6 +551,8 @@ class LegendClient:
                     and struct.unpack_from("<q", pkt, 9)[0] == self.player_id:
                 n = pkt[53]
                 self.char_name = bytes(pkt[54:54 + n]).decode("utf-8", "replace") or self.char_name
+            if (pkt[6], pkt[7]) in KEEP_LAST and len(pkt) >= 9:   # gói lúc đăng nhập mà tính năng vào sau cần
+                self.last_pkts[(pkt[6], pkt[7])] = bytes(pkt)
             bd = parse_bag_del(pkt)
             if bd is not None and bd[0] in self.items:
                 self.items[bd[0]][1] -= bd[1]

@@ -51,6 +51,8 @@ CONFIG = {
     "revive": True, "cleanse": True, "dispel": True, "buffs": True, "control": True,
     "aoe_min": 3, "finish_max_enemies": 2, "skip_untargetable": True, "cc_max_fail": 3,
     "sp_reserve": 0, "element_bonus": 1.3,
+    "extra_bonus": 1.35,          # skill vũ khí chuyên dụng / hồn: ưu tiên khi đủ SP
+    "keep_heal_sp": True,         # có skill hồi máu / hồi sinh thì skill khác phải chừa đủ SP cho nó
 }
 
 _DB = None
@@ -193,6 +195,7 @@ def parse_player_skills(b):
 
 THING = 35          # ThingData (Logic/Item.lua)
 EQUIPS = 6
+HAND_SLOT = 3       # EItemFitType.Equip_Hand: ô trang bị thứ 3 = vũ khí
 
 
 def parse_pets(b):
@@ -210,8 +213,12 @@ def parse_pets(b):
             ln = b[o]
             o += 1 + ln
             lvs = list(b[o:o + 3])
-            o += 3 + THING * EQUIPS
+            o += 3
+            hand = o + THING * (HAND_SLOT - 1)               # ô 3 = vũ khí: ThingData Id u16 @0, enhanceLv @18
+            weapon, wlv = struct.unpack_from("<H", b, hand)[0], b[hand + 18]
+            o += THING * EQUIPS
             _sub, special = b[o], b[o + 1]
+            soul = struct.unpack_from("<I", b, o + 2)[0]
             o += 2 + 4 + 1 + 1
             up = b[o]
             o += 1
@@ -219,7 +226,8 @@ def parse_pets(b):
                 raise IndexError
         except (struct.error, IndexError):
             break
-        out.append({"slot": slot, "npc": nid, "skill_lv": lvs, "special": bool(special), "upgrade": up})
+        out.append({"slot": slot, "npc": nid, "skill_lv": lvs, "special": bool(special), "upgrade": up,
+                    "weapon": weapon, "weapon_lv": wlv, "soul": soul})
     return out
 
 
@@ -241,6 +249,52 @@ def pet_skills(nid, info=None):
     else:
         out = list(base)
     return [s for s in out if skill(s)]
+
+
+def _base_name(n):
+    import re
+    return re.sub(r"\s*(rb\s*\d+|\(.*?\))\s*$", "", str(n or ""), flags=re.I).strip().casefold()
+
+
+def weapon_skill(nid, info):
+    """Skill vũ khí chuyên dụng (專武技) của võ tướng ``nid`` như UISkillPick.SetNpcSkills: vũ khí ở ô 3 là vũ khí
+    chuyên dụng của đúng võ tướng này (Item.spare3 = võ tướng gốc) -> skill theo cấp cường hoá. Bảng vũ khí ->
+    (cấp tối thiểu, skill) + chủ vũ khí lấy từ realm/weapon_skills.py (dữ liệu ExclusiveWeapon_C cùng dòng game;
+    bản web data-vi của TS Legend để trống bảng này). Chủ vũ khí so bằng mã hoặc tên gốc (bỏ "rbN")."""
+    if not info or not info.get("weapon"):
+        return None
+    try:
+        from .weapon_skills import WEAPON_OWNER, WEAPON_SKILLS
+    except Exception:
+        return None
+    tiers = WEAPON_SKILLS.get(info["weapon"])
+    if not tiers:
+        return None
+    lv = info.get("weapon_lv") or 0
+    sid = None
+    for need, sk in tiers:
+        if lv >= need:
+            sid = sk
+    if not sid:
+        return None
+    owner = WEAPON_OWNER.get(info["weapon"])
+    if owner and owner != nid:
+        on, mn = npc_info(owner), npc_info(nid)
+        on = on[4] if on and len(on) > 4 else None
+        mn = mn[4] if mn and len(mn) > 4 else None
+        if on and mn and _base_name(on) != _base_name(mn):
+            return None                                  # vũ khí của võ tướng khác: không có skill
+    return sid
+
+
+def soul_skills(nid, souls):
+    """Skill hồn (Soul.AppendSoulSkills): hồn đang gắn cho võ tướng ``nid`` (rSoul.equipId = mã võ tướng) -> tối đa
+    4 skill. ``souls``: dict sn -> hồn của legend_soul (S:120-008)."""
+    out = []
+    for so in list((souls or {}).values()):
+        if so.get("equip") == nid:
+            out += [k["id"] for k in so.get("skills", ()) if k.get("id")]
+    return out
 
 
 # ---------------------------------------------------------------- vùng đánh
@@ -287,6 +341,8 @@ class SmartAI:
         self.reset()
 
     def reset(self):
+        self.extra = set()             # skill vũ khí / hồn của đơn vị đang tính (Fighter đặt trước decide)
+        self.keep = 0                  # SP chừa cho hồi máu / hồi sinh của đơn vị đang tính
         self.turn = 0
         self.cc_fail, self.last_cc, self.buff_turn = {}, {}, {}
 
@@ -318,7 +374,10 @@ class SmartAI:
 
     def can_pay(self, me, sid):
         s = skill(sid)
-        return bool(s) and me.sp - (self.cfg["sp_reserve"] or 0) >= s.get("sp", 0)
+        if not s:
+            return False
+        keep = 0 if (s.get("heal") or s.get("revive")) else self.keep
+        return me.sp - (self.cfg["sp_reserve"] or 0) - keep >= s.get("sp", 0)
 
     @staticmethod
     def _pick(sks, pred):
@@ -469,6 +528,8 @@ class SmartAI:
                     val *= 0.5
                 if s.get("scc"):
                     val *= 0.8
+                if sid in self.extra:
+                    val *= self.cfg.get("extra_bonus", 1.0)
                 if bv is None or val > bv:
                     best, bt, bv = sid, u, val
         if best and bv >= 3:
@@ -503,6 +564,8 @@ class SmartAI:
                     if not aoe:
                         v *= 0.8
                 v += kills * 0.5
+                if sid in self.extra:
+                    v *= self.cfg.get("extra_bonus", 1.0)
                 if prefer == sid:
                     v += 100
                 if bv is None or v > bv:
@@ -520,6 +583,12 @@ class SmartAI:
         for u in units:
             if not u.ally:
                 u.threat = self.threat(u)
+        self.keep = 0
+        if self.cfg.get("keep_heal_sp"):
+            cost = [skill(x).get("sp", 0) for x in sks if skill(x) and (skill(x).get("heal") or skill(x).get("revive"))]
+            self.keep = min(cost) if cost else 0
+            if me.sp < self.keep:              # SP đã không đủ hồi máu thì chừa cũng vô ích
+                self.keep = 0
         for name in ("revive", "heal", "cleanse", "dispel", "control", "buff"):
             got = getattr(self, name)(me, sks, units)
             if got:
@@ -567,6 +636,14 @@ class Fighter:
         self.banned = set()
         self.errors = 0
         self.lines = []                 # nhật ký quyết định gần nhất (cho app)
+        self._listed = {}               # võ tướng -> dòng danh sách skill đã ghi
+        for key in ((0x08, 0x0D), (0x0F, 0x08)):    # skill nhân vật + võ tướng gửi lúc đăng nhập (trước khi gắn)
+            pkt = (getattr(client, "last_pkts", None) or {}).get(key)
+            if pkt:
+                try:
+                    self.on_packet(pkt)
+                except Exception:
+                    pass
         client.listeners.append(self.on_packet)
 
     def detach(self):
@@ -663,6 +740,11 @@ class Fighter:
         self.sent = {}
         self.refused_now = set()
         self.ai.reset()
+        if self.smart:
+            try:
+                self._list_skills()
+            except Exception:
+                pass
 
     def _join(self, units):
         for u in units:
@@ -735,13 +817,41 @@ class Fighter:
         d = npc_info(u.npc)
         return u.name or ((d[4] if len(d) > 4 and d[4] else "VT%d" % u.npc) if d else str(u.npc))
 
+    def extras_of(self, u):
+        """{skill: "VK" | "Hồn"} thêm cho võ tướng ``u`` (vũ khí chuyên dụng + hồn đang gắn), chỉ skill bấm được."""
+        if u.main or not u.mine:
+            return {}
+        out = {}
+        w = weapon_skill(u.npc, self.pets.get(u.npc))
+        if w and skill(w):
+            out[w] = "VK"
+        for k in soul_skills(u.npc, getattr(self.c, "souls", None)):
+            if skill(k) and k not in out:
+                out[k] = "Hồn"
+        return out
+
     def skills_of(self, u):
         if u.main:
             sks = [s for s, lv in self.my_skills.items() if lv and skill(s)]
         else:
             sks = pet_skills(u.npc, self.pets.get(u.npc))
+            sks += [k for k in self.extras_of(u) if k not in sks]
         key = "nv" if u.main else u.npc
         return [s for s in sks if (key, s) not in self.banned and (key, s) not in self.refused_now]
+
+    def _tag(self, u, sid):
+        t = self.extras_of(u).get(sid) if u is not None else None
+        return " [%s]" % t if t else ""
+
+    def _list_skills(self):
+        """Đầu trận: 1 dòng / võ tướng của mình liệt kê skill bot thấy (đánh dấu [VK] / [Hồn]); chỉ ghi khi đổi."""
+        for u in sorted((x for x in self.units.values() if x.mine and not x.main), key=lambda x: x.pos):
+            sks = self.skills_of(u)
+            ex = self.extras_of(u)
+            line = ", ".join(skill_name(k) + (" [%s]" % ex[k] if k in ex else "") for k in sks) or "chỉ đánh thường"
+            if self._listed.get(u.npc) != line:
+                self._listed[u.npc] = line
+                self._say("📋 %s: %s" % (self._who(u), line))
 
     def _turn(self):
         self.turns += 1
@@ -760,6 +870,7 @@ class Fighter:
             sid, tgt, why = ATTACK, foes[0], "thường"
             if self.smart:
                 try:
+                    self.ai.extra = set(self.extras_of(me))
                     sid, tgt, why = self.ai.decide(me, self.skills_of(me), units)
                     if tgt is None:
                         sid, tgt, why = ATTACK, foes[0], "dự phòng"
@@ -770,4 +881,5 @@ class Fighter:
             self.c.send(0x32, 0x01, bytes(me.pos) + bytes(tgt.pos) + struct.pack("<H", sid)
                         + bytes([self.rnd.randint(1, 220), self.rnd.randint(0, 255)]))
             if self.smart and (sid != ATTACK or why not in ("dmg", "aoe")):
-                self._say("[L%d] %s -> %s (%s) @%s" % (self.turns, self._who(me), skill_name(sid), why, tgt.pos))
+                self._say("[L%d] %s -> %s%s (%s) @%s" % (self.turns, self._who(me), skill_name(sid), self._tag(me, sid),
+                                                         why, tgt.pos))
