@@ -167,6 +167,7 @@ class Dungeon:
         self.turns = 0
         self.step = 0                 # số S:14-01 (bước sự kiện) đã nhận
         self.lock = threading.Lock()
+        self.ai = None                # legend_smartai.Fighter (AUTO thông minh): có thì nó ra lệnh thay đánh thường
         client.listeners.append(self.on_packet)
 
     def detach(self):
@@ -200,6 +201,9 @@ class Dungeon:
             self.step += 1
 
     def _act(self):
+        if self.ai is not None:
+            self.turns += 1
+            return
         with self.lock:
             mine, foes = list(self.mine), list(self.foes)
         if not mine or not foes:
@@ -307,7 +311,7 @@ class Dungeon:
 
 # ---------------------------------------------------------------- vòng chạy
 def run(client, ids=None, mode="sweep", buy=True, max_gold=None, max_buys=None, log=print,
-        should_stop=lambda: False, state=None, sleep=time.sleep):
+        should_stop=lambda: False, state=None, sleep=time.sleep, smart=False):
     """Với mỗi PB đơn trong ``ids`` (mặc định tất cả): dùng hết lượt (quét; chưa có dấu quét thì đánh) rồi mua
     thêm lượt và dùng tiếp tới khi server báo đã mua tối đa / hết ngân sách ``max_gold``.
     ``mode``: "sweep" (quét, không quét được thì đánh) hoặc "fight" (luôn vào đánh).
@@ -315,6 +319,9 @@ def run(client, ids=None, mode="sweep", buy=True, max_gold=None, max_buys=None, 
     st = state if state is not None else {}
     st.update(dungeons={}, gold=0, rewards={}, runs=0, bought=0)
     d = Dungeon(client, log=log)
+    if smart:
+        from .legend_smartai import Fighter
+        d.ai = Fighter(client, smart=True, log=lambda m: log("  🧠 " + m))
     try:
         for did in (ids or ids_for("all")):
             if should_stop():
@@ -374,6 +381,8 @@ def run(client, ids=None, mode="sweep", buy=True, max_gold=None, max_buys=None, 
         return _done(st, log, "dừng theo yêu cầu" if should_stop() else "xong")
     finally:
         d.detach()
+        if d.ai is not None:
+            d.ai.detach()
 
 
 def _one_run(d, did, mode, log, should_stop):

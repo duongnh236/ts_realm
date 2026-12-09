@@ -2,7 +2,8 @@
 
     pb_list()                       -> [{"id", "name"}]  các PB đơn biết được (Dungeon_C.dat)
     pb_start(tab, user, pw, opts)   -> {"ok"}  opts: {kind: "solo"|"team"|"all", mode: "sweep"|"fight", buy: bool,
-                                                     max_gold, max_buys, ids: [..] (ưu tiên hơn kind)}
+                                                     max_gold, max_buys, ids: [..] (ưu tiên hơn kind),
+                                                     smart: bool (AUTO thông minh thay đánh thường)}
     pb_stop(tab)                    -> {"ok"}
     pb_status(tab, since)           -> {"running", "next", "lines", "summary", "runs", "bought", "gold", "gold_now"}
 """
@@ -71,6 +72,7 @@ def pb_start(tab, user, pw, opts_json="{}"):
     mode = "fight" if str(o.get("mode", "sweep")) == "fight" else "sweep"
     buy = bool(o.get("buy", True))
     max_gold, max_buys = _int(o.get("max_gold")), _int(o.get("max_buys"))
+    smart = bool(o.get("smart", False))
     r = _Run()
     r.running = True
     _RUNS[tab] = r
@@ -85,9 +87,10 @@ def pb_start(tab, user, pw, opts_json="{}"):
                 {"solo": "đơn", "team": "đội"}.get(kind, "đơn + đội"),
                 "quét (chưa quét được thì đánh)" if mode == "sweep" else "luôn vào đánh",
                 "mua thêm lượt tới khi hết lượt mua" if buy else "không mua thêm lượt",
-                max_gold or "∞", (", mua tối đa %d lượt/PB" % max_buys) if max_buys else ""))
+                max_gold or "∞", (", mua tối đa %d lượt/PB" % max_buys) if max_buys else "")
+                  + (" · AUTO thông minh" if smart else " · đánh thường"))
             P.run(c, ids=ids, mode=mode, buy=buy, max_gold=max_gold, max_buys=max_buys, log=r.add,
-                  should_stop=r.stop.is_set, state=r.st)
+                  should_stop=r.stop.is_set, state=r.st, smart=smart)
         except Exception as e:
             r.error = str(e)
             r.add("Lỗi: %s" % e)

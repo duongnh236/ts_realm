@@ -329,6 +329,15 @@ def parse_bag_set(pkt: bytes):
     return b[0], iid, qty
 
 
+def parse_self_scene(pkt: bytes, player_id):
+    """S:07-00 (dịch chuyển) / S:0c-00 (đổi map) của chính mình -> (scene, x, y)."""
+    if player_id is None or len(pkt) < 23 or (pkt[6], pkt[7]) not in ((0x07, 0x00), (0x0C, 0x00)):
+        return None
+    if struct.unpack_from("<q", pkt, 9)[0] != player_id:
+        return None
+    return struct.unpack_from("<HHH", pkt, 17)
+
+
 def parse_bag_del(pkt: bytes):
     """S:023-009 -> (ô, số bớt)."""
     if len(pkt) < 14 or pkt[6] != 0x17 or pkt[7] != 0x09:
@@ -396,6 +405,9 @@ class LegendClient:
         self.server_text = None   # S:002-010 lúc đăng nhập (lý do bị từ chối)
         self.player_id = None     # i64 roleId của nhân vật (S:001-002 mã 0)
         self.listeners = []       # hàm(pkt) nhận mọi gói (vd phó bản legend_pb), gọi trong luồng đọc
+        self.scene = None         # map đang đứng + toạ độ (S:07-00 / S:0c-00 của chính mình), cho 2K
+        self.pos = None
+        self.char_name = None     # tên nhân vật (S:03-00 của chính mình)
 
     # mạng
     def connect(self, account, password, timeout=15, auto_version=True):
@@ -526,6 +538,13 @@ class LegendClient:
             bs = parse_bag_set(pkt)
             if bs is not None:
                 self.items[bs[0]] = [bs[1], bs[2]]
+            here = parse_self_scene(pkt, self.player_id)
+            if here is not None:
+                self.scene, self.pos = here[0], (here[1], here[2])
+            if self.player_id is not None and pkt[6] == 0x03 and pkt[7] == 0x00 and len(pkt) >= 54 \
+                    and struct.unpack_from("<q", pkt, 9)[0] == self.player_id:
+                n = pkt[53]
+                self.char_name = bytes(pkt[54:54 + n]).decode("utf-8", "replace") or self.char_name
             bd = parse_bag_del(pkt)
             if bd is not None and bd[0] in self.items:
                 self.items[bd[0]][1] -= bd[1]

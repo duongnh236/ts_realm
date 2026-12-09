@@ -736,7 +736,6 @@ class Climb:
         """Đánh 1 điểm. ``_fight_one`` đoán thua bằng ``state.allies`` - ở TS Realm danh sách này
         rỗng sau trận ("party song 0/0" cả log 29/11) nên trận thua cũng ra "won". Đọc thêm HP
         nhân vật + võ tướng của mình NGAY trước lúc hồi máu: cả hai 0 HP = coi như thua."""
-        from train_bot import floor_crawl
         seen = {}
 
         def heal():
@@ -745,7 +744,12 @@ class Climb:
                 self.heal()
             else:
                 self.c.heal_full(force=True)
-        res = floor_crawl._fight_one(self.c, int(step["idx"]), self.stop, heal, self._lost_check)
+        fight_one = getattr(self.c, "fight_one", None)      # TS Legend (realm/legend_tower2k.py) tự đánh trận
+        if fight_one is not None:
+            res = fight_one(int(step["idx"]), self.stop, heal, self._lost_check)
+        else:
+            from train_bot import floor_crawl
+            res = floor_crawl._fight_one(self.c, int(step["idx"]), self.stop, heal, self._lost_check)
         if res is not None:
             close_dialog(self.c, self.stop, say=lambda t: self._set(state=t))
         if res == "won" and seen.get("dead"):
