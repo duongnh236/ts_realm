@@ -1,4 +1,14 @@
-"""TS Legend: phó bản đơn — quét / đánh hết lượt miễn phí rồi mua thêm lượt tới khi server báo hết lượt mua.
+"""TS Legend: phó bản đơn + đội — quét / đánh hết lượt miễn phí rồi mua thêm lượt tới khi server báo hết lượt mua.
+
+Phó bản đội (capture 09/12/2026 11:27, PB 1 "Thảo Phạt Thiên Sư" và PB 14 "Ngày Tàn Hoạn Quan"):
+  * Quét giống PB đơn, không cần phòng: C:2f-05 ``u16 id`` -> S:2f-05 ``00, u16 id, n, n×{u16, u32}`` (8 món).
+  * Mua lượt giống PB đơn (sellId 13 + id) nhưng giá 100, 200, 300 vàng; lần 4 lý do 11 (hết lượt mua).
+  * Mỗi PB đội có cờ ngày riêng (1 lượt miễn phí / PB).
+  * Đánh tay 1 mình: C:2f-02 ``u16 id, 0`` (tạo phòng) -> S:2f-02 ``00``; chủ phòng bấm bắt đầu C:2f-0c (rỗng)
+    -> S:2f-0b ``i64 roleId, 01`` (đã sẵn sàng) -> S:2f-14 ``u16 id`` + vào map. Trong PB là kịch bản nhiều bước
+    (nói NPC C:20-02 ``08`` + C:14-01 ``u16 npc``, chuyển cảnh C:14-08 ``u16``, đi bộ C:06-01 tới NPC đang di chuyển
+    S:16-02…, 5 trận) -> S:2f-0c thưởng -> C:0d-04. Đánh qua 1 lần là có dấu quét: sau đó quét được (capture quét
+    PB 14 ngay sau khi đánh). Bot chưa tự đánh PB đội: PB nào chưa có dấu quét thì báo để đánh tay 1 lần trong game.
 
 Giao thức lấy từ capture PCAPdroid 09/12/2026 11:21 (PB 3 "Khiêu Chiến Đậu Đậu", lv 81-150) và
 ``Logic/Dungeon.lua`` của client H5 (TSCC). Op viết hex như trên dây (0x2f = 47, 0x54 = 84, 0x0d = 13).
@@ -48,6 +58,18 @@ DUNGEONS = {
     12: {"name": "Tìm Đậu Đậu", "lv": (151, 200)},
     13: {"name": "Tìm Đậu Đậu", "lv": (201, 450)},
 }
+# kind 1 = phó bản đội (tối đa 5 người). Bản data-vi có 1, 14, 15, 16.
+TEAM = {
+    1: {"name": "Thảo Phạt Thiên Sư", "lv": (20, 450), "team": True},
+    61: {"name": "Kiếm Các Chiến", "lv": (40, 450), "team": True},
+    14: {"name": "Ngày Tàn Hoạn Quan", "lv": (50, 450), "team": True},
+    15: {"name": "Đại Chiến Lữ Bố", "lv": (80, 450), "team": True},
+    16: {"name": "Hỏa Thiêu Bộc Dương", "lv": (110, 450), "team": True},
+    17: {"name": "Tấn Công Giang Đông", "lv": (140, 450), "team": True},
+    38: {"name": "Kế Trảm Xa Trụ", "lv": (170, 450), "team": True},
+}
+SOLO = dict(DUNGEONS)
+DUNGEONS.update(TEAM)
 
 RESULT = {0: "thành công", 1: "không có phó bản này", 2: "không đúng cấp", 3: "đang ở trong phòng phó bản",
           4: "hết lượt", 5: "không vào được", 6: "phòng đầy", 7: "phòng không tồn tại", 8: "đang đánh",
@@ -57,7 +79,15 @@ SKIP_DUNGEON = (1, 2, 5)        # PB này không dành cho nhân vật -> bỏ q
 
 def dname(did):
     d = DUNGEONS.get(did)
-    return "%s (PB %d, lv %d-%d)" % (d["name"], did, d["lv"][0], d["lv"][1]) if d else "PB %d" % did
+    if not d:
+        return "PB %d" % did
+    return "%s%s (PB %d, lv %d-%d)" % ("[Đội] " if d.get("team") else "", d["name"], did, d["lv"][0], d["lv"][1])
+
+
+def ids_for(kind="all"):
+    """Danh sách id theo loại: "solo", "team" hoặc "all" (đơn trước, đội sau)."""
+    solo, team = sorted(SOLO), list(TEAM)
+    return solo if kind == "solo" else team if kind == "team" else solo + team
 
 
 # ---------------------------------------------------------------- giải gói
@@ -289,7 +319,7 @@ def run(client, ids=None, mode="sweep", buy=True, max_gold=None, max_buys=None, 
     st.update(dungeons={}, gold=0, rewards={}, runs=0, bought=0)
     d = Dungeon(client, log=log)
     try:
-        for did in (ids or sorted(DUNGEONS)):
+        for did in (ids or ids_for("all")):
             if should_stop():
                 break
             row = st["dungeons"].setdefault(did, {"name": dname(did), "swept": 0, "fought": 0, "bought": 0,
@@ -297,7 +327,8 @@ def run(client, ids=None, mode="sweep", buy=True, max_gold=None, max_buys=None, 
             buys = 0
             fight_ok = True
             while not should_stop():
-                code, res = _one_run(d, did, mode if fight_ok else "sweep", log, should_stop)
+                team = DUNGEONS.get(did, {}).get("team")
+                code, res = _one_run(d, did, mode if fight_ok and not team else "sweep", log, should_stop)
                 if code == 0:
                     row["swept" if res.get("swept") else "fought"] += 1
                     st["runs"] += 1
@@ -367,7 +398,8 @@ def _one_run(d, did, mode, log, should_stop):
             return (r["code"] if r else None), {"error": RESULT.get(r["code"]) if r else "không trả lời"}
         log("  %s: %s -> vào đánh" % (dname(did), RESULT[r["code"]]))
     if "event" not in DUNGEONS.get(did, {}):
-        return "nofight", {"error": "không quét được và chưa biết cách đánh PB này"}
+        return "nofight", {"error": "chưa có dấu quét — vào game đánh tay PB này 1 lần, sau đó bot quét được"
+                           if DUNGEONS.get(did, {}).get("team") else "không quét được và chưa biết cách đánh PB này"}
     log("  ⚔️ %s: vào đánh..." % dname(did))
     r = d.fight(did, should_stop)
     return r.get("code"), r

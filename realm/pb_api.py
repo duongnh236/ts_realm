@@ -1,7 +1,8 @@
 """Cầu nối app cho phó bản đơn TS Legend (legend_pb), dùng chung kết nối TS Legend của tab (Lật ô / Hồn).
 
     pb_list()                       -> [{"id", "name"}]  các PB đơn biết được (Dungeon_C.dat)
-    pb_start(tab, user, pw, opts)   -> {"ok"}  opts: {mode: "sweep"|"fight", buy: bool, max_gold, max_buys, ids: "all"|[..]}
+    pb_start(tab, user, pw, opts)   -> {"ok"}  opts: {kind: "solo"|"team"|"all", mode: "sweep"|"fight", buy: bool,
+                                                     max_gold, max_buys, ids: [..] (ưu tiên hơn kind)}
     pb_stop(tab)                    -> {"ok"}
     pb_status(tab, since)           -> {"running", "next", "lines", "summary", "runs", "bought", "gold", "gold_now"}
 """
@@ -65,7 +66,8 @@ def pb_start(tab, user, pw, opts_json="{}"):
     except ValueError:
         o = {}
     ids = o.get("ids")
-    ids = [int(x) for x in ids] if isinstance(ids, list) and ids else None
+    kind = str(o.get("kind", "all"))
+    ids = [int(x) for x in ids] if isinstance(ids, list) and ids else P.ids_for(kind)
     mode = "fight" if str(o.get("mode", "sweep")) == "fight" else "sweep"
     buy = bool(o.get("buy", True))
     max_gold, max_buys = _int(o.get("max_gold")), _int(o.get("max_buys"))
@@ -79,7 +81,8 @@ def pb_start(tab, user, pw, opts_json="{}"):
             if c is None:
                 c = sess.connect(tab, user, pw, log=r.add)
             r.client = c
-            r.add("Bắt đầu PB đơn: %s, %s, vàng tối đa %s%s" % (
+            r.add("Bắt đầu phó bản %s: %s, %s, vàng tối đa %s%s" % (
+                {"solo": "đơn", "team": "đội"}.get(kind, "đơn + đội"),
                 "quét (chưa quét được thì đánh)" if mode == "sweep" else "luôn vào đánh",
                 "mua thêm lượt tới khi hết lượt mua" if buy else "không mua thêm lượt",
                 max_gold or "∞", (", mua tối đa %d lượt/PB" % max_buys) if max_buys else ""))

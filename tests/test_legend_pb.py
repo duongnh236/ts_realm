@@ -178,5 +178,66 @@ class Run(unittest.TestCase):
         self.assertFalse([g for g in s.got if g[0] == 0x54])
 
 
+TEAM_SWEEP = bytes.fromhex("2f0500000100086a8801000000e6ea01000000e7ea0100000041ff0a000000b8ff32000000657d01000000f97d01"
+                           "0000005f8503000000")
+
+
+class TeamServer(Server):
+    """PB đội (capture 11:27): PB 1 có dấu quét, giá mua 100/200/300; PB 15 chưa đánh lần nào (mã 9)."""
+
+    def on(self, op, sub, body):
+        if (op, sub) == (0x2F, 0x05):
+            self.got.append((op, sub, body))
+            did = struct.unpack_from("<H", body)[0]
+            if did == 15:
+                self.send(0x2F, 0x05, b"\x09")
+            elif did != 1:
+                self.send(0x2F, 0x05, b"\x02")
+            elif self.free <= 0:
+                self.send(0x2F, 0x05, b"\x04")
+            else:
+                self.free -= 1
+                self.send(0x2F, 0x05, TEAM_SWEEP[3:])
+        elif (op, sub) == (0x54, 0x01) and self.bought < 3:
+            self.got.append((op, sub, body))
+            self.send(0x54, 1, struct.pack("<HBI", 13, 1, 100 * (self.bought + 1)))
+        elif (op, sub) == (0x54, 0x02):
+            self.got.append((op, sub, body))
+            self.bought += 1
+            self.free += 1
+            self.send(0x2F, 0x04, b"\x00")
+            self.send(0x54, 2, struct.pack("<HB", 13, 1))
+        else:
+            super().on(op, sub, body)
+
+
+class Team(unittest.TestCase):
+    def test_parse_team_sweep(self):
+        r = P.parse_result(pkt(TEAM_SWEEP), 0x05)
+        self.assertEqual((r["code"], r["id"], len(r["rewards"])), (0, 1, 8))
+
+    def test_ids(self):
+        self.assertEqual(P.ids_for("solo"), list(range(2, 14)))
+        self.assertIn(1, P.ids_for("team"))
+        self.assertIn(14, P.ids_for("team"))
+        self.assertTrue(P.dname(14).startswith("[Đội] Ngày Tàn Hoạn Quan"))
+
+    def test_team_sweep_buy_until_max_and_unswept_note(self):
+        s = TeamServer()
+        c = L.LegendClient("127.0.0.1", s.port, log=lambda *a: None)
+        c.connect("u", "p", timeout=3)
+        self.addCleanup(c.close)
+        st = P.run(c, ids=[1, 15, 16], mode="fight", log=lambda *a: None, sleep=lambda x: None)
+        row = st["dungeons"][1]
+        self.assertEqual((row["swept"], row["fought"], row["bought"], row["gold"]), (4, 0, 3, 600))
+        self.assertIn("đánh tay", st["dungeons"][15]["note"])
+        self.assertEqual(st["dungeons"][16]["note"], P.RESULT[2])
+        sent = s.got
+        self.assertIn((0x2F, 0x05, bytes.fromhex("0100")), sent)          # đúng byte capture
+        self.assertIn((0x54, 0x01, bytes.fromhex("0d000100")), sent)
+        self.assertIn((0x54, 0x02, bytes.fromhex("020d000100")), sent)
+        self.assertFalse([g for g in sent if g[:2] == (0x2F, 0x02)])     # PB đội không tự vào phòng
+
+
 if __name__ == "__main__":
     unittest.main()

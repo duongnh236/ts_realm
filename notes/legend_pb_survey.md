@@ -145,3 +145,27 @@ lượt miễn phí, mua 3 lượt giá 50/100/150, quét 3 lần, rồi gặp h
 2. PB 6-13 có trên server không.
 3. Quét lượt miễn phí khi đã có dấu quét.
 4. Đánh chỉ biết cách cho PB 2-5 (C 14-08 = id-1); PB khác chỉ quét được.
+
+## 5. Phó bản đội TS Legend (capture `PCAPdroid_09_thg 12_11_27_23.pcap`, 09/12/2026)
+
+Chơi 1 mình (không mời ai, không có gói join/invite của người khác).
+- **Quét PB 1** "Thảo Phạt Thiên Sư": C 2f-05 `01 00` → S 2f-05 `00 01 00 08 {u16 đồ, u32 số}×8`. Không cần phòng.
+- **Mua lượt** giống PB đơn: C 54-01 `0d 00 01 00` → S 54-01 `0d 00 01 [u32 giá]` → C 54-02 `02 0d 00 01 00` → S 2f-04 `00` + S 54-02 `0d 00 01`.
+  Giá 100 / 200 / 300 vàng, lần 4 S 54-01 `0d 00 00 0b` (lý do 11 = hết lượt mua). Sau mỗi lần mua thì quét.
+- **Đánh tay PB 14** "Ngày Tàn Hoạn Quan" (lượt miễn phí, chưa có dấu quét):
+  - Tạo phòng 1 mình: C 2f-02 `0e 00 00` → S 2f-02 `00`.
+  - Bắt đầu: C 2f-0c (rỗng) → S 2f-0b `i64 roleId, 01` → S 2f-14 `0e 00` + vào map.
+  - Kịch bản trong PB có 5 trận, mỗi trận đánh như PB đơn (S 0b-fa, S 34-01 / C 32-01, S 0b-00). Ở giữa các trận:
+    - nói chuyện NPC: C 20-02 `08` + C 14-01 `u16 npc`;
+    - lướt thoại: C 14-06;
+    - chuyển cảnh: C 14-08 `u16`;
+    - đi bộ: C 06-01 `u8 hướng, u16 x, u16 y` tới NPC đang di chuyển (S 16-02).
+  - Hết kịch bản: S 2f-0c thưởng `00 0e 00 08 {…}` → C 0d-04 `i64 roleId` → S 2f-0a.
+  - Sau đó PB 14 có dấu quét: mua 1 lượt 100 vàng → C 2f-05 `0e 00` quét được ngay.
+- Mỗi PB đội có lượt / ngày riêng (không dùng chung như 2-5).
+
+Đã làm: bot quét + mua lượt PB đội 1, 61, 14, 15, 16, 17, 38 (bảng TSCC + data-vi). PB nào chưa có dấu quét (mã 9) thì
+báo "đánh tay 1 lần trong game".
+
+Chưa làm: bot tự đánh PB đội. Kịch bản NPC / đi bộ khác nhau theo từng PB, mà capture chỉ có PB 14. Chế độ chủ phòng
+cho nhiều tài khoản vào cùng phòng cũng chưa làm, vì capture không có gói mời / vào phòng của người khác.

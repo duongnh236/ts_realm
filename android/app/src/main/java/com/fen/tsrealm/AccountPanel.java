@@ -130,7 +130,7 @@ class AccountPanel extends LinearLayout {
 
     // ---------- giao diện ----------
     /** Các mục (tab con) của một tài khoản: chỉ hiện một mục, khỏi phải kéo dài. */
-    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👻 Hồn", "👤 Tài khoản", "🏰 PB đơn"};
+    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👻 Hồn", "👤 Tài khoản", "🏰 Phó bản"};
     private static final int SEC_RUN = 0, SEC_2K = 1, SEC_LO = 2, SEC_FIGHT = 3, SEC_CB = 4, SEC_STAGE = 5, SEC_LOHK = 6,
             SEC_SOUL = 7, SEC_ACC = 8, SEC_PB = 9;
 
@@ -695,7 +695,7 @@ class AccountPanel extends LinearLayout {
         int p = Ui.dp(c, 10);
         lgGate.setPadding(p, p, p, p);
         LinearLayout card = Ui.card(c, "🔐 Đăng nhập TS Legend");
-        card.addView(Ui.text(c, "Đăng nhập xong mới vào được 🎰 Lật ô, 👻 Hồn và 🏰 PB đơn. App kết nối thẳng tới server TS Legend "
+        card.addView(Ui.text(c, "Đăng nhập xong mới vào được 🎰 Lật ô, 👻 Hồn và 🏰 Phó bản. App kết nối thẳng tới server TS Legend "
                 + "(đừng mở game cùng tài khoản trong lúc dùng).", 12, Ui.DIM));
         lkUser = Ui.field(c, "Tài khoản TS Legend", false);
         lkPass = Ui.field(c, "Mật khẩu", true);
@@ -973,7 +973,7 @@ class AccountPanel extends LinearLayout {
     private SoulAdapter hnAdapter;
 
     // ---------- Phó bản đơn TS Legend (realm/pb_api.py, dùng chung kết nối TS Legend) ----------
-    private CheckBox pbSweep, pbBuy;
+    private CheckBox pbSweep, pbBuy, pbSolo, pbTeam;
     private EditText pbGold, pbMaxBuys;
     private Button pbGo, pbStop;
     private TextView pbState, pbLog;
@@ -982,11 +982,18 @@ class AccountPanel extends LinearLayout {
     private final java.util.ArrayDeque<String> pbLines = new java.util.ArrayDeque<>();
 
     private void buildPb(Context c, LinearLayout sec) {
-        LinearLayout card = Ui.card(c, "🏰 Phó bản đơn · TS Legend");
-        card.addView(Ui.text(c, "Dùng hết lượt mọi phó bản đơn hợp cấp: quét nếu đã có dấu quét, chưa có thì tự vào đánh "
-                + "(đánh thường cả nhân vật + đồ đệ). Hết lượt thì mua thêm lượt (giá tăng dần: 50, 100, 150… vàng) "
-                + "tới khi server báo đã mua tối đa. Dùng chung kết nối với Lật ô / Hồn (đừng mở game cùng tài khoản).", 12, Ui.DIM));
-        pbSweep = Ui.check(c, "Ưu tiên quét (chưa quét được thì vào đánh)", prefs.getBoolean("pb_sweep", true));
+        LinearLayout card = Ui.card(c, "🏰 Phó bản đơn + đội · TS Legend");
+        card.addView(Ui.text(c, "Dùng hết lượt mọi phó bản hợp cấp: quét nếu đã có dấu quét. PB đơn chưa có dấu quét thì tự vào đánh "
+                + "(đánh thường cả nhân vật + đồ đệ); PB đội chưa có dấu quét thì phải đánh tay 1 lần trong game. "
+                + "Hết lượt thì mua thêm (PB đơn 50, 100, 150 vàng; PB đội 100, 200, 300 vàng) tới khi server báo đã mua tối đa. "
+                + "Dùng chung kết nối với Lật ô / Hồn (đừng mở game cùng tài khoản).", 12, Ui.DIM));
+        pbSolo = Ui.check(c, "Phó bản đơn", prefs.getBoolean("pb_solo", true));
+        pbTeam = Ui.check(c, "Phó bản đội (quét)", prefs.getBoolean("pb_team", true));
+        LinearLayout kr = Ui.row(c);
+        kr.addView(pbSolo, new LinearLayout.LayoutParams(0, -2, 1f));
+        kr.addView(pbTeam, new LinearLayout.LayoutParams(0, -2, 1f));
+        card.addView(kr);
+        pbSweep = Ui.check(c, "Ưu tiên quét (PB đơn chưa quét được thì vào đánh)", prefs.getBoolean("pb_sweep", true));
         pbBuy = Ui.check(c, "Hết lượt thì mua thêm lượt tới khi hết lượt mua", prefs.getBoolean("pb_buy", true));
         pbGold = Ui.number(c, "0 = không giới hạn", prefs.getString("pb_gold", "0"));
         pbMaxBuys = Ui.number(c, "0 = tới khi server báo hết", prefs.getString("pb_max_buys", "0"));
@@ -1022,11 +1029,14 @@ class AccountPanel extends LinearLayout {
         if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
         if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
         if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
-        prefs.edit().putBoolean("pb_sweep", pbSweep.isChecked()).putBoolean("pb_buy", pbBuy.isChecked())
+        if (!pbSolo.isChecked() && !pbTeam.isChecked()) { toast("Chọn PB đơn hoặc PB đội"); return; }
+        prefs.edit().putBoolean("pb_solo", pbSolo.isChecked()).putBoolean("pb_team", pbTeam.isChecked())
+                .putBoolean("pb_sweep", pbSweep.isChecked()).putBoolean("pb_buy", pbBuy.isChecked())
                 .putString("pb_gold", pbGold.getText().toString()).putString("pb_max_buys", pbMaxBuys.getText().toString()).apply();
         JSONObject o = new JSONObject();
         try {
-            o.put("mode", pbSweep.isChecked() ? "sweep" : "fight").put("buy", pbBuy.isChecked())
+            o.put("kind", pbSolo.isChecked() && pbTeam.isChecked() ? "all" : pbSolo.isChecked() ? "solo" : "team")
+                    .put("mode", pbSweep.isChecked() ? "sweep" : "fight").put("buy", pbBuy.isChecked())
                     .put("max_gold", pbGold.getText().toString()).put("max_buys", pbMaxBuys.getText().toString());
         } catch (Exception ignored) {}
         pbLines.clear();
@@ -1056,7 +1066,7 @@ class AccountPanel extends LinearLayout {
                 while (it.hasNext()) sb.append(it.next()).append('\n');
                 pbLog.setText(sb.toString());
             }
-            String st = pbRunning ? "● Đang chạy PB đơn" : (pbLines.isEmpty() ? "Chưa chạy" : "● Đã dừng");
+            String st = pbRunning ? "● Đang chạy phó bản" : (pbLines.isEmpty() ? "Chưa chạy" : "● Đã dừng");
             if (x.optInt("runs") > 0 || x.optInt("bought") > 0)
                 st += "\nĐã dùng " + x.optInt("runs") + " lượt  ·  Mua " + x.optInt("bought") + " lượt  ·  "
                         + x.optInt("gold") + " vàng";
@@ -1075,7 +1085,7 @@ class AccountPanel extends LinearLayout {
         pbStop.setEnabled(pbRunning);
         pbStop.setAlpha(pbRunning ? 1f : 0.4f);
         pbState.setTextColor(pbRunning ? Ui.OK : Ui.DIM);
-        for (View v : new View[]{pbSweep, pbBuy, pbGold, pbMaxBuys}) v.setEnabled(!pbRunning);
+        for (View v : new View[]{pbSolo, pbTeam, pbSweep, pbBuy, pbGold, pbMaxBuys}) v.setEnabled(!pbRunning);
     }
 
     private void buildSoul(Context c, LinearLayout sec) {
