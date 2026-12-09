@@ -4,6 +4,7 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -72,6 +73,13 @@ class AccountPanel extends LinearLayout {
     private EditText lkUser, lkPass, lkTarget, lkGold, lkXu, lkPer;
     // Hồn TS Legend (kết nối riêng, tài khoản ở màn đăng nhập TS Legend)
     private EditText hnMax;
+    // rút hồn (shop) + số xu + báo hồn hiếm + xuất/nhập danh sách giữ
+    static final int REQ_SOUL_IMPORT = 4711;
+    private TextView hnCoins, hnRare, hnDrawState, hnCoinGold, hnCoinRainbow;
+    private EditText hnTimes;
+    private Button hnDraw1, hnDraw10, hnDrawStop;
+    private String hnCoin = "gold", hnMode = "";
+    private int hnRareCount = -1;
     private final CheckBox[] hnQ = new CheckBox[4];
     private CheckBox hnFull, hnAutoLock, hnAlbum;
     private Button hnLoad, hnGo, hnStop;
@@ -1090,6 +1098,60 @@ class AccountPanel extends LinearLayout {
     }
 
     private void buildSoul(Context c, LinearLayout sec) {
+        // hồn hiếm vừa ghép / rút ra (khung vàng như giải đặc biệt bên Lật ô)
+        hnRare = Ui.text(c, "", 15, 0xFF2B2100);
+        hnRare.setTypeface(Typeface.DEFAULT_BOLD);
+        hnRare.setBackground(Ui.round(c, 0xFFFFC83D, 10));
+        int rp = Ui.dp(c, 10);
+        hnRare.setPadding(rp, rp, rp, rp);
+        hnRare.setTextIsSelectable(true);
+        hnRare.setVisibility(GONE);
+        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
+        rl.topMargin = rl.bottomMargin = Ui.dp(c, 8);
+        sec.addView(hnRare, rl);
+
+        // rút hồn từ shop
+        LinearLayout dc = Ui.card(c, "🎲 Rút hồn (shop)");
+        dc.addView(Ui.text(c, "Rút hồn bằng xu vàng (Xu Linh Hồn) hoặc xu 7 màu (Xu Linh Hồn Huyễn Sắc): rút 1 lần tốn 1 xu, "
+                + "rút 10 lần tốn 10 xu. Xu rơi ra khi rút được cộng lại vào số xu. Hồn ra trùng danh sách giữ "
+                + "(skill hiếm / hồn cần giữ ở phần Ghép hồn) sẽ được báo khung vàng và tự khoá nếu bật.", 12, Ui.DIM));
+        hnCoins = Ui.text(c, "🟡 Xu vàng: —   🌈 Xu 7 màu: —", 15, Ui.TEXT);
+        hnCoins.setTypeface(Typeface.DEFAULT_BOLD);
+        hnCoins.setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 6));
+        dc.addView(hnCoins);
+        dc.addView(label(c, "Rút bằng"));
+        LinearLayout cr = Ui.row(c);
+        hnCoin = prefs.getString("hn_coin", "gold");
+        hnCoinGold = chip(c, "🟡 Xu vàng", v -> { hnCoin = "gold"; prefs.edit().putString("hn_coin", hnCoin).apply(); paintCoin(); });
+        hnCoinRainbow = chip(c, "🌈 Xu 7 màu", v -> { hnCoin = "rainbow"; prefs.edit().putString("hn_coin", hnCoin).apply(); paintCoin(); });
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-2, -2);
+        cl.rightMargin = Ui.dp(c, 8);
+        cr.addView(hnCoinGold, cl);
+        cr.addView(hnCoinRainbow, cl);
+        dc.addView(cr);
+        hnTimes = Ui.number(c, "1", prefs.getString("hn_times", "1"));
+        dc.addView(label(c, "Số lượt rút liên tiếp (dừng sớm khi hết xu)"));
+        dc.addView(hnTimes);
+        LinearLayout dr = Ui.row(c);
+        dr.setPadding(0, Ui.dp(c, 8), 0, 0);
+        hnDraw1 = Ui.button(c, "🎲 Rút 1 lần (1 xu)", Ui.OK);
+        hnDraw10 = Ui.button(c, "🎲 Rút 10 lần (10 xu)", Ui.ACCENT);
+        hnDraw1.setOnClickListener(v -> onSoulDraw(1));
+        hnDraw10.setOnClickListener(v -> onSoulDraw(10));
+        dr.addView(hnDraw1);
+        dr.addView(hnDraw10);
+        dc.addView(dr);
+        LinearLayout ds = Ui.row(c);
+        hnDrawStop = Ui.button(c, "■  Dừng rút", Ui.BAD);
+        hnDrawStop.setOnClickListener(v -> Py.call(x -> pollSoul(), "soul_stop", tab));
+        ds.addView(hnDrawStop);
+        dc.addView(ds);
+        hnDrawState = Ui.text(c, "", 13, Ui.DIM);
+        hnDrawState.setTypeface(Typeface.DEFAULT_BOLD);
+        dc.addView(hnDrawState);
+        sec.addView(dc);
+        paintCoin();
+
         // ghép hồn
         LinearLayout cc = Ui.card(c, "⚗ Ghép hồn");
         cc.addView(Ui.text(c, "Ghép 3 hồn cùng phẩm chất → 1 hồn (miễn phí). Cơ hội lên phẩm: Trắng 25% · Xanh lục 5% · "
@@ -1126,6 +1188,17 @@ class AccountPanel extends LinearLayout {
         hnSoulBox = new LinearLayout(c);
         hnSoulBox.setOrientation(VERTICAL);
         cc.addView(hnSoulBox);
+        LinearLayout xr = Ui.row(c);
+        xr.setPadding(0, Ui.dp(c, 6), 0, 0);
+        Button exp = Ui.button(c, "📤 Xuất danh sách giữ", Ui.ACCENT);
+        Button imp = Ui.button(c, "📥 Nạp danh sách giữ", Ui.ACCENT);
+        exp.setOnClickListener(v -> onSoulExport());
+        imp.setOnClickListener(v -> onSoulImport());
+        xr.addView(exp);
+        xr.addView(imp);
+        cc.addView(xr);
+        cc.addView(Ui.text(c, "Xuất ra Download/TSRealm (gồm skill hiếm, hồn cần giữ, hồn đánh dấu Hiếm, phẩm ghép). "
+                + "Sang máy mới: chép file qua rồi bấm Nạp.", 12, Ui.DIM));
 
         LinearLayout r = Ui.row(c);
         r.setPadding(0, Ui.dp(c, 8), 0, 0);
@@ -1519,17 +1592,36 @@ class AccountPanel extends LinearLayout {
             boolean loaded = x.optBoolean("loaded");
             int rounds = x.optInt("rounds");
             // tải lại túi khi vừa đọc xong / vừa ghép xong / đang ghép thì vài lượt một lần
+            if ("rút".equals(x.optString("mode"))) rounds = x.optInt("draws");
             boolean reload = (loaded && !hnLoaded) || (wasBusy && !hnRunning && !hnLoading && loaded)
                     || (hnRunning && rounds != hnRounds && ++hnPolls % 5 == 0);
             hnLoaded = loaded;
             hnRounds = rounds;
+            hnMode = x.optString("mode");
+            showSoulCoins(x.optJSONObject("coins"));
+            showSoulRare(x.optJSONArray("rare"), x.optInt("rare_count"));
+            if (hnDrawState != null) {
+                String ds = "";
+                if (hnRunning && "rút".equals(hnMode)) ds = "● Đang rút";
+                if ("rút".equals(hnMode) && (x.optInt("draws") > 0 || hnRunning)) {
+                    JSONObject cd = x.optJSONObject("coin_drop");
+                    ds += (ds.isEmpty() ? "" : "\n") + "Đã rút " + x.optInt("draws") + " lượt  ·  " + x.optInt("souls_got") + " hồn"
+                            + (cd == null ? "" : "  ·  xu rơi ra +" + cd.optInt("gold") + " vàng, +" + cd.optInt("rainbow") + " 7 màu");
+                    if (!hnRunning && !x.optString("reason").isEmpty()) ds += "\nDừng vì: " + x.optString("reason");
+                }
+                hnDrawState.setText(ds);
+                hnDrawState.setTextColor(hnRunning ? Ui.OK : Ui.DIM);
+            }
             String st;
             if (hnLoading) st = "● Đang đăng nhập, đọc túi hồn…";
+            else if (hnRunning && "rút".equals(hnMode)) st = "● Đang rút hồn (xem phần Rút hồn)";
             else if (hnRunning) st = "● Đang ghép";
             else if (hnAlive) st = "● Đã kết nối";
             else st = loaded ? "● Mất kết nối" : "Chưa tải túi hồn";
-            if (rounds > 0 || hnRunning) st += "\nĐã ghép " + rounds + " lần  ·  lên phẩm " + x.optInt("up") + " lần";
-            if (!x.optString("reason").isEmpty() && !hnRunning) st += "\nDừng vì: " + x.optString("reason");
+            if (!"rút".equals(hnMode)) {
+                if (rounds > 0 || hnRunning) st += "\nĐã ghép " + rounds + " lần  ·  lên phẩm " + x.optInt("up") + " lần";
+                if (!x.optString("reason").isEmpty() && !hnRunning) st += "\nDừng vì: " + x.optString("reason");
+            }
             if (!x.optString("error").isEmpty()) st += "\n❌ " + x.optString("error");
             hnState.setText(st);
             if (lgLogging && !hnLoading) legendLoginDone(hnAlive, x.optString("error"));
@@ -1538,6 +1630,144 @@ class AccountPanel extends LinearLayout {
             updateLegendState();
             if (reload) loadSoulBag();
         }, "soul_status", tab, hnNext);
+    }
+
+    private void paintCoin() {
+        if (hnCoinGold == null) return;
+        paint(getContext(), hnCoinGold, "gold".equals(hnCoin));
+        paint(getContext(), hnCoinRainbow, "rainbow".equals(hnCoin));
+    }
+
+    private void showSoulCoins(JSONObject co) {
+        if (hnCoins == null) return;
+        if (co == null || !co.optBoolean("known")) {
+            hnCoins.setText("🟡 Xu vàng: —   🌈 Xu 7 màu: —" + (hnAlive ? "" : "\n(bấm ⟳ Tải lại túi hồn để đọc số xu)"));
+            hnCoins.setTextColor(Ui.DIM);
+            return;
+        }
+        hnCoins.setText("🟡 Xu vàng: " + String.format(VI, "%,d", co.optInt("gold"))
+                + "   🌈 Xu 7 màu: " + String.format(VI, "%,d", co.optInt("rainbow")));
+        hnCoins.setTextColor(Ui.TEXT);
+    }
+
+    /** Khung vàng: hồn hiếm (nằm trong danh sách giữ) vừa ghép / rút ra, mới nhất trên cùng; toast khi có hồn mới. */
+    private void showSoulRare(JSONArray r, int total) {
+        if (hnRare == null || r == null) return;
+        if (total == hnRareCount) return;
+        boolean fresh = hnRareCount >= 0 && total > hnRareCount;
+        hnRareCount = total;
+        if (total == 0) { hnRare.setVisibility(GONE); return; }
+        StringBuilder sb = new StringBuilder("🌟 HỒN HIẾM: " + total + " con");
+        for (int i = r.length() - 1; i >= 0; i--) {
+            JSONObject o = r.optJSONObject(i);
+            if (o == null) continue;
+            int q = Math.max(0, Math.min(3, o.optInt("quality")));
+            sb.append("\n").append("rút".equals(o.optString("src")) ? "🎲 " : "⚗ ").append(o.optString("t")).append("  ")
+                    .append(o.optString("name")).append(" [").append(HN_Q_NAMES[q]).append("]");
+            JSONArray sk = o.optJSONArray("skills");
+            if (sk != null && sk.length() > 0) {
+                sb.append("  ·  ");
+                for (int k = 0; k < sk.length(); k++) {
+                    if (k > 0) sb.append(", ");
+                    sb.append(sk.optJSONObject(k).optString("name")).append(" Lv").append(sk.optJSONObject(k).optInt("lv"));
+                }
+            }
+            sb.append("\n      ↳ ").append(o.optString("reason"));
+        }
+        hnRare.setText(sb.toString());
+        hnRare.setVisibility(VISIBLE);
+        if (fresh) {
+            JSONObject last = r.optJSONObject(r.length() - 1);
+            toast("🌟 Ra hồn hiếm: " + (last == null ? "" : last.optString("name")) + "!");
+        }
+    }
+
+    private void onSoulDraw(int n) {
+        if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
+        if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
+        if (hnRunning) { toast("Đang ghép / rút — dừng trước"); return; }
+        if (!hnAlive) { toast("Chưa kết nối — bấm ⟳ Tải lại túi hồn trước"); return; }
+        prefs.edit().putString("hn_times", hnTimes.getText().toString()).apply();
+        JSONObject o = soulOpts();
+        try {
+            o.put("coin", hnCoin).put("n", n).put("times", hnTimes.getText().toString());
+        } catch (Exception ignored) {}
+        hnRunning = true;
+        hnMode = "rút";
+        refreshSoul();
+        Py.call(x -> { if (!x.optBoolean("ok")) { hnRunning = false; toast(x.optString("error")); } pollSoul(); },
+                "soul_draw", tab, o.toString());
+    }
+
+    private void onSoulExport() {
+        Py.call(x -> {
+            if (!x.optBoolean("ok")) { toast("Không xuất được: " + x.optString("error")); return; }
+            String name = x.optString("name"), text = x.optString("text");
+            int ns = x.optInt("skills"), nh = x.optInt("souls"), np = x.optInt("protected");
+            new Thread(() -> {
+                String msg;
+                try {
+                    File tmp = new File(getContext().getCacheDir(), name);
+                    try (OutputStream out = new FileOutputStream(tmp)) { out.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
+                    msg = saveToDownloads(tmp.getAbsolutePath(), name) + " (" + ns + " skill, " + nh + " hồn, " + np + " hồn đánh dấu)";
+                    tmp.delete();
+                } catch (Exception e) {
+                    msg = "Lỗi xuất: " + e.getMessage();
+                }
+                String m = msg;
+                post(() -> toast(m));
+            }, "soul-export").start();
+        }, "soul_export", tab, soulOpts().toString());
+    }
+
+    private void onSoulImport() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        try {
+            ((android.app.Activity) getContext()).startActivityForResult(i, REQ_SOUL_IMPORT);
+        } catch (Exception e) {
+            toast("Không mở được chọn file: " + e.getMessage());
+        }
+    }
+
+    /** MainActivity gọi khi chọn xong file danh sách giữ. */
+    void onSoulImportPicked(Uri uri) {
+        new Thread(() -> {
+            String text;
+            try (InputStream in = getContext().getContentResolver().openInputStream(uri)) {
+                java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+                copy(in, b);
+                text = b.toString("UTF-8");
+            } catch (Exception e) {
+                String m = "Không đọc được file: " + e.getMessage();
+                post(() -> toast(m));
+                return;
+            }
+            String t = text;
+            post(() -> Py.call(x -> {
+                if (!x.optBoolean("ok")) { toast(x.optString("error")); return; }
+                JSONArray sk = x.optJSONArray("keep_skills"), so = x.optJSONArray("keep_souls");
+                int a = 0, b = 0;
+                if (sk != null) for (int k = 0; k < sk.length(); k++) if (keepSkills.add(sk.optInt(k))) a++;
+                if (so != null) for (int k = 0; k < so.length(); k++) if (keepSouls.add(so.optInt(k))) b++;
+                JSONObject op = x.optJSONObject("options");
+                if (op != null) {
+                    JSONArray qs = op.optJSONArray("qualities");
+                    if (qs != null) for (int q = 0; q < 4; q++) {
+                        boolean on = false;
+                        for (int k = 0; k < qs.length(); k++) on |= qs.optInt(k) == q;
+                        hnQ[q].setChecked(on);
+                    }
+                    if (op.has("full_slots")) hnFull.setChecked(op.optBoolean("full_slots"));
+                    if (op.has("auto_lock")) hnAutoLock.setChecked(op.optBoolean("auto_lock"));
+                    saveSoulOpts();
+                }
+                saveKeep();
+                toast("Đã nạp: +" + a + " skill, +" + b + " hồn, " + x.optInt("protected") + " hồn đánh dấu Hiếm");
+                if (hnBag != null) loadSoulBag();
+            }, "soul_import", tab, t));
+        }, "soul-import").start();
     }
 
     private void loadSoulBag() {
@@ -1918,6 +2148,14 @@ class AccountPanel extends LinearLayout {
         for (CheckBox q : hnQ) q.setEnabled(!hnRunning);
         hnSkillBox.setAlpha(hnRunning ? 0.5f : 1f);
         hnSoulBox.setAlpha(hnRunning ? 0.5f : 1f);
+        if (hnDraw1 != null) {
+            boolean can = !busy && hnAlive;
+            for (Button b : new Button[]{hnDraw1, hnDraw10}) { b.setEnabled(can); b.setAlpha(can ? 1f : 0.4f); }
+            boolean drawing = hnRunning && "rút".equals(hnMode);
+            hnDrawStop.setEnabled(drawing);
+            hnDrawStop.setAlpha(drawing ? 1f : 0.4f);
+            hnTimes.setEnabled(!hnRunning);
+        }
     }
 
     /** TS Legend: chấm màu trên tab + giữ dịch vụ nền khi đang lật ô / ghép hồn / còn kết nối. */

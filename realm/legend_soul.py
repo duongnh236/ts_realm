@@ -39,6 +39,7 @@ import time
 from .legend_lohk import HOST, PORT, LegendClient, frame, login_packet, split_frames  # noqa: F401
 
 OP = 0x78
+_SHOP_OPS = {(0x23, 0x32), (0x17, 0x05), (0x17, 0x08), (0x17, 0x09), (0x17, 0x96), (0x42, 0x03), (0x42, 0x04)}
 SOUL_REC = 53
 QUALITY_NAMES = {0: "Trắng", 1: "Xanh lục", 2: "Xanh lam", 3: "Tím"}
 UP_CHANCE = {0: 25, 1: 5, 2: 1, 3: 0}
@@ -154,6 +155,82 @@ def parse_error(pkt):
     return b[0] if b else None
 
 
+# ---------------------------------------------------------------- rút hồn (shop 抽卡) + xu
+# Capture 09/12 (rút 10 lần bằng Xu Linh Hồn): C:066-001 05 01 01 02 | e1 80 (32993) | 0a 00 (giá 10) | 01 00 | 00
+#   -> S:023-009 trừ Xu Linh Hồn trong túi (phần còn thiếu), S:035-050 tiền tệ 10 = 10 rồi về số xu rơi ra,
+#      S:120-008 hồn mới (nguồn 2), S:023-150 danh sách vật phẩm rút được, S:066-003 [sellId][1 = được].
+# Xu rơi ra khi rút không vào túi mà vào tiền tệ: 10 = Xu Linh Hồn (xu vàng), 11 = Xu Linh Hồn Huyễn Sắc (xu 7 màu).
+COIN_GOLD, COIN_RAINBOW = 65345, 65346          # vật phẩm Xu Linh Hồn / Xu Linh Hồn Huyễn Sắc
+CUR_OF = {"gold": 10, "rainbow": 11}
+ITEM_OF = {"gold": COIN_GOLD, "rainbow": COIN_RAINBOW}
+COIN_NAMES = {"gold": "Xu vàng (Xu Linh Hồn)", "rainbow": "Xu 7 màu (Xu Linh Hồn Huyễn Sắc)"}
+# (loại xu, số lần) -> (vị trí trong trang shop, sellId, giá). Xu vàng x10 lấy từ capture; x1 và xu 7 màu
+# suy từ bảng shop (GS_C: 32992/32993 tiền tệ 10, 34167/34168 tiền tệ 11) — chưa thấy trong capture.
+GACHA = {("gold", 1): (1, 32992, 1), ("gold", 10): (2, 32993, 10),
+         ("rainbow", 1): (3, 34167, 1), ("rainbow", 10): (4, 34168, 10)}
+GACHA_VERIFIED = {("gold", 10)}
+MALL_ERRORS = {1: "server bận, thử lại sau", 2: "shop đang bảo trì", 3: "dữ liệu shop không khớp", 4: "hàng giới hạn đã hết",
+               5: "túi không đủ chỗ", 6: "đang trong trận, không mua được", 7: "đã hết lượt mua", 8: "sai loại xu",
+               9: "thiếu dấu gói thưởng", 10: "món này đang đóng", 11: "dấu mua không khớp", 12: "ngoài giờ bán"}
+
+
+def gacha_body(coin, n):
+    idx, sell, price = GACHA[(coin, int(n))]
+    return struct.pack("<BBBBHHHB", 5, 1, 1, idx, sell, price, 1, 0)
+
+
+def parse_currency(pkt):
+    """S:035-050 -> (loại tiền tệ, giá trị)."""
+    if len(pkt) >= 14 and pkt[6] == 0x23 and pkt[7] == 0x32:
+        return pkt[9], struct.unpack_from("<I", pkt, 10)[0]
+    return None
+
+
+def parse_draw(pkt):
+    """S:023-150 -> [(mã vật phẩm, số lượng)]."""
+    if len(pkt) < 11 or pkt[6] != 0x17 or pkt[7] != 0x96:
+        return None
+    n = struct.unpack_from("<H", pkt, 9)[0]
+    if len(pkt) < 11 + 6 * n:
+        return None
+    return [struct.unpack_from("<HI", pkt, 11 + 6 * i) for i in range(n)]
+
+
+def parse_mall_result(pkt):
+    """S:066-003 -> (sellId, kết quả: 1 được, 2 không đủ tiền)."""
+    if len(pkt) >= 12 and pkt[6] == 0x42 and pkt[7] == 3:
+        return struct.unpack_from("<H", pkt, 9)[0], pkt[11]
+    return None
+
+
+def parse_mall_msg(pkt):
+    if len(pkt) >= 10 and pkt[6] == 0x42 and pkt[7] == 4:
+        return pkt[9]
+    return None
+
+
+def find_bag_coins(pkt):
+    """S:023-005 (túi lúc đăng nhập) -> {mã xu: (ô, số lượng)}.
+
+    Bản ghi trong túi TS Legend dài ngắn khác nhau nên không cắt theo cỡ cố định: tìm [ô][mã u16][số lượng i32]
+    của 2 loại xu, lấy chỗ khớp đầu tiên có số lượng hợp lý."""
+    if len(pkt) < 12 or pkt[6] != 0x17 or pkt[7] != 0x05:
+        return None
+    b = pkt[9:]
+    out = {}
+    for iid in (COIN_GOLD, COIN_RAINBOW):
+        key = struct.pack("<H", iid)
+        i = b.find(key, 4)
+        while i >= 0:
+            if i + 6 <= len(b):
+                q = struct.unpack_from("<i", b, i + 2)[0]
+                if 0 < q <= 10000000:
+                    out[iid] = (b[i - 1], q)
+                    break
+            i = b.find(key, i + 1)
+    return out
+
+
 def compound_body(sns):
     return struct.pack("<3q", *sns)
 
@@ -192,6 +269,26 @@ def is_rare(s, rules):
     if s.get("lv", 1) > 1:
         return "đã cường hoá cấp %d" % s["lv"]
     return ""
+
+
+def keep_hit(s, rules):
+    """Hồn nằm trong danh sách giữ (mã hồn hoặc skill hiếm) -> lý do, không thì "". Dùng để báo hồn hiếm."""
+    if s["id"] in rules.get("protect_ids", ()):
+        return "hồn trong danh sách giữ"
+    hit = {k["id"] for k in s.get("skills", ())} & set(rules.get("protect_skills", ()))
+    if hit:
+        return "skill hiếm: " + ", ".join(skill_name(k) for k in sorted(hit))
+    return ""
+
+
+def rare_alert(s, rules, src):
+    """Bản ghi báo hồn hiếm cho app (None nếu không hiếm). src: "ghép" / "rút"."""
+    why = keep_hit(s, rules)
+    if not why:
+        return None
+    d = to_json(s)
+    d.update(reason=why, src=src, t=time.strftime("%H:%M:%S"))
+    return d
 
 
 def pick_triple(souls, qualities, rules):
@@ -246,6 +343,8 @@ class SoulClient(LegendClient):
         super().__init__(host, port, log)
         self.souls = {}           # sn -> soul (túi + đang mang)
         self.got_bag = False
+        self.currency = {}        # S:035-050: loại -> giá trị (10 xu vàng rơi ra, 11 xu 7 màu)
+        self.coin_bag = {}        # mã xu -> [ô, số lượng] trong túi đồ
 
     def connect(self, account, password, timeout=15, soul_wait=5):
         """Đăng nhập (chờ bảng Lò như LegendClient) rồi chờ thêm túi hồn S:120-008, không có cũng không lỗi."""
@@ -255,11 +354,66 @@ class SoulClient(LegendClient):
 
     def _on(self, pkt):
         super()._on(pkt)
-        if len(pkt) >= 9 and pkt[6] == OP:
+        if len(pkt) >= 9 and (pkt[6] == OP or (pkt[6], pkt[7]) in _SHOP_OPS):
             self.on_packet(pkt)
 
+    def coins(self):
+        """{"gold": n, "rainbow": n, ...}: số xu trong túi + số xu đang giữ ở tiền tệ (xu rơi ra khi rút)."""
+        with self.cv:
+            out = {}
+            for k in ("gold", "rainbow"):
+                bag = (self.coin_bag.get(ITEM_OF[k]) or [None, 0])[1]
+                cur = self.currency.get(CUR_OF[k], 0)
+                out[k] = bag + cur
+                out[k + "_bag"] = bag
+                out[k + "_cur"] = cur
+            out["known"] = bool(self.coin_bag) or bool(self.currency)
+            return out
+
+    def _on_shop(self, pkt):
+        cur = parse_currency(pkt)
+        if cur is not None:
+            self.currency[cur[0]] = cur[1]
+            return
+        coins = find_bag_coins(pkt)
+        if coins is not None:
+            self.coin_bag = {k: list(v) for k, v in coins.items()}
+            return
+        if len(pkt) >= 14 and pkt[6] == 0x17 and pkt[7] == 0x09:       # trừ vật phẩm: ô + số lượng
+            slot, q = pkt[9], struct.unpack_from("<i", pkt, 10)[0]
+            for v in self.coin_bag.values():
+                if v[0] == slot:
+                    v[1] = max(0, v[1] - q)
+            return
+        if len(pkt) >= 17 and pkt[6] == 0x17 and pkt[7] == 0x08:       # đặt vật phẩm vào ô
+            slot, iid = pkt[9], struct.unpack_from("<H", pkt, 10)[0]
+            q = struct.unpack_from("<i", pkt, 12)[0]
+            for k, v in list(self.coin_bag.items()):
+                if v[0] == slot and k != iid:
+                    del self.coin_bag[k]
+            if iid in (COIN_GOLD, COIN_RAINBOW):
+                self.coin_bag[iid] = [slot, q]
+            return
+        d = parse_draw(pkt)
+        if d is not None:
+            self.events.append(("draw", d))
+            return
+        r = parse_mall_result(pkt)
+        if r is not None:
+            self.events.append(("mall", r))
+            return
+        m = parse_mall_msg(pkt)
+        if m is not None:
+            self.events.append(("mall_msg", m))
+
     def on_packet(self, pkt):
-        if len(pkt) < 9 or pkt[6] != OP:
+        if len(pkt) < 9:
+            return
+        if pkt[6] != OP:
+            if (pkt[6], pkt[7]) in _SHOP_OPS:
+                with self.cv:
+                    self._on_shop(pkt)
+                    self.cv.notify_all()
             return
         with self.cv:
             bag = parse_bag(pkt)
@@ -271,6 +425,8 @@ class SoulClient(LegendClient):
                     self.souls[s["sn"]] = s
                 self.got_bag = True
                 self.events.append(("bag", souls))
+                if src == 2:
+                    self.events.append(("drawn", souls))
             dels = parse_delete(pkt)
             if dels is not None:
                 for sn in dels:
@@ -323,6 +479,40 @@ class SoulClient(LegendClient):
             self.souls[new["sn"]] = new
         return new, None
 
+    def draw(self, coin, n, timeout=10):
+        """Rút hồn 1 hoặc 10 lần bằng xu vàng / xu 7 màu. Trả (dict kết quả, None) hoặc (None, lỗi).
+
+        Kết quả: {"items": [(mã, sl)], "souls": [hồn mới], "coins": {"gold": n, "rainbow": n} (xu rơi ra)}."""
+        with self.cv:
+            self.events = [e for e in self.events if e[0] not in ("draw", "drawn", "mall", "mall_msg")]
+        self.send(0x42, 0x01, gacha_body(coin, n))
+        sell = GACHA[(coin, int(n))][1]
+        got = {}
+
+        def ready():
+            for e in list(self.events):
+                if e[0] in ("draw", "mall_msg") or (e[0] == "mall" and e[1][0] == sell):
+                    got[e[0]] = e[1]
+                    self.events.remove(e)
+            return "draw" in got or "mall_msg" in got or ("mall" in got and got["mall"][1] != 1)
+
+        self.wait(ready, timeout)
+        if "mall_msg" in got:
+            return None, MALL_ERRORS.get(got["mall_msg"], "shop báo lỗi %d" % got["mall_msg"])
+        if "mall" in got and got["mall"][1] != 1:
+            return None, "không đủ xu" if got["mall"][1] == 2 else "shop từ chối (mã %d)" % got["mall"][1]
+        if "draw" not in got:
+            return None, "không thấy server trả kết quả rút"
+        items = got["draw"]
+        self.wait(lambda: any(e[0] == "drawn" for e in self.events), 1.5)     # hồn mới (S:120-008) đi trước/sau
+        souls = []
+        with self.cv:
+            for e in [e for e in self.events if e[0] == "drawn"]:
+                souls.extend(e[1])
+                self.events.remove(e)
+        drop = {"gold": sum(q for i, q in items if i == COIN_GOLD), "rainbow": sum(q for i, q in items if i == COIN_RAINBOW)}
+        return {"items": items, "souls": souls, "coins": drop}, None
+
     def set_lock(self, sn, lock=True, timeout=6):
         with self.cv:
             self.events = [e for e in self.events if e[0] not in ("lock", "error")]
@@ -338,6 +528,7 @@ def run_compound(client, qualities, rules, max_rounds=None, delay=0.8, stop=None
     if state is not None:
         state.update(st)
         st = state
+    rare = st.setdefault("rare", [])
     qualities = sorted(set(int(q) for q in qualities))
     log("Ghép phẩm: %s" % ", ".join(QUALITY_NAMES[q] for q in qualities))
     while True:
@@ -368,6 +559,10 @@ def run_compound(client, qualities, rules, max_rounds=None, delay=0.8, stop=None
         st["made"].append(to_json(new))
         log("%s %s + %s + %s → %s" % ("⬆️" if up else "•", soul_name(triple[0]["id"]),
                                      soul_name(triple[1]["id"]), soul_name(triple[2]["id"]), describe(new)))
+        alert = rare_alert(new, rules, "ghép")
+        if alert:
+            rare.append(alert)
+            log("🌟 HỒN HIẾM khi ghép: %s — %s" % (describe(new), alert["reason"]))
         reason = is_rare(new, rules)
         if (reason.startswith(("có skill", "đủ ", "hồn trong")) and not new.get("locked")
                 and rules.get("auto_lock", True)):
@@ -376,6 +571,109 @@ def run_compound(client, qualities, rules, max_rounds=None, delay=0.8, stop=None
         time.sleep(delay)
     log("Xong: %d lần ghép, %d lần lên phẩm — %s" % (st["rounds"], st["up"], st["reason"]))
     return st
+
+
+def run_draw(client, coin, n, times, rules, delay=1.0, stop=None, log=print, state=None):
+    """Rút hồn ``times`` lượt (mỗi lượt 1 hoặc 10 lần) bằng xu vàng / 7 màu. Báo hồn hiếm, tự khoá nếu bật."""
+    st = state if state is not None else {}
+    st.update({"draws": 0, "souls_got": 0, "coin_drop": {"gold": 0, "rainbow": 0}, "spent": 0,
+               "by_quality": {0: 0, 1: 0, 2: 0, 3: 0}, "error": "", "reason": ""})
+    rare = st.setdefault("rare", [])
+    n = 10 if int(n) >= 10 else 1
+    times = max(1, int(times or 1))
+    if (coin, n) not in GACHA_VERIFIED:
+        log("ℹ️ Rút %d lần bằng %s: gói tin suy từ bảng shop, chưa thấy trong file quay — nếu server từ chối thì "
+            "quay giúp 1 lần rút này bằng PCAPdroid" % (n, COIN_NAMES[coin]))
+    log("Rút hồn: %d lượt × %d lần bằng %s" % (times, n, COIN_NAMES[coin]))
+    while True:
+        if stop is not None and stop.is_set():
+            st["reason"] = "đã dừng"
+            break
+        if st["draws"] >= times:
+            st["reason"] = "đủ %d lượt rút" % times
+            break
+        if not client.alive:
+            st["reason"] = "mất kết nối"
+            break
+        have = client.coins()
+        if have.get("known") and have[coin] < n:
+            st["reason"] = "hết %s (còn %d, cần %d)" % (COIN_NAMES[coin], have[coin], n)
+            break
+        res, err = client.draw(coin, n)
+        if err:
+            st["error"] = err
+            st["reason"] = "server báo lỗi: " + err
+            log("❌ " + err)
+            break
+        st["draws"] += 1
+        st["spent"] += n
+        st["souls_got"] += len(res["souls"])
+        for k in ("gold", "rainbow"):
+            st["coin_drop"][k] += res["coins"][k]
+        for sl in res["souls"]:
+            st["by_quality"][sl.get("quality", 0)] = st["by_quality"].get(sl.get("quality", 0), 0) + 1
+        qs = ", ".join("%d %s" % (sum(1 for x in res["souls"] if x.get("quality") == q), QUALITY_NAMES[q])
+                       for q in (3, 2, 1, 0) if any(x.get("quality") == q for x in res["souls"]))
+        extra = []
+        if res["coins"]["gold"]:
+            extra.append("+%d xu vàng" % res["coins"]["gold"])
+        if res["coins"]["rainbow"]:
+            extra.append("+%d xu 7 màu" % res["coins"]["rainbow"])
+        log("🎲 Lượt %d: %d hồn (%s)%s" % (st["draws"], len(res["souls"]), qs or "—",
+                                          ("  ·  " + ", ".join(extra)) if extra else ""))
+        for sl in res["souls"]:
+            alert = rare_alert(sl, rules, "rút")
+            if alert:
+                rare.append(alert)
+                log("🌟 HỒN HIẾM khi rút: %s — %s" % (describe(sl), alert["reason"]))
+                if rules.get("auto_lock", True) and not sl.get("locked") and client.set_lock(sl["sn"], True):
+                    log("🔒 khoá %s" % soul_name(sl["id"]))
+        time.sleep(delay)
+    log("Xong rút: %d lượt, %d hồn, xu rơi ra +%d vàng +%d 7 màu — %s"
+        % (st["draws"], st["souls_got"], st["coin_drop"]["gold"], st["coin_drop"]["rainbow"], st["reason"]))
+    return st
+
+
+# ---------------------------------------------------------------- xuất / nhập danh sách giữ
+EXPORT_FORMAT = "tsrealm-soul-keep"
+
+
+def export_keep(keep_skills, keep_ids, protect_sn=(), extra=None):
+    """Dict JSON để lưu ra file: mã + tên (để đọc được), mang sang máy khác nạp lại."""
+    d = {"format": EXPORT_FORMAT, "version": 1, "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+         "keep_skills": [{"id": k, "name": skill_name(k)} for k in sorted(set(keep_skills))],
+         "keep_souls": [{"id": k, "name": soul_name(k)} for k in sorted(set(keep_ids))],
+         "protect_sn": sorted(str(x) for x in protect_sn)}
+    if extra:
+        d["options"] = extra
+    return d
+
+
+def import_keep(data):
+    """Đọc dict/chuỗi JSON đã xuất -> {"keep_skills": [mã], "keep_souls": [mã], "protect_sn": [int], "options": {}}."""
+    if isinstance(data, (str, bytes)):
+        data = json.loads(data)
+    if not isinstance(data, dict) or data.get("format") != EXPORT_FORMAT:
+        raise ValueError("không phải file danh sách giữ hồn của app")
+
+    def ids(key):
+        out = []
+        for x in data.get(key) or []:
+            v = x.get("id") if isinstance(x, dict) else x
+            try:
+                out.append(int(v))
+            except (TypeError, ValueError):
+                pass
+        return out
+
+    sns = []
+    for x in data.get("protect_sn") or []:
+        try:
+            sns.append(int(x))
+        except (TypeError, ValueError):
+            pass
+    return {"keep_skills": ids("keep_skills"), "keep_souls": ids("keep_souls"), "protect_sn": sns,
+            "options": data.get("options") or {}}
 
 
 def _ints(text):

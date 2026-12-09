@@ -407,6 +407,15 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
     }
 
     @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req == AccountPanel.REQ_SOUL_IMPORT && res == RESULT_OK && data != null && data.getData() != null) {
+            AccountPanel p = current == null ? null : panels.get(current);
+            if (p != null) p.onSoulImportPicked(data.getData());
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         ui.removeCallbacks(ticker);
         super.onDestroy();

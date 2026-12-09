@@ -9,7 +9,11 @@
     soul_protect(tab, sn, on)              -> {"ok"}  đánh dấu / bỏ đánh dấu hồn hiếm (runtime/soul_protect_<tab>.json)
     soul_lock(tab, sn, on)                 -> {"ok"}  khoá / mở khoá trong game (C:120-007)
     soul_catalog()                         -> {"skills": [{id, ids, name}], "souls": [{id, name, quality}]}  cho ô tìm kiếm
-    soul_status(tab, since)                -> {"running", "loading", "loaded", "alive", "next", "lines", "rounds", "up", "reason", "error"}
+    soul_draw(tab, opts_json)              -> {"ok"}  rút hồn: opts {coin: "gold"|"rainbow", n: 1|10, times, keep_skills, keep_ids, auto_lock}
+    soul_export(tab, opts_json)            -> {"ok", "name", "text"}  danh sách giữ (skill, hồn, hồn đánh dấu hiếm) dạng JSON
+    soul_import(tab, text)                 -> {"ok", "keep_skills", "keep_souls", "protected", "options"}
+    soul_status(tab, since)                -> {"running", "mode", "loading", "loaded", "alive", "next", "lines", "rounds", "up",
+                                               "draws", "souls_got", "coin_drop", "coins", "rare", "reason", "error"}
 """
 from __future__ import annotations
 
@@ -33,6 +37,8 @@ class _Tab:
         self.loading = self.running = False
         self.stop = threading.Event()
         self.live = {}
+        self.rare = []            # hồn hiếm ghép / rút ra trong phiên này (mới nhất cuối)
+        self.mode = ""            # "ghép" / "rút"
         self.error = ""
 
     @property
@@ -183,9 +189,9 @@ def soul_start(tab, opts_json="{}"):
         mx = int(o.get("max") or 0) or None
     except (TypeError, ValueError):
         mx = None
-    t.running, t.error = True, ""
+    t.running, t.error, t.mode = True, "", "ghép"
     t.stop.clear()
-    t.live = {}
+    t.live = {"rare": t.rare}
 
     def work():
         try:
@@ -199,6 +205,67 @@ def soul_start(tab, opts_json="{}"):
 
     threading.Thread(target=work, daemon=True).start()
     return _j({"ok": True})
+
+
+def soul_draw(tab, opts_json="{}"):
+    t = _tab(tab)
+    if t.running:
+        return _j({"ok": False, "error": "đang chạy rồi, dừng trước"})
+    if not t.client or not t.client.alive:
+        return _j({"ok": False, "error": "chưa đăng nhập / mất kết nối, bấm Tải túi hồn trước"})
+    try:
+        o = json.loads(opts_json or "{}")
+    except ValueError:
+        o = {}
+    coin = o.get("coin") if o.get("coin") in ("gold", "rainbow") else "gold"
+    try:
+        n = 10 if int(o.get("n") or 1) >= 10 else 1
+        times = max(1, int(o.get("times") or 1))
+    except (TypeError, ValueError):
+        n, times = 1, 1
+    rules = _rules(tab, o)
+    t.running, t.error, t.mode = True, "", "rút"
+    t.stop.clear()
+    t.live = {"rare": t.rare}
+
+    def work():
+        try:
+            S.run_draw(t.client, coin, n, times, rules, delay=float(o.get("delay", 1.0)), stop=t.stop, log=t.add,
+                       state=t.live)
+        except Exception as e:
+            t.error = str(e)
+            t.add("❌ " + str(e))
+        finally:
+            t.running = False
+
+    threading.Thread(target=work, daemon=True).start()
+    return _j({"ok": True})
+
+
+def soul_export(tab, opts_json="{}"):
+    try:
+        o = json.loads(opts_json or "{}")
+    except ValueError:
+        o = {}
+    d = S.soul_data()
+    skills = _ids_or_names(o.get("keep_skills", ""), d["skills"])
+    ids = _ids_or_names(o.get("keep_ids", ""), {k: v["name"] for k, v in d["souls"].items()})
+    opts = {k: o[k] for k in ("qualities", "full_slots", "auto_lock", "max") if k in o}
+    data = S.export_keep(skills, ids, _load_protect(tab), opts)
+    name = "hon_giu_%s.json" % time.strftime("%Y%m%d_%H%M%S")
+    return _j({"ok": True, "name": name, "text": json.dumps(data, ensure_ascii=False, indent=1),
+               "skills": len(skills), "souls": len(ids), "protected": len(data["protect_sn"])})
+
+
+def soul_import(tab, text):
+    try:
+        r = S.import_keep(text)
+    except (ValueError, TypeError) as e:
+        return _j({"ok": False, "error": "file không đọc được: %s" % e})
+    if r["protect_sn"]:
+        _save_protect(tab, _load_protect(tab) | set(r["protect_sn"]))
+    return _j({"ok": True, "keep_skills": r["keep_skills"], "keep_souls": r["keep_souls"],
+               "protected": len(r["protect_sn"]), "options": r["options"]})
 
 
 def soul_stop(tab):
@@ -258,7 +325,17 @@ def soul_status(tab, since=0):
         lines = t.lines[start:]
         nxt = t.base + len(t.lines)
     lv = t.live or {}
-    return _j({"running": t.running, "loading": t.loading,
-               "loaded": bool(t.client and t.client.got_bag), "alive": bool(t.client and t.client.alive),
+    c = t.client
+    coins = None
+    if c is not None and hasattr(c, "coins"):
+        try:
+            coins = c.coins()
+        except Exception:
+            coins = None
+    return _j({"running": t.running, "mode": t.mode, "loading": t.loading,
+               "loaded": bool(c and c.got_bag), "alive": bool(c and c.alive),
                "next": nxt, "lines": lines, "rounds": lv.get("rounds", 0), "up": lv.get("up", 0),
+               "draws": lv.get("draws", 0), "souls_got": lv.get("souls_got", 0),
+               "coin_drop": lv.get("coin_drop", {"gold": 0, "rainbow": 0}), "coins": coins,
+               "rare": t.rare[-50:], "rare_count": len(t.rare),
                "reason": lv.get("reason", ""), "error": t.error})
