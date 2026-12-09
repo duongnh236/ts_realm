@@ -138,12 +138,12 @@ class AccountPanel extends LinearLayout {
 
     // ---------- giao diện ----------
     /** Các mục (tab con) của một tài khoản: chỉ hiện một mục, khỏi phải kéo dài. */
-    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👻 Hồn", "👤 Tài khoản", "🏰 Phó bản"};
+    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👻 Hồn", "👤 Tài khoản", "🏰 Phó bản", "🗼 2K"};
     private static final int SEC_RUN = 0, SEC_2K = 1, SEC_LO = 2, SEC_FIGHT = 3, SEC_CB = 4, SEC_STAGE = 5, SEC_LOHK = 6,
-            SEC_SOUL = 7, SEC_ACC = 8, SEC_PB = 9;
+            SEC_SOUL = 7, SEC_ACC = 8, SEC_PB = 9, SEC_LTK = 10;
 
-    /** Mục chỉ có ở TS Legend (Lật ô, Hồn, Phó bản). */
-    private static boolean legendOnly(int idx) { return idx == SEC_LOHK || idx == SEC_SOUL || idx == SEC_PB; }
+    /** Mục chỉ có ở TS Legend (Lật ô, Hồn, Phó bản, 2K). */
+    private static boolean legendOnly(int idx) { return idx == SEC_LOHK || idx == SEC_SOUL || idx == SEC_PB || idx == SEC_LTK; }
     private final LinearLayout[] secViews = new LinearLayout[SECTIONS.length];
     private final TextView[] secChips = new TextView[SECTIONS.length];
     private int curSec = -1;
@@ -192,6 +192,7 @@ class AccountPanel extends LinearLayout {
         if (idx == SEC_STAGE) { removeCallbacks(stageTick); post(stageTick); }
         if (idx == SEC_SOUL) pollSoul();
         if (idx == SEC_PB) pollPb();
+        if (idx == SEC_LTK) pollLtk();
     }
 
     /** Chỉ hỏi dữ liệu trận khi tab Sân đấu đang hiện. */
@@ -289,6 +290,7 @@ class AccountPanel extends LinearLayout {
             secChips[SEC_LOHK].setVisibility(GONE);
             secChips[SEC_SOUL].setVisibility(GONE);
             secChips[SEC_PB].setVisibility(GONE);
+            secChips[SEC_LTK].setVisibility(GONE);
         }
 
         bodyScroll = new ScrollView(c);
@@ -301,7 +303,8 @@ class AccountPanel extends LinearLayout {
         LinearLayout secRun = section(c, body, SEC_RUN), sec2k = section(c, body, SEC_2K),
                 secLo = section(c, body, SEC_LO), secFight = section(c, body, SEC_FIGHT),
                 secCb = section(c, body, SEC_CB), secStage = section(c, body, SEC_STAGE), secAcc = section(c, body, SEC_ACC);
-        LinearLayout secLohk = section(c, body, SEC_LOHK), secSoul = section(c, body, SEC_SOUL), secPb = section(c, body, SEC_PB);
+        LinearLayout secLohk = section(c, body, SEC_LOHK), secSoul = section(c, body, SEC_SOUL), secPb = section(c, body, SEC_PB),
+                secLtk = section(c, body, SEC_LTK);
 
         // đăng nhập
         loginCard = Ui.card(c, "Tài khoản");
@@ -514,6 +517,7 @@ class AccountPanel extends LinearLayout {
         buildLohk(c, secLohk);
         buildSoul(c, secSoul);
         buildPb(c, secPb);
+        buildLtk(c, secLtk);
         showLoadout(Math.max(0, Math.min(3, prefs.getInt("lo_tab", 2))));
         showSection(legend ? prefs.getInt("section", SEC_LOHK) : SEC_ACC);
         if (legend) setLegendIn(false);
@@ -666,6 +670,7 @@ class AccountPanel extends LinearLayout {
         if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
         if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
         if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
+        if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         prefs.edit().putBoolean("lk_auto", lkAuto.isChecked()).putString("lk_auto_gold", lkAutoGold.getText().toString())
                 .putString("lk_target", lkTarget.getText().toString())
                 .putString("lk_gold", lkGold.getText().toString()).putString("lk_xu", lkXu.getText().toString())
@@ -981,7 +986,7 @@ class AccountPanel extends LinearLayout {
     private SoulAdapter hnAdapter;
 
     // ---------- Phó bản đơn TS Legend (realm/pb_api.py, dùng chung kết nối TS Legend) ----------
-    private CheckBox pbSweep, pbBuy, pbSolo, pbTeam;
+    private CheckBox pbSweep, pbBuy, pbSolo, pbTeam, pbSmart;
     private EditText pbGold, pbMaxBuys;
     private Button pbGo, pbStop;
     private TextView pbState, pbLog;
@@ -1006,7 +1011,9 @@ class AccountPanel extends LinearLayout {
         pbBuy = Ui.check(c, "Hết lượt thì mua thêm lượt tới khi hết lượt mua", prefs.getBoolean("pb_buy", true));
         pbGold = Ui.number(c, "0 = không giới hạn", prefs.getString("pb_gold", "0"));
         pbMaxBuys = Ui.number(c, "0 = tới khi server báo hết", prefs.getString("pb_max_buys", "0"));
+        pbSmart = Ui.check(c, "AUTO thông minh khi vào đánh (skill, hồi máu, giải trạng thái…)", prefs.getBoolean("pb_smart", false));
         card.addView(pbSweep);
+        card.addView(pbSmart);
         card.addView(pbBuy);
         LinearLayout bo = indent(c);
         bo.addView(pairFields(c, "Vàng tối đa để mua lượt", pbGold, "Số lượt mua tối đa / PB", pbMaxBuys));
@@ -1038,14 +1045,17 @@ class AccountPanel extends LinearLayout {
         if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
         if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
         if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
+        if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         if (!pbSolo.isChecked() && !pbTeam.isChecked()) { toast("Chọn PB đơn hoặc PB đội"); return; }
         prefs.edit().putBoolean("pb_solo", pbSolo.isChecked()).putBoolean("pb_team", pbTeam.isChecked())
                 .putBoolean("pb_sweep", pbSweep.isChecked()).putBoolean("pb_buy", pbBuy.isChecked())
+                .putBoolean("pb_smart", pbSmart.isChecked())
                 .putString("pb_gold", pbGold.getText().toString()).putString("pb_max_buys", pbMaxBuys.getText().toString()).apply();
         JSONObject o = new JSONObject();
         try {
             o.put("kind", pbSolo.isChecked() && pbTeam.isChecked() ? "all" : pbSolo.isChecked() ? "solo" : "team")
                     .put("mode", pbSweep.isChecked() ? "sweep" : "fight").put("buy", pbBuy.isChecked())
+                    .put("smart", pbSmart.isChecked())
                     .put("max_gold", pbGold.getText().toString()).put("max_buys", pbMaxBuys.getText().toString());
         } catch (Exception ignored) {}
         pbLines.clear();
@@ -1094,7 +1104,253 @@ class AccountPanel extends LinearLayout {
         pbStop.setEnabled(pbRunning);
         pbStop.setAlpha(pbRunning ? 1f : 0.4f);
         pbState.setTextColor(pbRunning ? Ui.OK : Ui.DIM);
-        for (View v : new View[]{pbSolo, pbTeam, pbSweep, pbBuy, pbGold, pbMaxBuys}) v.setEnabled(!pbRunning);
+        for (View v : new View[]{pbSolo, pbTeam, pbSweep, pbSmart, pbBuy, pbGold, pbMaxBuys}) v.setEnabled(!pbRunning);
+    }
+
+
+    // ---------- 2K TS Legend (realm/ltk_api.py, dùng chung kết nối TS Legend) ----------
+    private final EditText[] ltkNames = new EditText[4];
+    private CheckBox ltkBots, ltkAuto, ltkSmart;
+    private android.widget.RadioButton ltkBotsFirst, ltkCart;
+    private EditText ltkFails;
+    private Button ltkGather, ltkGo, ltkStop;
+    private TextView ltkLine, ltkMembers, ltkHist, ltkAi, ltkLog;
+    private boolean ltkRunning, ltkPolling, ltkLeader;
+    private int ltkNext;
+    private final java.util.ArrayDeque<String> ltkLines = new java.util.ArrayDeque<>();
+
+    private android.widget.RadioButton radio(Context c, android.widget.RadioGroup g, String text) {
+        android.widget.RadioButton b = new android.widget.RadioButton(c);
+        b.setText(text);
+        b.setTextColor(Ui.TEXT);
+        b.setTextSize(15);
+        b.setButtonTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+        b.setId(View.generateViewId());
+        g.addView(b);
+        return b;
+    }
+
+    private void buildLtk(Context c, LinearLayout sec) {
+        LinearLayout card = Ui.card(c, "🗼 2K · TS Legend — Tập trung đội rồi leo tháp");
+        card.addView(Ui.text(c, "Giống 2K của TS Realm: chọn hoạt động Nhị Kiều → sảnh → cổng → mời đội ở Thông Đạo → "
+                + "đủ người tự leo 32 tầng (đánh boss, nói NPC chuyển tầng, thua thì đánh lại) → về Cửa Thành. "
+                + "Các tab TS Legend khác đang đăng nhập tự vào tháp, nhận lời mời và đi theo. "
+                + "Dùng chung kết nối với Lật ô / Hồn / Phó bản (chạy 2K thì các mục đó phải dừng).", 12, Ui.DIM));
+        card.addView(label(c, "Người ngoài (tên nhân vật, tối đa 4)"));
+        for (int i = 0; i < ltkNames.length; i += 2) {
+            LinearLayout r = Ui.row(c);
+            for (int j = i; j < i + 2; j++) {
+                ltkNames[j] = Ui.field(c, "Tên thành viên " + (j + 1), false);
+                ltkNames[j].setText(prefs.getString("ltk_name" + j, ""));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+                lp.bottomMargin = Ui.dp(c, 8);
+                if (j > i) lp.leftMargin = Ui.dp(c, 6);
+                r.addView(ltkNames[j], lp);
+            }
+            card.addView(r);
+        }
+        ltkBots = Ui.check(c, "Mời cả các tab TS Legend khác đang đăng nhập", prefs.getBoolean("ltk_bots", true));
+        ltkAuto = Ui.check(c, "Đủ người thì tự chạy", prefs.getBoolean("ltk_auto", true));
+        ltkSmart = Ui.check(c, "🧠 AUTO thông minh (skill theo tình huống: khống chế, AoE, kết liễu, giải trạng thái, "
+                + "hồi máu / hồi sinh, khiên, buff; tính SP; lỗi thì đánh thường)", prefs.getBoolean("ltk_smart", true));
+        card.addView(ltkBots);
+        card.addView(ltkAuto);
+        card.addView(ltkSmart);
+        card.addView(label(c, "Thứ tự mời vào đội (vào trước đứng trước, được ra nhiều võ tướng hơn)"));
+        android.widget.RadioGroup og = new android.widget.RadioGroup(c);
+        android.widget.RadioButton nf = radio(c, og, "Người ngoài trước (ô 1 → 4), rồi tab bot");
+        ltkBotsFirst = radio(c, og, "Tab bot trước, rồi người ngoài (ô 1 → 4)");
+        (prefs.getBoolean("ltk_bots_first", false) ? ltkBotsFirst : nf).setChecked(true);
+        card.addView(og);
+        card.addView(label(c, "Võ tướng"));
+        android.widget.RadioGroup rg = new android.widget.RadioGroup(c);
+        android.widget.RadioButton use = radio(c, rg, "Dùng võ tướng đang mang theo");
+        ltkCart = radio(c, rg, "Không dùng pet, cất hết vào xe ngựa (cả tab bot)");
+        (prefs.getBoolean("ltk_cart", false) ? ltkCart : use).setChecked(true);
+        card.addView(rg);
+        ltkFails = Ui.number(c, "10", prefs.getString("ltk_fails", "10"));
+        LinearLayout fr = Ui.row(c);
+        fr.addView(label(c, "Thua liền bao nhiêu lần thì đứng tại chỗ"), new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(Ui.dp(c, 72), -2);
+        flp.leftMargin = Ui.dp(c, 8);
+        fr.addView(ltkFails, flp);
+        card.addView(fr);
+        LinearLayout r1 = Ui.row(c);
+        ltkGather = Ui.button(c, "📍  Tập trung 2K", Ui.OK);
+        ltkGo = Ui.button(c, "▶  Chạy luôn", Ui.ACCENT);
+        ltkGather.setOnClickListener(v -> onLtkGather());
+        ltkGo.setOnClickListener(v -> Py.call(x -> { if (!x.optBoolean("ok")) toast(x.optString("error")); pollLtk(); },
+                "ltk_go", tab));
+        r1.addView(ltkGather);
+        r1.addView(ltkGo);
+        card.addView(r1);
+        LinearLayout r2 = Ui.row(c);
+        ltkStop = Ui.button(c, "■  Dừng 2K", Ui.BAD);
+        ltkStop.setOnClickListener(v -> Py.call(x -> pollLtk(), "ltk_stop", tab));
+        r2.addView(ltkStop);
+        card.addView(r2);
+        int gap = Ui.dp(c, 6);
+        ltkLine = Ui.text(c, "Chưa chạy", 15, Ui.DIM);
+        ltkLine.setTypeface(Typeface.DEFAULT_BOLD);
+        ltkMembers = Ui.text(c, "", 13, Ui.TEXT);
+        ltkHist = Ui.text(c, "", 12, 0xFFC9CED6);
+        ltkAi = Ui.text(c, "", 12, Ui.ACCENT);
+        for (TextView t : new TextView[]{ltkLine, ltkMembers, ltkHist, ltkAi}) {
+            t.setBackground(Ui.round(c, Ui.FIELD, 8));
+            t.setPadding(gap + gap, gap, gap, gap);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = gap;
+            card.addView(t, lp);
+        }
+        ltkLog = Ui.text(c, "", 12, Ui.TEXT);
+        ltkLog.setTypeface(Typeface.MONOSPACE);
+        ltkLog.setTextIsSelectable(true);
+        card.addView(ltkLog);
+        sec.addView(card);
+        refreshLtk();
+    }
+
+    private void onLtkGather() {
+        String u = lkUser.getText().toString().trim();
+        String pw = lkPass.getText().toString();
+        if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
+        if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
+        if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
+        if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
+        SharedPreferences.Editor ed = prefs.edit();
+        for (int i = 0; i < ltkNames.length; i++) ed.putString("ltk_name" + i, ltkNames[i].getText().toString().trim());
+        ed.putBoolean("ltk_bots", ltkBots.isChecked()).putBoolean("ltk_auto", ltkAuto.isChecked())
+                .putBoolean("ltk_smart", ltkSmart.isChecked()).putBoolean("ltk_bots_first", ltkBotsFirst.isChecked())
+                .putBoolean("ltk_cart", ltkCart.isChecked()).putString("ltk_fails", ltkFails.getText().toString()).apply();
+        if (!ltkBots.isChecked()) { startLtk(u, pw, new JSONArray()); return; }
+        Py.call(x -> {
+            JSONArray all = x.optJSONArray("tabs");
+            JSONArray mem = new JSONArray();
+            int room = 4 - ltkNameList().size();
+            for (int i = 0; all != null && i < all.length(); i++) {
+                JSONObject t = all.optJSONObject(i);
+                if (t == null || tab.equals(t.optString("tab")) || t.optBoolean("busy")) continue;
+                if (mem.length() >= room) { toast("Party tối đa 5 người — chỉ mời " + Math.max(0, room) + " tab đầu"); break; }
+                mem.put(t.optString("tab"));
+            }
+            startLtk(u, pw, mem);
+        }, "ltk_tabs");
+    }
+
+    private List<String> ltkNameList() {
+        List<String> out = new ArrayList<>();
+        for (EditText e : ltkNames) {
+            String n = e.getText().toString().trim();
+            if (!n.isEmpty()) out.add(n);
+        }
+        return out;
+    }
+
+    private void startLtk(String u, String pw, JSONArray mem) {
+        JSONObject o = new JSONObject();
+        try {
+            JSONArray nm = new JSONArray();
+            for (String n : ltkNameList()) nm.put(n);
+            o.put("names", nm).put("auto_start", ltkAuto.isChecked()).put("smart", ltkSmart.isChecked())
+                    .put("invite_order", ltkBotsFirst.isChecked() ? "bots_first" : "names_first")
+                    .put("pet_mode", ltkCart.isChecked() ? "cart" : "use").put("max_fails", ltkFails.getText().toString());
+        } catch (Exception ignored) {}
+        ltkLines.clear();
+        ltkNext = 0;
+        ltkLog.setText("");
+        ltkRunning = true;
+        ltkLeader = true;
+        refreshLtk();
+        toast(mem.length() == 0 && ltkNameList().isEmpty() ? "2K: đi một mình" : "2K: đang vào tháp và mời đội…");
+        Py.call(x -> { if (!x.optBoolean("ok")) { ltkRunning = false; toast(x.optString("error")); refreshLtk(); } pollLtk(); },
+                "ltk_start", tab, u, pw, mem.toString(), o.toString());
+    }
+
+    private void pollLtk() {
+        if (ltkPolling || ltkLog == null) return;
+        ltkPolling = true;
+        Py.call(x -> {
+            ltkPolling = false;
+            JSONArray ls = x.optJSONArray("lines");
+            if (ls != null) for (int i = 0; i < ls.length(); i++) {
+                ltkLines.addLast(ls.optString(i));
+                while (ltkLines.size() > 200) ltkLines.removeFirst();
+            }
+            ltkNext = x.optInt("next", ltkNext);
+            ltkRunning = x.optBoolean("running");
+            ltkLeader = "leader".equals(x.optString("role", "leader"));
+            if (ls != null && ls.length() > 0) {
+                StringBuilder sb = new StringBuilder();
+                java.util.Iterator<String> it = ltkLines.descendingIterator();
+                while (it.hasNext()) sb.append(it.next()).append('\n');
+                ltkLog.setText(sb.toString());
+            }
+            applyLtk(x.optJSONObject("tower2k"));
+            refreshLtk();
+            if (legend && ltkRunning && !lgIn) setLegendIn(true);
+        }, "ltk_status", tab, ltkNext);
+    }
+
+    private void applyLtk(JSONObject t) {
+        if (t == null) {
+            ltkLine.setText(ltkRunning ? "● Đang chạy 2K" : "Chưa chạy");
+            ltkMembers.setText("");
+            ltkHist.setText("");
+            ltkAi.setText("");
+            return;
+        }
+        String phase = t.optString("phase");
+        StringBuilder h = new StringBuilder();
+        if ("run".equals(phase) || t.has("floor_no")) {
+            h.append(t.optString("label", "")).append("  (map ").append(t.optInt("scene")).append(")");
+            h.append("\nTrận ").append(t.optInt("won")).append("/").append(t.optInt("fights"));
+            h.append("  ·  Thua liền ").append(t.optInt("fails")).append("/").append(t.optInt("max_fails", 10));
+            h.append("\n").append(t.optString("state", ""));
+        } else {
+            h.append(t.optString("state", ""));
+        }
+        if (t.optBoolean("in_battle")) h.append("\n⚔ Đang trong trận");
+        ltkLine.setText(h.toString());
+        ltkLine.setTextColor("done".equals(phase) ? Ui.OK : "stopped".equals(phase) ? Ui.WARN : Ui.TEXT);
+        JSONArray m = t.optJSONArray("members");
+        StringBuilder ms = new StringBuilder();
+        if (m != null) for (int i = 0; i < m.length(); i++) {
+            JSONObject o = m.optJSONObject(i);
+            if (o == null) continue;
+            ms.append(i > 0 ? "\n" : "").append(o.optBoolean("ok") ? "✅ " : "⏳ ").append(o.optString("name"))
+                    .append(" (").append(o.optString("kind")).append(") — ").append(o.optString("state"));
+        }
+        ltkMembers.setText(ms.length() == 0 ? ("member".equals(phase) ? "Tab này là thành viên, đi theo đội trưởng"
+                : "Không mời ai — đi một mình") : ms.toString());
+        JSONArray hi = t.optJSONArray("history");
+        StringBuilder hs = new StringBuilder();
+        if (hi != null) for (int i = hi.length() - 1; i >= 0; i--) {
+            JSONObject o = hi.optJSONObject(i);
+            if (o == null) continue;
+            int s = o.optInt("secs");
+            hs.append("✓ ").append(o.optString("label")).append(" — ").append(o.optInt("fights")).append(" trận, ")
+                    .append(s / 60).append("p").append(String.format(VI, "%02d", s % 60)).append("s");
+            if (i > 0) hs.append('\n');
+        }
+        ltkHist.setText(hs.length() == 0 ? "Chưa qua tầng nào" : hs.toString());
+        JSONArray ai = t.optJSONArray("ai");
+        StringBuilder as = new StringBuilder(t.optBoolean("smart", true) ? "🧠 AUTO thông minh" : "Đánh thường");
+        as.append(" · ").append(t.optInt("battles")).append(" trận");
+        if (ai != null) for (int i = ai.length() - 1; i >= 0; i--) as.append('\n').append(ai.optString(i));
+        ltkAi.setText(as.toString());
+    }
+
+    private void refreshLtk() {
+        if (ltkGather == null) return;
+        ltkGather.setEnabled(!ltkRunning);
+        ltkGather.setAlpha(ltkRunning ? 0.4f : 1f);
+        boolean go = ltkRunning && ltkLeader;
+        ltkGo.setEnabled(go);
+        ltkGo.setAlpha(go ? 1f : 0.4f);
+        ltkStop.setEnabled(ltkRunning);
+        ltkStop.setAlpha(ltkRunning ? 1f : 0.4f);
+        for (View v : ltkNames) v.setEnabled(!ltkRunning);
+        for (View v : new View[]{ltkBots, ltkAuto, ltkSmart, ltkBotsFirst, ltkCart, ltkFails}) v.setEnabled(!ltkRunning);
     }
 
     private void buildSoul(Context c, LinearLayout sec) {
@@ -1547,6 +1803,7 @@ class AccountPanel extends LinearLayout {
         if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
         if (lkRunning) { toast("Đang lật ô bằng tài khoản này — dừng Lật ô trước"); return; }
         if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
+        if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         hnLoading = true;
         hnLoaded = false;
         refreshSoul();
@@ -1560,6 +1817,7 @@ class AccountPanel extends LinearLayout {
         if (!any) { toast("Chọn ít nhất 1 phẩm chất"); return; }
         if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
         if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
+        if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         saveSoulOpts();
         hnRunning = true;
         hnRounds = -1;
@@ -1685,6 +1943,7 @@ class AccountPanel extends LinearLayout {
     private void onSoulDraw(int n) {
         if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
         if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
+        if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         if (hnRunning) { toast("Đang ghép / rút — dừng trước"); return; }
         if (!hnAlive) { toast("Chưa kết nối — bấm ⟳ Tải lại túi hồn trước"); return; }
         prefs.edit().putString("hn_times", hnTimes.getText().toString()).apply();
@@ -2930,6 +3189,7 @@ class AccountPanel extends LinearLayout {
             pollLohk();
             if (hnRunning || hnLoading || hnAlive || lgLogging || curSec == SEC_SOUL) pollSoul();
             if (pbRunning || curSec == SEC_PB) pollPb();
+            if (ltkRunning || curSec == SEC_LTK) pollLtk();
             return;
         }
         if (lkRunning || curSec == SEC_LOHK) pollLohk();
