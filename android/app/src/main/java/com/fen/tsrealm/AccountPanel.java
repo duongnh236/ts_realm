@@ -134,7 +134,7 @@ class AccountPanel extends LinearLayout {
     private static final int SEC_RUN = 0, SEC_2K = 1, SEC_LO = 2, SEC_FIGHT = 3, SEC_CB = 4, SEC_STAGE = 5, SEC_LOHK = 6,
             SEC_SOUL = 7, SEC_ACC = 8, SEC_PB = 9;
 
-    /** Mục chỉ có ở TS Legend (Lật ô, Hồn, PB đơn). */
+    /** Mục chỉ có ở TS Legend (Lật ô, Hồn, Phó bản). */
     private static boolean legendOnly(int idx) { return idx == SEC_LOHK || idx == SEC_SOUL || idx == SEC_PB; }
     private final LinearLayout[] secViews = new LinearLayout[SECTIONS.length];
     private final TextView[] secChips = new TextView[SECTIONS.length];
@@ -171,7 +171,7 @@ class AccountPanel extends LinearLayout {
 
     void showSection(int idx) {
         if (idx < 0 || idx >= SECTIONS.length) idx = SEC_RUN;   // mục đã bỏ còn lưu trong prefs
-        if (legend) { if (!legendOnly(idx)) idx = SEC_LOHK; }   // TS Legend: chỉ có Lật ô + Hồn + PB đơn
+        if (legend) { if (!legendOnly(idx)) idx = SEC_LOHK; }   // TS Legend: chỉ có Lật ô + Hồn + Phó bản
         else if (legendOnly(idx)) idx = SEC_RUN;                 // TS Realm: không có 2 mục này
         if (idx == curSec) return;
         curSec = idx;
@@ -657,7 +657,7 @@ class AccountPanel extends LinearLayout {
         String pw = lkPass.getText().toString();
         if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
         if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
-        if (pbRunning) { toast("Đang chạy PB đơn — dừng PB đơn trước"); return; }
+        if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
         prefs.edit().putBoolean("lk_auto", lkAuto.isChecked()).putString("lk_auto_gold", lkAutoGold.getText().toString())
                 .putString("lk_target", lkTarget.getText().toString())
                 .putString("lk_gold", lkGold.getText().toString()).putString("lk_xu", lkXu.getText().toString())
@@ -983,17 +983,18 @@ class AccountPanel extends LinearLayout {
 
     private void buildPb(Context c, LinearLayout sec) {
         LinearLayout card = Ui.card(c, "🏰 Phó bản đơn + đội · TS Legend");
-        card.addView(Ui.text(c, "Dùng hết lượt mọi phó bản hợp cấp: quét nếu đã có dấu quét. PB đơn chưa có dấu quét thì tự vào đánh "
-                + "(đánh thường cả nhân vật + đồ đệ); PB đội chưa có dấu quét thì phải đánh tay 1 lần trong game. "
+        card.addView(Ui.text(c, "Dùng hết lượt mọi phó bản hợp cấp: quét nếu đã có dấu quét, chưa có thì tự vào đánh "
+                + "(đánh thường cả nhân vật + đồ đệ). PB đội: tự tạo phòng 1 mình (không cần mời), tự đi theo nhiệm vụ PB "
+                + "(nói NPC, qua cửa, đánh) tới khi xong. Mỗi tab là 1 tài khoản, nhiều tab chạy cùng lúc được. "
                 + "Hết lượt thì mua thêm (PB đơn 50, 100, 150 vàng; PB đội 100, 200, 300 vàng) tới khi server báo đã mua tối đa. "
                 + "Dùng chung kết nối với Lật ô / Hồn (đừng mở game cùng tài khoản).", 12, Ui.DIM));
         pbSolo = Ui.check(c, "Phó bản đơn", prefs.getBoolean("pb_solo", true));
-        pbTeam = Ui.check(c, "Phó bản đội (quét)", prefs.getBoolean("pb_team", true));
+        pbTeam = Ui.check(c, "Phó bản đội", prefs.getBoolean("pb_team", true));
         LinearLayout kr = Ui.row(c);
         kr.addView(pbSolo, new LinearLayout.LayoutParams(0, -2, 1f));
         kr.addView(pbTeam, new LinearLayout.LayoutParams(0, -2, 1f));
         card.addView(kr);
-        pbSweep = Ui.check(c, "Ưu tiên quét (PB đơn chưa quét được thì vào đánh)", prefs.getBoolean("pb_sweep", true));
+        pbSweep = Ui.check(c, "Ưu tiên quét (chưa quét được thì vào đánh)", prefs.getBoolean("pb_sweep", true));
         pbBuy = Ui.check(c, "Hết lượt thì mua thêm lượt tới khi hết lượt mua", prefs.getBoolean("pb_buy", true));
         pbGold = Ui.number(c, "0 = không giới hạn", prefs.getString("pb_gold", "0"));
         pbMaxBuys = Ui.number(c, "0 = tới khi server báo hết", prefs.getString("pb_max_buys", "0"));
@@ -1472,7 +1473,7 @@ class AccountPanel extends LinearLayout {
         String pw = lkPass.getText().toString();
         if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
         if (lkRunning) { toast("Đang lật ô bằng tài khoản này — dừng Lật ô trước"); return; }
-        if (pbRunning) { toast("Đang chạy PB đơn — dừng PB đơn trước"); return; }
+        if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
         hnLoading = true;
         hnLoaded = false;
         refreshSoul();
@@ -1485,7 +1486,7 @@ class AccountPanel extends LinearLayout {
         for (CheckBox q : hnQ) any |= q.isChecked();
         if (!any) { toast("Chọn ít nhất 1 phẩm chất"); return; }
         if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
-        if (pbRunning) { toast("Đang chạy PB đơn — dừng PB đơn trước"); return; }
+        if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
         saveSoulOpts();
         hnRunning = true;
         hnRounds = -1;

@@ -183,7 +183,8 @@ TEAM_SWEEP = bytes.fromhex("2f0500000100086a8801000000e6ea01000000e7ea0100000041
 
 
 class TeamServer(Server):
-    """PB đội (capture 11:27): PB 1 có dấu quét, giá mua 100/200/300; PB 15 chưa đánh lần nào (mã 9)."""
+    """PB đội (capture 11:27): PB 1 có dấu quét, giá mua 100/200/300; PB 15 chưa đánh lần nào (mã 9) -> bot tạo
+    phòng để tự đánh (server giả từ chối: mã 5)."""
 
     def on(self, op, sub, body):
         if (op, sub) == (0x2F, 0x05):
@@ -198,6 +199,9 @@ class TeamServer(Server):
             else:
                 self.free -= 1
                 self.send(0x2F, 0x05, TEAM_SWEEP[3:])
+        elif (op, sub) == (0x2F, 0x02):
+            self.got.append((op, sub, body))
+            self.send(0x2F, 0x02, b"\x05")                # không vào được phòng
         elif (op, sub) == (0x54, 0x01) and self.bought < 3:
             self.got.append((op, sub, body))
             self.send(0x54, 1, struct.pack("<HBI", 13, 1, 100 * (self.bought + 1)))
@@ -222,22 +226,57 @@ class Team(unittest.TestCase):
         self.assertIn(14, P.ids_for("team"))
         self.assertTrue(P.dname(14).startswith("[Đội] Ngày Tàn Hoạn Quan"))
 
-    def test_team_sweep_buy_until_max_and_unswept_note(self):
+    def test_team_sweep_buy_until_max_and_fight_unswept(self):
         s = TeamServer()
         c = L.LegendClient("127.0.0.1", s.port, log=lambda *a: None)
         c.connect("u", "p", timeout=3)
         self.addCleanup(c.close)
-        st = P.run(c, ids=[1, 15, 16], mode="fight", log=lambda *a: None, sleep=lambda x: None)
+        st = P.run(c, ids=[1, 15, 16], log=lambda *a: None, sleep=lambda x: None)
         row = st["dungeons"][1]
         self.assertEqual((row["swept"], row["fought"], row["bought"], row["gold"]), (4, 0, 3, 600))
-        self.assertIn("đánh tay", st["dungeons"][15]["note"])
+        self.assertEqual(st["dungeons"][15]["note"], P.RESULT[5])
         self.assertEqual(st["dungeons"][16]["note"], P.RESULT[2])
         sent = s.got
         self.assertIn((0x2F, 0x05, bytes.fromhex("0100")), sent)          # đúng byte capture
         self.assertIn((0x54, 0x01, bytes.fromhex("0d000100")), sent)
         self.assertIn((0x54, 0x02, bytes.fromhex("020d000100")), sent)
-        self.assertFalse([g for g in sent if g[:2] == (0x2F, 0x02)])     # PB đội không tự vào phòng
+        self.assertEqual([g for g in sent if g[:2] == (0x2F, 0x02)], [(0x2F, 0x02, bytes.fromhex("0f0000"))])
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MultiTab(unittest.TestCase):
+    """Mỗi tab = 1 tài khoản, chạy phó bản riêng cùng lúc (pb_api theo tab)."""
+
+    def test_two_tabs_run_at_once(self):
+        import json
+        import time
+        from realm import legend_session as sess, pb_api as A
+        servers = {"a": TeamServer(), "b": TeamServer()}
+
+        class Fake(L.LegendClient):
+            def __init__(self, log=print):
+                self._log = log
+
+            def connect(self, user, pw, timeout=3):
+                L.LegendClient.__init__(self, "127.0.0.1", servers[user].port, log=self._log)
+                return L.LegendClient.connect(self, user, pw, timeout=timeout)
+
+        old = sess.S.SoulClient
+        sess.S.SoulClient = Fake
+        self.addCleanup(setattr, sess.S, "SoulClient", old)
+        self.addCleanup(sess.close, "tA")
+        self.addCleanup(sess.close, "tB")
+        opts = json.dumps({"ids": [1], "buy": True})
+        self.assertTrue(json.loads(A.pb_start("tA", "a", "p", opts))["ok"])
+        self.assertTrue(json.loads(A.pb_start("tB", "b", "p", opts))["ok"])
+        end = time.time() + 30
+        while time.time() < end and (A._RUNS["tA"].running or A._RUNS["tB"].running):
+            time.sleep(0.1)
+        for t in ("tA", "tB"):
+            st = json.loads(A.pb_status(t, 0))
+            self.assertFalse(st["running"])
+            self.assertEqual((st["runs"], st["bought"], st["gold"]), (4, 3, 600), st["lines"])
+        self.assertIsNot(sess.get("tA"), sess.get("tB"))

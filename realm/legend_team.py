@@ -1,0 +1,430 @@
+"""TS Legend: tự đánh phó bản đội 1 mình (mỗi tab / tài khoản tự tạo phòng riêng, không cần mời).
+
+Cách làm giống AutoDungeon của TSCC, nhưng ở mức gói tin: đi theo bước nhiệm vụ của chính game.
+  * Dungeon_C.dat: missionFlag của PB = id nhiệm vụ (Mark_C.dat).
+  * MarkStep_C.dat: mỗi bước nhiệm vụ có đích: scene, toạ độ, loại sự kiện (1 = nói NPC, 2 = cửa / vùng) và id
+    NPC / cửa trong scene (giống MarkManager.Navigation của client).
+  * maps/<scene>.json (web-assets H5): lưới đi (ô 20px, '1' = vật cản), cửa (ô, đích dịch chuyển), NPC (toạ độ).
+  Sinh sẵn vào realm/legend_team.json bằng scripts/gen_legend_team.py.
+
+Giao thức (capture 09/12/2026 11:27, PB 14 "Ngày Tàn Hoạn Quan", op/sub viết hex như trên dây):
+  * C:2f-02 ``u16 id, 0`` tạo phòng -> S:2f-02 ``00``; C:2f-0c bắt đầu -> S:2f-0b ``i64 roleId, 01``,
+    S:18-01 ``u16 nhiệm vụ, u8 +1`` (nhận nhiệm vụ PB, bước 1), S:2f-14 ``u16 id``, S:07-00 ``i64 roleId, u16 scene,
+    u16 x, u16 y`` (vào map) -> C:0c-01 (đổi map xong), C:07-01.
+  * Đi bộ: C:06-01 ``u8 hướng (0 lên, 1 trái-lên, 2 trái … 7 phải-lên), u16 x, u16 y`` (~0.4s / ~90px).
+  * Nói NPC: C:20-02 ``08`` (đứng) + C:14-01 ``u16 id NPC trong scene``; vào cửa / vùng: C:14-08 ``u16 id cửa``.
+    Xa quá (~>100px) thì server trả ngay S:14-08 ``00`` (không có gì xảy ra).
+  * Sự kiện: S:14-01..06 ``kq, u16 nhóm, u8 thứ tự, u8 kiểu, …`` -> client trả C:14-06 (đi tiếp); kiểu 3 = vào trận
+    (S:0b-fa…, đánh như PB đơn, xong trận server gửi tiếp S:14-01). S:14-07 đổi cảnh (kèm S:07-00), S:14-08 hết sự kiện,
+    S:14-11 hỏi lựa chọn -> C:14-09 ``u8``. S:18-01 tăng bước nhiệm vụ; S:16-02 ``u16 id, u16 x, u16 y`` NPC di chuyển.
+  * Hết PB: S:18-04 ``u16 nhiệm vụ`` + S:2f-0c thưởng -> C:0d-04 ``i64 roleId`` -> S:2f-0a.
+"""
+from __future__ import annotations
+
+import heapq
+import json
+import math
+import os
+import struct
+import time
+
+CELL = 20
+TALK_RANGE = (60, 40, 25)          # bán kính đứng nói NPC, thu nhỏ dần nếu server chê xa
+_DATA = None
+
+
+def data():
+    global _DATA
+    if _DATA is None:
+        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "legend_team.json")
+        with open(p, encoding="utf-8") as f:
+            _DATA = json.load(f)
+    return _DATA
+
+
+def known(did):
+    return str(did) in data()["dungeons"]
+
+
+def blk(p):
+    return max(1, math.ceil(p[0] / CELL)), max(1, math.ceil(p[1] / CELL))
+
+
+def center(b):
+    return b[0] * CELL - CELL // 2, b[1] * CELL - CELL // 2
+
+
+def direction(a, b):
+    """Hướng mặt (EFaceDirection) khi đi từ a tới b."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    if dx == 0 and dy == 0:
+        return 4
+    ang = math.degrees(math.atan2(-dx, -dy)) % 360          # 0 = lên, 90 = trái, 180 = xuống, 270 = phải
+    return int(((ang + 22.5) % 360) // 45)
+
+
+class Scene:
+    def __init__(self, sid):
+        s = data()["scenes"][str(sid)]
+        self.id = int(sid)
+        self.grid = s["grid"]
+        self.h, self.w = len(self.grid), len(self.grid[0])
+        self.doors = {d["id"]: d for d in s["doors"]}
+        self.npcs = {int(k): v for k, v in s["npcs"].items()}
+        self._door_at = {}
+        for d in s["doors"]:
+            x, y, w, h = d["cells"]
+            for bx in range(x, x + w):
+                for by in range(y, y + h):
+                    self._door_at[(bx, by)] = d["id"]
+
+    def free(self, b):
+        return 1 <= b[0] <= self.w and 1 <= b[1] <= self.h and self.grid[b[1] - 1][b[0] - 1] == "0"
+
+    def door_at(self, b):
+        return self._door_at.get(b)
+
+    def in_door(self, p, did):
+        return self.door_at(blk(p)) == did
+
+    def warp(self, did):
+        """Đích dịch chuyển trong cùng scene của cửa, hoặc None."""
+        t = self.doors.get(did, {}).get("to")
+        return (t[1], t[2]) if t and t[0] == self.id else None
+
+    def path(self, start, goal, limit=60000):
+        """Dijkstra trên lưới 8 hướng (không cắt góc). Cửa dịch chuyển trong scene là cạnh nhảy; cửa ra khỏi PB bị
+        chặn; cửa / vùng sự kiện (không có đích) đi qua bình thường (chỉ kích hoạt khi gửi C:14-08). -> [("walk", [ô…]), ("door", id), …] hoặc None."""
+        s0 = blk(start)
+        if goal(s0):
+            return []
+        dist, prev = {s0: 0.0}, {}
+        q = [(0.0, s0)]
+        seen = 0
+        while q:
+            d0, cur = heapq.heappop(q)
+            if d0 > dist.get(cur, 1e18):
+                continue
+            seen += 1
+            if seen > limit:
+                break
+            if goal(cur) and cur != s0:
+                return self._unwind(prev, cur)
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    if not dx and not dy:
+                        continue
+                    nb = (cur[0] + dx, cur[1] + dy)
+                    if not self.free(nb):
+                        continue
+                    if dx and dy and not (self.free((cur[0] + dx, cur[1])) and self.free((cur[0], cur[1] + dy))):
+                        continue
+                    cost = 1.414 if dx and dy else 1.0
+                    did = self.door_at(nb)
+                    if did is not None and not goal(nb) and self.doors[did].get("to"):
+                        w = self.warp(did)
+                        if w is None:
+                            continue                                  # cửa ra khỏi PB: tránh
+                        tb = blk(w)
+                        if tb == cur or dist.get(tb, 1e18) <= d0 + cost + 8:
+                            continue
+                        dist[tb] = d0 + cost + 8
+                        prev[tb] = (cur, ("door", did, nb))
+                        heapq.heappush(q, (dist[tb], tb))
+                        continue
+                    nd = d0 + cost
+                    if nd < dist.get(nb, 1e18):
+                        dist[nb] = nd
+                        prev[nb] = (cur, None)
+                        heapq.heappush(q, (nd, nb))
+        return None
+
+    @staticmethod
+    def _unwind(prev, end):
+        seq, cur = [], end
+        while cur in prev:
+            p, how = prev[cur]
+            seq.append((cur, how))
+            cur = p
+        seq.reverse()
+        out, walk = [], []
+        for cell, how in seq:
+            if how is None:
+                walk.append(cell)
+            else:
+                walk.append(how[2])                     # bước vào ô cửa rồi gửi C:14-08
+                out.append(("walk", walk))
+                out.append(("door", how[1]))
+                walk = []
+        if walk:
+            out.append(("walk", walk))
+        return out
+
+
+def waypoints(cells, start=None, step=85):
+    """Điểm gửi C:06-01 dọc đường: mỗi điểm cách điểm trước ≤ ``step`` px (client: ~90px / 0.4s) + điểm cuối."""
+    pts, last, prev = [], start, None
+    for c in cells:
+        p = center(c)
+        if last is not None and prev is not None and math.dist(last, p) > step:
+            pts.append(prev)
+            last = prev
+        if last is None:
+            last = p
+            pts.append(p)
+        prev = p
+    if prev is not None and (not pts or pts[-1] != prev):
+        pts.append(prev)
+    return pts
+
+
+class TeamRun:
+    """Tự đánh 1 lượt PB đội. Gắn vào ``legend_pb.Dungeon`` (dùng phần đánh trận + rời PB của nó)."""
+
+    def __init__(self, dungeon, log=print, step_delay=0.4, sleep=time.sleep):
+        self.d = dungeon
+        self.c = dungeon.c
+        self.log = log
+        self.step_delay = step_delay
+        self.sleep = sleep
+        self.scene_id, self.pos = None, None
+        self.missions, self.npcpos = {}, {}
+        self.busy, self.ends, self.evts, self.warps = False, 0, 0, 0
+        self.last_pkt = time.time()
+        self.moves = []                         # (x, y) đã gửi, cho test / nhật ký
+        self.triggers = []                      # (op, sub, body) đã gửi
+        self.c.listeners.append(self.on_packet)
+
+    def detach(self):
+        try:
+            self.c.listeners.remove(self.on_packet)
+        except ValueError:
+            pass
+
+    # ------------------------------------------------------------ gói từ luồng đọc
+    def on_packet(self, pkt):
+        op, sub = pkt[6], pkt[7]
+        b = pkt[9:]
+        if op == 0x07 and sub == 0x00 and len(b) >= 14:
+            if struct.unpack_from("<q", b)[0] == self.c.player_id:
+                sid, x, y = struct.unpack_from("<HHH", b, 8)
+                self.scene_id, self.pos = sid, (x, y)
+                self.warps += 1
+        elif op == 0x18 and sub == 0x01 and len(b) >= 3:
+            m, inc = struct.unpack_from("<HB", b)
+            self.missions[m] = min(255, self.missions.get(m, 0) + inc)
+        elif op == 0x18 and sub == 0x02 and len(b) >= 3:
+            m, dec = struct.unpack_from("<HB", b)
+            self.missions[m] = max(0, self.missions.get(m, 0) - dec)
+        elif op == 0x18 and sub == 0x04 and len(b) >= 2:
+            self.missions.pop(struct.unpack_from("<H", b)[0], None)
+        elif op == 0x18 and sub == 0x06 and len(b) >= 4:
+            n = struct.unpack_from("<i", b)[0]
+            self.missions = {}
+            for i in range(n):
+                if len(b) >= 4 + 4 * i + 4:
+                    _, m, st = struct.unpack_from("<BHB", b, 4 + 4 * i)
+                    self.missions[m] = st
+        elif op == 0x14 and 1 <= sub <= 6:
+            self.busy = True
+            self.evts += 1
+            self.last_pkt = time.time()
+            if not (len(b) > 4 and b[4] == 3):           # kiểu 3 = vào trận, không bấm tiếp
+                self.c.send(0x14, 0x06)
+        elif op == 0x14 and sub == 0x08:
+            self.busy = False
+            self.ends += 1
+            self.last_pkt = time.time()
+        elif op == 0x14 and sub == 0x11:
+            self.log("  ❓ sự kiện hỏi lựa chọn -> chọn 1")
+            self.c.send(0x14, 0x09, b"\x01")
+        elif op == 0x16 and sub == 0x02 and len(b) >= 6:
+            nid, x, y = struct.unpack_from("<HHH", b)
+            self.npcpos[nid] = (x, y)
+        elif op in (0x0B, 0x34, 0x35):
+            self.last_pkt = time.time()
+
+    # ------------------------------------------------------------ thao tác
+    def _send_trigger(self, op, sub, body):
+        self.triggers.append((op, sub, body))
+        self.c.send(op, sub, body)
+
+    def _wait(self, cond, timeout):
+        end = time.time() + timeout
+        while time.time() < end and self.c.alive:
+            if cond():
+                return True
+            time.sleep(0.03)
+        return cond()
+
+    def _wait_battle(self, should_stop):
+        while self.d.battle and self.c.alive and not should_stop():
+            time.sleep(0.1)
+
+    def _walk(self, cells, should_stop):
+        for p in waypoints(cells, self.pos):
+            if should_stop() or not self.c.alive:
+                return False
+            if self.d.battle:                   # đụng quái giữa đường: đánh xong rồi đi tiếp
+                self._wait_battle(should_stop)
+                return False
+            dr = direction(self.pos, p)
+            self.c.send(0x06, 0x01, struct.pack("<BHH", dr, p[0], p[1]))
+            self.moves.append(p)
+            self.pos = p
+            self.sleep(self.step_delay)
+        return True
+
+    def _door(self, did, should_stop):
+        w0, e0 = self.warps, self.ends
+        self._send_trigger(0x14, 0x08, struct.pack("<H", did))
+        ok = self._wait(lambda: self.warps > w0 or (self.ends > e0 and not self.busy), 8)
+        self._settle(should_stop)
+        return ok and self.warps > w0
+
+    def _settle(self, should_stop, quiet=0.4, timeout=180):
+        """Chờ sự kiện / trận kết thúc hẳn (không còn gói sự kiện trong ``quiet`` giây)."""
+        end = time.time() + timeout
+        while time.time() < end and self.c.alive and not should_stop():
+            if self.d.battle or self.busy:
+                if time.time() - self.last_pkt > 45 and not self.d.battle:
+                    self.log("  ⚠️ sự kiện đứng 45s -> bấm tiếp")
+                    self.c.send(0x14, 0x06)
+                    self.last_pkt = time.time()
+                time.sleep(0.05)
+                continue
+            if time.time() - self.last_pkt >= quiet:
+                return True
+            time.sleep(0.05)
+        return False
+
+    def go(self, sc, goal, should_stop, tries=4):
+        """Đi tới ô thoả ``goal`` (qua cửa dịch chuyển nếu cần)."""
+        for _ in range(tries):
+            if goal(blk(self.pos)):
+                return True
+            route = sc.path(self.pos, goal)
+            if route is None:
+                return False
+            done = True
+            for kind, arg in route:
+                if kind == "walk":
+                    if not self._walk(arg, should_stop):
+                        done = False
+                        break
+                elif not self._door(arg, should_stop):
+                    done = False
+                    break
+            if done and goal(blk(self.pos)):
+                return True
+            if should_stop():
+                return False
+        return goal(blk(self.pos))
+
+    def run(self, did, should_stop=lambda: False, timeout=900):
+        """Tạo phòng 1 mình -> bắt đầu -> làm theo bước nhiệm vụ tới khi server báo hết PB -> rời.
+        -> {"code", "rewards", "error", "turns"}"""
+        info = data()["dungeons"].get(str(did))
+        if info is None:
+            return {"code": None, "error": "chưa có dữ liệu kịch bản PB %s" % did}
+        mf = info["mission"]
+        d = self.d
+        d.ev.clear()
+        d.turns, d.battle = 0, False
+        self.missions.pop(mf, None)
+        self._send_trigger(0x2F, 0x02, struct.pack("<HB", did, 0))
+        r = d._take("2f02", 8)
+        if r is None:
+            return {"code": None, "error": "server không trả lời khi tạo phòng"}
+        if r["code"] != 0:
+            from .legend_pb import RESULT
+            return {"code": r["code"], "error": RESULT.get(r["code"], "mã %s" % r["code"])}
+        self.sleep(0.6)
+        w0 = self.warps
+        self._send_trigger(0x2F, 0x0C, b"")
+        if not self._wait(lambda: self.warps > w0 and self.scene_id == info["scene"], 25):
+            d._leave()
+            return {"code": None, "error": "bắt đầu phòng xong nhưng không vào được map PB"}
+        self.c.send(0x0C, 0x01)
+        self.c.send(0x07, 0x01)
+        self.sleep(0.8)
+        sc = Scene(info["scene"])
+        tries = {}
+        end = time.time() + timeout
+        while time.time() < end and self.c.alive:
+            got = self._end()
+            if got is not None:
+                return got
+            if should_stop():
+                d._leave()
+                return {"code": None, "error": "đã dừng giữa chừng"}
+            if not self._settle(should_stop, timeout=5):
+                continue
+            got = self._end()
+            if got is not None:
+                return got
+            step = self.missions.get(mf, 0)
+            if not step:
+                if not self._wait(lambda: self.missions.get(mf, 0) or self._has_end(), 10):
+                    d._leave()
+                    return {"code": None, "error": "không thấy bước nhiệm vụ PB (mã %d)" % mf}
+                continue
+            s = info["steps"].get(str(step))
+            if s is None:
+                d._leave()
+                return {"code": None, "error": "bước nhiệm vụ %d không có trong dữ liệu" % step}
+            n = tries[step] = tries.get(step, 0) + 1
+            if n > 6:
+                d._leave()
+                return {"code": None, "error": "kẹt ở bước %d (%s %d): %s" % (
+                    step, "NPC" if s["ek"] == 1 else "cửa", s["ei"], s.get("desc", "")[:60])}
+            if self.scene_id != s["scene"] and s["scene"]:
+                d._leave()
+                return {"code": None, "error": "bước %d ở scene %d, chưa biết đường sang" % (step, s["scene"])}
+            self._do(sc, s, n, should_stop)
+        d._leave()
+        return {"code": None, "error": "quá %ds chưa xong phó bản đội" % timeout}
+
+    def _has_end(self):
+        return any(k == "2f0c" for k, _ in self.d.ev)
+
+    def _end(self):
+        for i, (k, v) in enumerate(self.d.ev):
+            if k == "2f0c":
+                del self.d.ev[i]
+                self.sleep(1.0)
+                self.d._leave()
+                return {"code": v["code"], "rewards": v["rewards"], "turns": self.d.turns,
+                        "error": "" if v["code"] == 0 else "kết thúc với mã %s" % v["code"]}
+        return None
+
+    def _do(self, sc, s, n, should_stop):
+        if s["ek"] == 1:
+            nid = s["ei"]
+            npc = sc.npcs.get(nid)
+            tgt = self.npcpos.get(nid) or (tuple(npc["pos"]) if npc else tuple(s["pos"]))
+            rad = TALK_RANGE[min(n - 1, len(TALK_RANGE) - 1)]
+            near = lambda b: math.dist(center(b), tgt) <= rad
+            if math.dist(self.pos, tgt) > rad + 30 and not self.go(sc, near, should_stop):
+                self.log("  ⚠️ không tìm được đường tới NPC %d (%s)" % (nid, tgt))
+                return
+            e0 = self.ends
+            self.c.send(0x20, 0x02, b"\x08")
+            self._send_trigger(0x14, 0x01, struct.pack("<H", nid))
+        elif s["ek"] == 2:
+            did = s["ei"]
+            if did not in sc.doors:
+                self.log("  ⚠️ cửa %d không có trong bản đồ" % did)
+                return
+            inside = lambda b: sc.door_at(b) == did
+            if not inside(blk(self.pos)) and not self.go(sc, inside, should_stop):
+                self.log("  ⚠️ không tìm được đường tới cửa %d" % did)
+                return
+            e0 = self.ends
+            self._send_trigger(0x14, 0x08, struct.pack("<H", did))
+        else:
+            self.log("  ⚠️ bước nhiệm vụ kiểu %s chưa hỗ trợ" % s["ek"])
+            self.sleep(2)
+            return
+        self._wait(lambda: self.ends > e0 or self.busy or self.d.battle or self._has_end(), 6)
+        self._settle(should_stop)

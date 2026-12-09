@@ -169,3 +169,62 @@ báo "đánh tay 1 lần trong game".
 
 Chưa làm: bot tự đánh PB đội. Kịch bản NPC / đi bộ khác nhau theo từng PB, mà capture chỉ có PB 14. Chế độ chủ phòng
 cho nhiều tài khoản vào cùng phòng cũng chưa làm, vì capture không có gói mời / vào phòng của người khác.
+
+## 6. Tự đánh phó bản đội (09/12/2026 chiều)
+
+TSCC (TS Control Center) không có sẵn kịch bản cho từng PB. AutoDungeon của nó dựa vào hai thứ: kịch bản ghi tay
+(`auto / sleep / warp_id / move / click / end_event`) và dẫn đường nhiệm vụ của chính game (MarkManager.Navigation).
+Bot làm theo cách thứ hai, ở mức gói tin. Code ở `realm/legend_team.py`.
+
+**Dữ liệu:** `realm/legend_team.json`, sinh bằng `scripts/gen_legend_team.py`. Nguồn là các file của client H5
+(web-assets/dev):
+- Dungeon_C.dat: missionFlag của PB = id nhiệm vụ.
+- Mark_C.dat / MarkStep_C.dat (bố cục trong Data/MarkData.lua). Bước nhiệm vụ cho biết đích: scene, toạ độ, loại
+  (1 = nói NPC, 2 = cửa/vùng) và id NPC/cửa trong scene.
+- maps/<scene>.json: lưới đi (ô 20px, '1' = vật cản), cửa (ô + đích dịch chuyển), NPC (toạ độ).
+
+| PB | Tên | Nhiệm vụ | Scene | Số bước |
+|---|---|---|---|---|
+| 1 | Thảo phạt Thiên Sư | 0x302c | 62002 | 7 |
+| 14 | Ngày Tàn Hoạn Quan | 0x30a4 | 62011 | 9 |
+| 15 | Đại chiến Lã Phụng Tiên | 0x30a8 | 62012 | 8 |
+| 16 | Hỏa thiêu Bộc Dương | 0x30ac | 62013 | 12 |
+| 17 | Bình định Giang Đông | 0x30d7 | 62014 | 10 |
+| 38 | Kế trảm xa trụ | 0x32ba | 62016 | 10 |
+| 61 | Kiếm Các Thủ Vệ Chiến | 0x3389 | 62019 | 7 |
+
+**Gói tin** (op/sub viết hex; tài liệu Lua viết thập phân, ví dụ C:020-001 = C 14-01):
+- Nhiệm vụ: S 18-01 `u16 nhiệm vụ, u8 +n` (bước tăng); S 18-02 giảm; S 18-04 xoá; S 18-06 danh sách lúc đăng nhập.
+- Sự kiện: C 14-<kiểu> `u16 id` (kiểu 1 = nói NPC, 8 = cửa/vùng). Server trả S 14-01..06
+  `kq, u16 nhóm, u8 thứ tự, u8 kiểu …` và client trả C 14-06; kiểu 3 = vào trận. S 14-07 đổi cảnh, S 14-08 hết sự
+  kiện, S 14-11 hỏi lựa chọn → C 14-09 `u8`.
+- Đi bộ: C 06-01 `u8 hướng (0 lên … 7 phải-lên), u16 x, u16 y`. Server đẩy toạ độ: S 07-00 `i64 roleId, u16 scene,
+  u16 x, u16 y`. NPC di chuyển: S 16-02 `u16 id, u16 x, u16 y`.
+- Nói với NPC xa quá ~100px: server chỉ trả S 14-08 `00`. Capture có 4 lần như vậy.
+
+**Bot chạy thế nào:**
+1. Tạo phòng 1 mình (C 2f-02), bắt đầu (C 2f-0c), vào map.
+2. Lặp lại: đọc bước nhiệm vụ hiện tại.
+   - Bước là NPC: tìm đường (Dijkstra 8 hướng trên lưới; cửa dịch chuyển trong PB là cạnh nhảy, cửa ra ngoài bị chặn)
+     tới ô cách NPC ≤ 60px, rồi gửi C 20-02 08 + C 14-01. Server chê xa thì thử lại với bán kính 40, rồi 25.
+   - Bước là cửa/vùng: đi vào ô cửa rồi gửi C 14-08.
+   - Trận đánh dùng logic PB đơn (đánh thường).
+3. Khi server gửi S 2f-0c: nhận thưởng rồi rời PB (C 0d-04). Từ đó PB có dấu quét, vòng quét + mua lượt chạy tiếp.
+
+**Đã kiểm với capture PB 14** (`tests/test_legend_team.py`): server giả phát lại các gói thật của capture.
+- Bot gửi đúng thứ tự như người chơi: NPC 1 → cửa 2 → NPC 5 → cửa 4 → NPC 20 → vùng 8 → cửa 6 → NPC 31.
+- Bot đánh đủ 5 trận và nhận đúng 8 món thưởng.
+- Mỗi bước đi ≤ 100px, không bước vào ô vật cản.
+
+**Thử trên giấy các PB khác** (chỉ chạy tìm đường, chưa vào game):
+- Đi tới được mọi bước của PB 1, 16, 38, 61, và PB 17 trừ bước cuối.
+- PB 15 (bước 2, 4, 5, 7, 8) và PB 17 (bước 10): không có đường từ vị trí giả định. Có thể sự kiện dịch chuyển người
+  chơi đi chỗ khác (bot tính lại đường từ vị trí thật mà server gửi), nhưng chưa kiểm được.
+
+**Nhiều tài khoản:** mỗi tab tự tạo phòng riêng, không cần mời. `pb_api` chạy độc lập theo tab, có test 2 tab chạy
+cùng lúc.
+
+**Cần chạy thật:**
+1. Một lượt PB đội (nên thử PB 14 trước) xem server có kiểm tốc độ đi bộ không. Bot đi ~85px mỗi 0.4s, giống client.
+2. PB 15 / 17: các bước có dịch chuyển trong sự kiện.
+3. Trận khó: bot chỉ đánh thường, chưa dùng kỹ năng.

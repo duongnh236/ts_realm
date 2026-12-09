@@ -4,11 +4,8 @@ Phó bản đội (capture 09/12/2026 11:27, PB 1 "Thảo Phạt Thiên Sư" và
   * Quét giống PB đơn, không cần phòng: C:2f-05 ``u16 id`` -> S:2f-05 ``00, u16 id, n, n×{u16, u32}`` (8 món).
   * Mua lượt giống PB đơn (sellId 13 + id) nhưng giá 100, 200, 300 vàng; lần 4 lý do 11 (hết lượt mua).
   * Mỗi PB đội có cờ ngày riêng (1 lượt miễn phí / PB).
-  * Đánh tay 1 mình: C:2f-02 ``u16 id, 0`` (tạo phòng) -> S:2f-02 ``00``; chủ phòng bấm bắt đầu C:2f-0c (rỗng)
-    -> S:2f-0b ``i64 roleId, 01`` (đã sẵn sàng) -> S:2f-14 ``u16 id`` + vào map. Trong PB là kịch bản nhiều bước
-    (nói NPC C:20-02 ``08`` + C:14-01 ``u16 npc``, chuyển cảnh C:14-08 ``u16``, đi bộ C:06-01 tới NPC đang di chuyển
-    S:16-02…, 5 trận) -> S:2f-0c thưởng -> C:0d-04. Đánh qua 1 lần là có dấu quét: sau đó quét được (capture quét
-    PB 14 ngay sau khi đánh). Bot chưa tự đánh PB đội: PB nào chưa có dấu quét thì báo để đánh tay 1 lần trong game.
+  * Đánh 1 mình (tạo phòng riêng, không cần mời): realm/legend_team.py đi theo bước nhiệm vụ của PB (nói NPC, vào
+    vùng, qua cửa, đánh) tới khi server báo hết PB. Đánh qua 1 lần là có dấu quét: các lượt sau quét được.
 
 Giao thức lấy từ capture PCAPdroid 09/12/2026 11:21 (PB 3 "Khiêu Chiến Đậu Đậu", lv 81-150) và
 ``Logic/Dungeon.lua`` của client H5 (TSCC). Op viết hex như trên dây (0x2f = 47, 0x54 = 84, 0x0d = 13).
@@ -327,8 +324,7 @@ def run(client, ids=None, mode="sweep", buy=True, max_gold=None, max_buys=None, 
             buys = 0
             fight_ok = True
             while not should_stop():
-                team = DUNGEONS.get(did, {}).get("team")
-                code, res = _one_run(d, did, mode if fight_ok and not team else "sweep", log, should_stop)
+                code, res = _one_run(d, did, mode if fight_ok else "sweep", log, should_stop)
                 if code == 0:
                     row["swept" if res.get("swept") else "fought"] += 1
                     st["runs"] += 1
@@ -397,9 +393,21 @@ def _one_run(d, did, mode, log, should_stop):
         if r is None or r["code"] not in (9, 10):
             return (r["code"] if r else None), {"error": RESULT.get(r["code"]) if r else "không trả lời"}
         log("  %s: %s -> vào đánh" % (dname(did), RESULT[r["code"]]))
+    if DUNGEONS.get(did, {}).get("team"):
+        from . import legend_team as LT
+        if not LT.known(did):
+            return "nofight", {"error": "chưa có kịch bản PB đội này — vào game đánh tay 1 lần, sau đó bot quét được"}
+        log("  ⚔️ %s: tạo phòng 1 mình, tự đi theo nhiệm vụ PB + đánh..." % dname(did))
+        tr = LT.TeamRun(d, log=log)
+        try:
+            r = tr.run(did, should_stop)
+        finally:
+            tr.detach()
+        if r.get("code") is None and r.get("error"):
+            return "nofight", r
+        return r.get("code"), r
     if "event" not in DUNGEONS.get(did, {}):
-        return "nofight", {"error": "chưa có dấu quét — vào game đánh tay PB này 1 lần, sau đó bot quét được"
-                           if DUNGEONS.get(did, {}).get("team") else "không quét được và chưa biết cách đánh PB này"}
+        return "nofight", {"error": "không quét được và chưa biết cách đánh PB này"}
     log("  ⚔️ %s: vào đánh..." % dname(did))
     r = d.fight(did, should_stop)
     return r.get("code"), r
@@ -413,7 +421,7 @@ def _fmt(rewards):
 
 def _done(st, log, why):
     st["why"] = why
-    log("===== TỔNG KẾT PB ĐƠN (%s) =====\n%s" % (why, summary(st)))
+    log("===== TỔNG KẾT PHÓ BẢN (%s) =====\n%s" % (why, summary(st)))
     return st
 
 
