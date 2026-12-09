@@ -488,6 +488,20 @@ def _active(client, stop):
     return client.running and not stop.is_set()
 
 
+def nearest_step(steps, pos):
+    """Leo tiếp giữa tầng: (bước, điểm k) có điểm đường gần chỗ đang đứng nhất -> đi từ đó, khỏi quay về đầu
+    tầng. Hoà thì lấy bước sau (đường các bước nối nhau: cuối bước i = đầu bước i+1). Không biết vị trí -> (0, 0)."""
+    if not pos:
+        return 0, 0
+    best, bi, bk = None, 0, 0
+    for i, s in enumerate(steps):
+        for k, p in enumerate(s.get("path") or ()):
+            d = math.hypot(p[0] - pos[0], p[1] - pos[1])
+            if best is None or d <= best:
+                best, bi, bk = d, i, k
+    return bi, bk
+
+
 def resample(start, path, step=STEP_LEN):
     """Gộp đường đi thành các điểm cách đều ~``step`` dọc theo đường gấp khúc.
 
@@ -853,6 +867,15 @@ class Climb:
         beaten = set()           # idx đã thắng trên tầng này
         early = 0                # lần quay lại vì chưa đánh đủ mà đã tới cổng
         i = 0
+        cut = {}                 # bước -> đi từ điểm thứ k của đường (leo tiếp giữa tầng)
+        if not fresh and self.st.get("resume"):     # bấm chạy khi đã đứng giữa tầng (không phải vừa vào tháp)
+            self.st["resume"] = False
+            i, k = nearest_step(steps, getattr(c, "pos", None))
+            if i or k:
+                cut[i] = k
+                self.say("2K: %s leo tiếp từ chỗ đang đứng -> đi thẳng tới %s, không quay về đầu tầng"
+                         % (floor_label(scene), ("trận idx %d" % steps[i]["idx"]) if steps[i]["act"] == "fight"
+                            else "cổng lên tầng"))
         while i < len(steps):
             if not _active(c, self.stop):
                 return "đã bấm dừng" if self.stop.is_set() else "mất kết nối"
@@ -860,7 +883,7 @@ class Climb:
             act = step["act"]
             if act == "fight":
                 self._set(state="Đi tới trận %d/%d" % (won + 1, fights_total))
-                walk(c, step.get("path"), self.stop)
+                walk(c, (step.get("path") or [])[cut.pop(i, 0):], self.stop)
                 self._set(state="⚔ Đánh trận %d/%d" % (won + 1, fights_total))
                 need = fresh and step["idx"] not in beaten
                 # chỉ điểm ĐẦU của tầng mới thử nhiều lần: nó không mở thì điểm sau cũng vậy
@@ -921,7 +944,7 @@ class Climb:
                 time.sleep(OPEN_GAP if STEP_GAP else 0)
                 continue
             self._set(state="Lên tầng sau" if to != EXIT_MAP else "Về %s" % scene_name(EXIT_MAP))
-            walk(c, step.get("path"), self.stop)
+            walk(c, (step.get("path") or [])[cut.pop(i, 0):], self.stop)
             if c.current_map != scene:
                 break
             ok = enter_gate(c, step, self.stop) if act == "gate" else talk_npc(

@@ -471,6 +471,30 @@ class TowerTest(unittest.TestCase):
         self.assertIn((0x0D, 0x07, struct.pack("<q", MEM)), c.sent)
         self.assertTrue(any("đủ đội" in m for m in logs))
 
+    def test_unknown_map_never_goes_to_lobby(self):
+        """Không biết đang ở map nào (server không trả lời) -> dừng, không chọn hoạt động 2K (sẽ về lại tầng 1)."""
+        c = FakeLC(LEAD, "Lead")
+        t = LT.LegendTower(c, label="Lead")
+        orig = LT.ask_scene
+        LT.ask_scene = lambda tt, wait=3.0: (tt.scene_resume(), tt.current_map)[1]
+        try:
+            st, logs = {}, []
+            self.assertFalse(LT.enter(t, threading.Event(), st, logs.append))
+        finally:
+            LT.ask_scene = orig
+        self.assertNotIn(0x4D, [x[0] for x in c.sent])
+        self.assertEqual([x[:2] for x in c.sent].count((0x0C, 0x01)), 3)    # hỏi server 3 lần
+        self.assertIn("chưa biết đang đứng ở map nào", st["state"])
+
+    def test_known_floor_resumes_without_lobby(self):
+        c = FakeLC(LEAD, "Lead")
+        t = LT.LegendTower(c, label="Lead")
+        c.feed(pkt(0x07, 0x00, struct.pack("<qHHH", LEAD, 12923, 10, 20)))
+        logs = []
+        self.assertTrue(LT.enter(t, threading.Event(), {}, logs.append))
+        self.assertNotIn(0x4D, [x[0] for x in c.sent])
+        self.assertTrue(any("leo tiếp từ đây" in m for m in logs))
+
     def test_not_joined_when_bot_is_member_of_other_team(self):
         """Tab đội trưởng đang là thành viên đội người khác: không được báo 'đã vào đội', phải rời đội trước."""
         srv = FakeServer(self.route)

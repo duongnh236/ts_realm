@@ -536,11 +536,22 @@ def go_lobby(t, stop, say):
 def enter(t, stop, st, say):
     """Đưa tab vào tháp: đang ở tầng nào thì leo tiếp từ đó; không thì sảnh -> cổng -> Thông Đạo 12922."""
     m = ask_scene(t)
+    for _ in range(2):
+        if m is not None or not _active(t, stop):
+            break
+        m = ask_scene(t, wait=4.0)                     # hỏi lại: chưa chắc ở ngoài tháp thì không vào sảnh
+    if m is None:
+        why = "chưa biết đang đứng ở map nào (server chưa báo) — không tự vào sảnh để khỏi về lại tầng 1"
+        st.update(phase="stopped", state="Không vào được tháp 2K: " + why)
+        say("[%s] 2K: %s. Đi một bước trong game hoặc bấm lại." % (t._label, why))
+        return False
     if m in tk.tower_scenes() and m not in (tk.ENTRY_MAP, tk.EXIT_MAP):
         st.update(resume=m != tk.START_MAP, state="Tập trung tại %s" % tk.floor_label(m))
         say("[%s] 2K: đang ở %s -> tập trung và leo tiếp từ đây" % (t._label, tk.floor_label(m)))
         return True
     seq0 = t.realm_notice_seq
+    say("[%s] 2K: đang ở %s (map %s, ngoài tháp) -> vào tháp từ đầu" % (
+        t._label, tk.scene_name(m) if m != tk.ENTRY_MAP else "sảnh Tháp Luyện", m))
     if m != tk.ENTRY_MAP:
         st["state"] = "Chọn hoạt động Nhị Kiều"
         if not go_lobby(t, stop, say):
