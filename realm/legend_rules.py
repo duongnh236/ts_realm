@@ -12,10 +12,15 @@ Rule (``client.rules`` = {"nv": {...}, "<mã võ tướng>": {...}}, mỗi mục
   * ``pick``    🎯 Skill chọn sẵn: CHỈ dùng các skill đã chọn, theo thứ tự ưu tiên; không skill nào dùng được thì
                 đánh thường.
 
-Đội hình (võ tướng mang theo = võ tướng ra trận, tối đa 4): S:015-008 danh sách mang theo, S:015-001 / 002 thêm /
-bớt, S:015-010 / 011 xe ngựa, S:019-001 / 004 võ tướng đi theo (出戰), S:019-002 thu về. Đổi đội hình:
-C:019-002 (thu võ tướng đi theo nếu phải cất nó), C:015-010 ``u8 ô`` cất vào xe ngựa, C:015-011 ``u8 ô xe`` lấy ra,
-C:019-001 ``u16 mã`` cho đi theo (client UITeam.OnClick_FollowNpcState).
+Đội hình ra trận (capture 10/12/2026 11:12, bấm ra trận / nghỉ ở ngoài và trong trận):
+  * S:019-008 (13-08) ``u8 n, n x u16 mã`` = danh sách võ tướng RA TRẬN (tối đa 4, con đầu = con dẫn / đi theo),
+    S:019-004 ``u16 mã`` = con dẫn, S:019-002 = không còn con nào ra trận.
+  * Ngoài trận: C:019-001 ``u16 mã`` BẬT / TẮT con đó (đang ra trận thì cho nghỉ, đang nghỉ thì cho ra);
+    C:019-002 cho nghỉ con dẫn (con đầu danh sách).
+  * Trong trận: C:019-001 chỉ GỌI THÊM con đang nghỉ (con đang đánh thì không đổi), C:019-002 cho nghỉ con dẫn;
+    server đổi danh sách sau khi hết lượt đang đánh. Muốn cho nghỉ con khác trong trận -> bot đợi hết trận rồi làm.
+  * Võ tướng mang theo (S:015-008, tối đa 4) khác với ra trận; con trong xe ngựa phải lấy ra (C:015-011 ``u8 ô xe``)
+    trước khi cho ra trận.
 """
 from __future__ import annotations
 
@@ -123,10 +128,17 @@ def card(sid, tag=""):
 def track(c, pkt):
     """Gọi trong luồng đọc của LegendClient cho mọi gói: giữ danh sách võ tướng mang theo / xe ngựa / đi theo."""
     op, sub = pkt[6], pkt[7]
+    if op == 0x0B and sub in (0xFA, 0x00):
+        r = c.__dict__.setdefault("roster", {"pets": {}, "cart": {}, "follow": 0, "gone": {}, "lineup": [],
+                                             "battle": False})
+        r["battle"] = sub == 0xFA
+        if sub == 0x00 and r.get("pending") is not None:   # hết trận: làm nốt phần đổi đội hình phải đợi
+            threading.Thread(target=_after_battle, args=(c,), daemon=True).start()
+        return
     if op not in (0x0F, 0x13):
         return
     b = bytes(pkt[9:])
-    r = c.__dict__.setdefault("roster", {"pets": {}, "cart": {}, "follow": 0, "gone": {}})
+    r = c.__dict__.setdefault("roster", {"pets": {}, "cart": {}, "follow": 0, "gone": {}, "lineup": [], "battle": False})
     me = getattr(c, "player_id", None)
     if op == 0x0F and sub == 0x08 and b:
         r["pets"] = {p["slot"]: p for p in AI.parse_pets(b)}
@@ -153,8 +165,13 @@ def track(c, pkt):
             r["gone"][p["npc"]] = p
     elif op == 0x13 and sub in (0x01, 0x04) and len(b) >= 2:
         r["follow"] = struct.unpack_from("<H", b)[0]
+    elif op == 0x13 and sub == 0x08 and b:
+        r["lineup"] = [struct.unpack_from("<H", b, 1 + 2 * i)[0] for i in range(b[0]) if 3 + 2 * i <= len(b)]
+        r["lineup_at"] = time.time()
     elif op == 0x13 and sub == 0x02:
         r["follow"] = 0
+        r["lineup"] = []
+        r["lineup_at"] = time.time()
 
 
 def _npc_name(nid, fallback=""):
@@ -193,9 +210,11 @@ def roster(c):
     pets = []
     for slot, p in sorted(r["pets"].items()):
         d = AI.npc_info(p["npc"])
+        line = r.get("lineup") or []
         pets.append({"key": "c%d" % slot, "slot": slot, "npc": p["npc"], "lv": p.get("lv", 0),
                      "name": _npc_name(p["npc"], p.get("name", "")), "el": d[0] if d else 0,
-                     "follow": p["npc"] == r.get("follow"),
+                     "follow": p["npc"] == r.get("follow"), "fight": p["npc"] in line,
+                     "order": line.index(p["npc"]) if p["npc"] in line else -1,
                      "skills": [card(s, t) for s, t in unit_skills(c, p["npc"])]})
     cart = []
     for slot, p in sorted(r["cart"].items(), key=lambda kv: -kv[1].get("lv", 0)):
@@ -203,50 +222,101 @@ def roster(c):
         cart.append({"key": "x%d" % slot, "slot": slot, "npc": p["npc"], "lv": p.get("lv", 0),
                      "name": _npc_name(p["npc"], p.get("name", "")), "el": d[0] if d else 0,
                      "skills": [card(s, t) for s, t in unit_skills(c, p["npc"])]})
-    return {"nv": nv, "pets": pets, "cart": cart, "follow": r.get("follow", 0), "max": MAX_CARRY}
+    return {"nv": nv, "pets": pets, "cart": cart, "follow": r.get("follow", 0), "max": MAX_CARRY,
+            "lineup": list(r.get("lineup") or []), "battle": bool(r.get("battle")),
+            "pending": r.get("pending") is not None}
 
 
-def deploy(c, keys, log=print, stop=None, gap=0.8):
-    """Đổi võ tướng mang theo (= ra trận) cho đúng ``keys`` ("c<ô>" đang mang, "x<ô xe>" trong xe ngựa), tối đa 4.
+def _wait_lineup(r, since, timeout=2.5):
+    end = time.time() + timeout
+    while time.time() < end and r.get("lineup_at", 0) <= since:
+        time.sleep(0.05)
+
+
+def deploy(c, keys, log=print, stop=None, gap=0.6):
+    """Đặt võ tướng ra trận đúng ``keys`` ("c<ô>" đang mang, "x<ô xe>" trong xe ngựa -> lấy ra trước), tối đa 4.
+    Ngoài trận: bật / tắt từng con (C:019-001). Trong trận: gọi thêm ngay, phần cho nghỉ để hết trận.
     -> (ok, câu báo)."""
     r = getattr(c, "roster", None)
     if not r:
         return False, "chưa có danh sách võ tướng (đăng nhập lại)"
     keys = list(dict.fromkeys(keys))[:MAX_CARRY]
-    keep = {int(k[1:]) for k in keys if k.startswith("c")}
-    take = [int(k[1:]) for k in keys if k.startswith("x")]
-    out = [s for s in sorted(r["pets"]) if s not in keep]
-    follow = r.get("follow", 0)
-    for s in out:
+    want = []
+    for k in keys:
+        try:
+            slot = int(k[1:])
+        except ValueError:
+            continue
+        if k.startswith("c") and slot in r["pets"]:
+            want.append(r["pets"][slot]["npc"])
+        elif k.startswith("x") and slot in r["cart"]:
+            p = r["cart"][slot]
+            if len(r["pets"]) >= MAX_CARRY:
+                log("⚠️ đang mang đủ %d võ tướng: cất bớt 1 con vào xe ngựa trong game rồi chọn %s" % (
+                    MAX_CARRY, _npc_name(p["npc"], p.get("name", ""))))
+                continue
+            log("🐴 lấy %s (cấp %s) từ xe ngựa ra" % (_npc_name(p["npc"], p.get("name", "")), p.get("lv", "?")))
+            c.send(0x0F, 0x0B, bytes([slot & 0xFF]))
+            time.sleep(gap * 2)
+            want.append(p["npc"])
+    return set_lineup(c, want, log=log, stop=stop, gap=gap)
+
+
+def set_lineup(c, want, log=print, stop=None, gap=0.6):
+    with c.__dict__.setdefault("_lineup_lock", threading.Lock()):   # bấm liên tục: làm lần lượt
+        return _set_lineup(c, want, log, stop, gap)
+
+
+def _set_lineup(c, want, log, stop, gap):
+    r = c.roster
+    want = list(dict.fromkeys(want))[:MAX_CARRY]
+    cur = list(r.get("lineup") or [])
+    battle = bool(r.get("battle"))
+    off = [n for n in cur if n not in want]
+    on = [n for n in want if n not in cur]
+    if not off and not on:
+        r["pending"] = None
+        return True, "ra trận: %s" % (", ".join(_npc_name(n) for n in cur) or "không con nào")
+    if battle:
+        for n in on[:max(0, MAX_CARRY - len(cur))]:
+            log("⚔ gọi %s ra trận (đổi sau lượt này)" % _npc_name(n))
+            c.send(0x13, 0x01, struct.pack("<H", n))
+            time.sleep(gap)
+        if off:
+            r["pending"] = list(want)
+            log("⏳ cho nghỉ %s: đợi hết trận" % ", ".join(_npc_name(n) for n in off))
+            return True, "đang trong trận: gọi thêm ngay, cho nghỉ sau trận"
+        r["pending"] = None
+        return True, "đã gửi trong trận"
+    for n in off + on:                                   # ngoài trận: bật / tắt từng con, chờ server cập nhật
         if stop is not None and stop():
             return False, "đã dừng"
-        p = r["pets"].get(s)
-        if p is None:
-            continue
-        if p["npc"] == follow:
-            c.send(0x13, 0x02)                           # thu võ tướng đi theo trước khi cất
-            time.sleep(gap * 1.5)
-            follow = 0
-        log("🐴 cất %s (cấp %s) vào xe ngựa" % (_npc_name(p["npc"], p.get("name", "")), p.get("lv", "?")))
-        c.send(0x0F, 0x0A, bytes([s & 0xFF]))
-        time.sleep(gap)
-    for s in take:
-        if stop is not None and stop():
-            return False, "đã dừng"
-        p = r["cart"].get(s)
-        if p is None:
-            continue
-        log("🐴 lấy %s (cấp %s) từ xe ngựa ra" % (_npc_name(p["npc"], p.get("name", "")), p.get("lv", "?")))
-        c.send(0x0F, 0x0B, bytes([s & 0xFF]))
-        time.sleep(gap)
-    time.sleep(gap * 2)
-    now = [p["npc"] for _, p in sorted(r["pets"].items())]
-    if now and not r.get("follow"):
-        c.send(0x13, 0x01, struct.pack("<H", now[0]))   # cho 1 con đi theo như client
-        time.sleep(gap)
+        if r.get("battle"):
+            r["pending"] = list(want)
+            return True, "vào trận giữa chừng: làm tiếp sau trận"
+        t0 = time.time()
+        log(("💤 cho %s nghỉ" if n in off else "⚔ cho %s ra trận") % _npc_name(n))
+        c.send(0x13, 0x01, struct.pack("<H", n))
+        _wait_lineup(r, t0)
+        time.sleep(gap / 2)
+    r["pending"] = None
+    now = list(r.get("lineup") or [])
+    ok = set(now) == set(want)
     names = ", ".join(_npc_name(n) for n in now) or "không con nào"
-    ok = len(now) == len(keys)
-    return ok, ("ra trận: %s" % names) if ok else ("server chưa cập nhật đủ (đang mang: %s)" % names)
+    return ok, ("ra trận: %s" % names) if ok else ("server chưa cập nhật đúng (đang ra trận: %s)" % names)
+
+
+def _after_battle(c):
+    time.sleep(1.5)
+    r = getattr(c, "roster", None)
+    if not r or r.get("pending") is None or r.get("battle"):
+        return
+    try:
+        logf = getattr(c, "deploy_log", None) or (lambda m: None)
+        ok, msg = set_lineup(c, r["pending"], log=logf)
+        logf(("✅ " if ok else "⚠️ ") + "sau trận: " + msg)
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------- lưu rule theo tab

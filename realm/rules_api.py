@@ -58,11 +58,8 @@ def lg_deploy(tab, keys_json="[]"):
     c = sess.alive(tab)
     if c is None:
         return _j({"ok": False, "error": "chưa đăng nhập TS Legend"})
-    other = _busy(tab)
-    if other:
-        return _j({"ok": False, "error": "đang chạy %s — dừng trước rồi đổi đội hình" % other})
-    if (_DEPLOY.get(tab) or {}).get("running"):
-        return _j({"ok": False, "error": "đang đổi đội hình"})
+    # Đổi ra trận được cả lúc bot đang chạy: ngoài trận gửi ngay, trong trận gọi thêm ngay + cho nghỉ sau trận
+    # (legend_rules.set_lineup). Bấm liên tục thì lần sau thay lần trước.
     try:
         keys = [str(k) for k in json.loads(keys_json or "[]")]
     except ValueError:
@@ -74,6 +71,8 @@ def lg_deploy(tab, keys_json="[]"):
 
     def say(m):
         st["lines"].append(time.strftime("%H:%M:%S ") + m)
+
+    c.deploy_log = say
 
     def work():
         try:
@@ -88,3 +87,43 @@ def lg_deploy(tab, keys_json="[]"):
 
     threading.Thread(target=work, daemon=True, name="deploy-%s" % tab).start()
     return _j({"ok": True})
+
+
+def lg_live_set(tab, opts_json="{}"):
+    """App đổi setting lúc bot đang chạy -> áp dụng ngay, không cần dừng.
+    opts: {smart: bool (AUTO thông minh), max_losses: n (Boss · Ải), max_fails: n (2K, cả tab bot đi cùng)}."""
+    tab = str(tab)
+    try:
+        o = json.loads(opts_json or "{}")
+    except ValueError:
+        return _j({"ok": False, "error": "setting hỏng"})
+    done = []
+    tabs = [tab]
+    try:
+        from . import ltk_api
+        r = ltk_api._RUNS.get(tab)
+        if r is not None and r.running:
+            tabs += [m.tab for m in r.members]
+            if "max_fails" in o and r.tower is not None and getattr(r.tower, "climb", None) is not None:
+                n = max(1, int(str(o["max_fails"]).strip() or 1))
+                r.tower.climb.max_fails = n
+                r.st["max_fails"] = n
+                done.append("2K thua tối đa %d" % n)
+    except Exception:
+        pass
+    try:
+        from . import boss_api
+        r = boss_api._RUNS.get(tab)
+        if r is not None and r.running and "max_losses" in o:
+            n = max(0, int(str(o["max_losses"]).strip() or 0))
+            r.st["max_losses"] = n
+            done.append("Boss thua tối đa %s" % (n or "∞"))
+    except Exception:
+        pass
+    if "smart" in o:
+        for t in tabs:
+            c = sess.alive(t)
+            if c is not None:
+                c.live_smart = bool(o["smart"])
+        done.append("AUTO thông minh " + ("bật" if o["smart"] else "tắt"))
+    return _j({"ok": True, "done": done})

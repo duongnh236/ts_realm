@@ -67,10 +67,9 @@ class Runner:
         self.panel = None
         self.panel_at = 0.0
         self.d = P.Dungeon(client, log=log)
-        self.fighter = None
-        if smart:
-            from .legend_smartai import Fighter
-            self.fighter = self.d.ai = Fighter(client, smart=True, log=lambda m: log("  🧠 " + m))
+        from .legend_smartai import Fighter       # luôn có: bật / tắt AUTO thông minh lúc đang chạy (client.live_smart)
+        self.fighter = self.d.ai = Fighter(client, smart=smart,
+                                           log=lambda m: log("  🧠 " + m) if self.fighter.smart else None)
         client.listeners.append(self._on)
 
     def detach(self):
@@ -196,8 +195,8 @@ def run(client, mode="boss", ids=None, max_losses=3, smart=True, log=print, shou
             for did in todo:
                 if should_stop():
                     break
-                if max_losses and st["losses"] >= max_losses:
-                    return done("dừng: đã thua %d lần (giới hạn %d)" % (st["losses"], max_losses))
+                if st["max_losses"] and st["losses"] >= st["max_losses"]:
+                    return done("dừng: đã thua %d lần (giới hạn %d)" % (st["losses"], st["max_losses"]))
                 row = st["stages"][did]
                 name = row["name"]
                 st["current"] = did
@@ -235,13 +234,13 @@ def run(client, mode="boss", ids=None, max_losses=3, smart=True, log=print, shou
                     st["losses"] += 1
                     row["losses"] += 1
                     log("💀 THUA %s (%d lượt, %ds) — thua %d/%s" % (name, r.get("turns", 0), r.get("secs", 0),
-                                                                    st["losses"], max_losses or "∞"))
+                                                                    st["losses"], st["max_losses"] or "∞"))
                 sleep(1.5)
                 p2 = rn.refresh()
                 if p2:
                     sync(p2)
-            if max_losses and st["losses"] >= max_losses:
-                return done("dừng: đã thua %d lần (giới hạn %d)" % (st["losses"], max_losses))
+            if st["max_losses"] and st["losses"] >= st["max_losses"]:
+                return done("dừng: đã thua %d lần (giới hạn %d)" % (st["losses"], st["max_losses"]))
         return done("dừng theo yêu cầu")
     except Exception as e:
         log("Lỗi: %s" % e)

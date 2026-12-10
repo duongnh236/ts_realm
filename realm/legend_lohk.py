@@ -551,7 +551,7 @@ class LegendClient:
                     and struct.unpack_from("<q", pkt, 9)[0] == self.player_id:
                 n = pkt[53]
                 self.char_name = bytes(pkt[54:54 + n]).decode("utf-8", "replace") or self.char_name
-            if pkt[6] in (0x0F, 0x13):                       # đội hình võ tướng (legend_rules)
+            if pkt[6] in (0x0F, 0x13) or (pkt[6] == 0x0B and pkt[7] in (0xFA, 0x00)):   # đội hình (legend_rules)
                 try:
                     from . import legend_rules
                     legend_rules.track(self, pkt)

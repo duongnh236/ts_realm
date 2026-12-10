@@ -1020,6 +1020,10 @@ class AccountPanel extends LinearLayout {
         pbGold = Ui.number(c, "0 = không giới hạn", prefs.getString("pb_gold", "0"));
         pbMaxBuys = Ui.number(c, "0 = tới khi server báo hết", prefs.getString("pb_max_buys", "0"));
         pbSmart = Ui.check(c, "AUTO thông minh khi vào đánh (skill, hồi máu, giải trạng thái…)", prefs.getBoolean("pb_smart", false));
+        pbSmart.setOnCheckedChangeListener((b, on) -> {
+            prefs.edit().putBoolean("pb_smart", on).apply();
+            if (pbRunning) liveSet("smart", on);
+        });
         card.addView(pbSweep);
         card.addView(pbSmart);
         card.addView(pbBuy);
@@ -1166,6 +1170,10 @@ class AccountPanel extends LinearLayout {
         ltkAuto = Ui.check(c, "Đủ người thì tự chạy", prefs.getBoolean("ltk_auto", true));
         ltkSmart = Ui.check(c, "🧠 AUTO thông minh (skill theo tình huống: khống chế, AoE, kết liễu, giải trạng thái, "
                 + "hồi máu / hồi sinh, khiên, buff; tính SP; lỗi thì đánh thường)", prefs.getBoolean("ltk_smart", true));
+        ltkSmart.setOnCheckedChangeListener((b, on) -> {
+            prefs.edit().putBoolean("ltk_smart", on).apply();
+            if (ltkRunning) liveSet("smart", on);
+        });
         card.addView(ltkBots);
         card.addView(ltkAuto);
         card.addView(ltkSmart);
@@ -1189,6 +1197,10 @@ class AccountPanel extends LinearLayout {
         flp.leftMargin = Ui.dp(c, 8);
         fr.addView(ltkFails, flp);
         card.addView(fr);
+        onEdit(ltkFails, v -> {
+            prefs.edit().putString("ltk_fails", v).apply();
+            if (ltkRunning && !v.isEmpty()) liveSet("max_fails", v);
+        });
         LinearLayout r1 = Ui.row(c);
         ltkGather = Ui.button(c, "📍  Tập trung 2K", Ui.OK);
         ltkGo = Ui.button(c, "▶  Chạy luôn", Ui.ACCENT);
@@ -1286,6 +1298,10 @@ class AccountPanel extends LinearLayout {
         bossSmart = Ui.check(c, "🧠 AUTO thông minh (skill vũ khí / hồn, khống chế, hồi máu, hồi sinh…; tắt thì đánh thường)",
                 prefs.getBoolean("boss_smart", true));
         card.addView(bossSmart);
+        bossSmart.setOnCheckedChangeListener((b, on) -> {
+            prefs.edit().putBoolean("boss_smart", on).apply();
+            if (bossRunning) liveSet("smart", on);
+        });
         bossMaxLoss = Ui.number(c, "3", prefs.getString("boss_max_loss", "3"));
         LinearLayout fr = Ui.row(c);
         fr.addView(label(c, "Số lần thua tối đa (0 = không giới hạn)"), new LinearLayout.LayoutParams(0, -2, 1f));
@@ -1293,6 +1309,10 @@ class AccountPanel extends LinearLayout {
         flp.leftMargin = Ui.dp(c, 8);
         fr.addView(bossMaxLoss, flp);
         card.addView(fr);
+        onEdit(bossMaxLoss, v -> {
+            prefs.edit().putString("boss_max_loss", v).apply();
+            if (bossRunning && !v.isEmpty()) liveSet("max_losses", v);
+        });
         LinearLayout r = Ui.row(c);
         r.setPadding(0, Ui.dp(c, 8), 0, 0);
         bossGo = Ui.button(c, "⚔  Bắt đầu", Ui.OK);
@@ -1520,6 +1540,11 @@ class AccountPanel extends LinearLayout {
     private JSONObject ruleRoster;
     private final java.util.LinkedHashSet<String> ruleDeploySel = new java.util.LinkedHashSet<>();
     private boolean rulePolling, ruleDeploying;
+    private long ruleTouchedAt;
+    private int ruleTick;
+    private boolean rulesPushed;
+    private String ruleShown = "";                      // chỉ vẽ lại thẻ khi đội hình / chọn đổi                         // vừa bấm ra trận / nghỉ: chưa lấy lại theo server
+    private final Runnable ruleDeployNow = this::onRuleDeploy;
 
     private JSONObject rules() {
         if (ruleRules == null) {
@@ -1537,6 +1562,33 @@ class AccountPanel extends LinearLayout {
         return r;
     }
 
+    interface OnText { void on(String v); }
+
+    /** Gõ xong 0,8 giây thì gọi ``f`` (số lần thua… đổi lúc đang chạy). */
+    private void onEdit(EditText e, OnText f) {
+        final Runnable[] job = new Runnable[1];
+        e.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                if (job[0] != null) removeCallbacks(job[0]);
+                final String v = s.toString().trim();
+                job[0] = () -> f.on(v);
+                postDelayed(job[0], 800);
+            }
+        });
+    }
+
+    /** Đổi setting lúc bot đang chạy: gửi Python áp dụng ngay (realm/rules_api.lg_live_set). */
+    private void liveSet(String key, Object val) {
+        JSONObject o = new JSONObject();
+        try { o.put(key, val); } catch (Exception ignored) {}
+        Py.call(x -> {
+            JSONArray d = x.optJSONArray("done");
+            if (d != null && d.length() > 0) toast("✓ Áp dụng ngay: " + d.optString(0));
+        }, "lg_live_set", tab, o.toString());
+    }
+
     /** Lưu rule (theo tab) + gửi cho Python để AUTO thông minh dùng ngay, cả trận đang chạy. */
     private void pushRules() {
         prefs.edit().putString("lg_rules", rules().toString()).apply();
@@ -1545,14 +1597,20 @@ class AccountPanel extends LinearLayout {
 
     private void buildRule(Context c, LinearLayout sec) {
         LinearLayout card = Ui.card(c, "⚔ Đội hình & Rule · AUTO thông minh");
-        card.addView(Ui.text(c, "Chọn võ tướng ra trận (mang theo tối đa 4, còn lại cất xe ngựa) và rule đánh cho nhân vật + "
-                + "từng võ tướng. Rule dùng cho 2K, Boss · Ải, Phó bản khi bật AUTO thông minh, đổi lúc đang chạy cũng ăn ngay.", 12, Ui.DIM));
+        card.addView(Ui.text(c, "Bấm ⚔ / 💤 trên võ tướng để cho ra trận / nghỉ (tối đa 4) — gửi lên game ngay, cả lúc bot đang "
+                + "chạy: ngoài trận đổi liền, trong trận gọi thêm ngay còn cho nghỉ thì đợi hết trận. Rule + skill chọn cho "
+                + "nhân vật và từng võ tướng cũng ăn ngay ở 2K, Boss · Ải, Phó bản khi bật AUTO thông minh.", 12, Ui.DIM));
         LinearLayout r = Ui.row(c);
         r.setPadding(0, Ui.dp(c, 8), 0, 0);
         ruleLoad = Ui.button(c, "⟳  Tải đội hình", Ui.ACCENT);
-        ruleDeploy = Ui.button(c, "⚔  Áp dụng ra trận", Ui.OK);
+        ruleDeploy = Ui.button(c, "💤  Cho nghỉ hết", Ui.WARN);
         ruleLoad.setOnClickListener(v -> pollRule());
-        ruleDeploy.setOnClickListener(v -> onRuleDeploy());
+        ruleDeploy.setOnClickListener(v -> {
+            ruleDeploySel.clear();
+            ruleTouchedAt = System.currentTimeMillis();
+            renderRule();
+            onRuleDeploy();
+        });
         r.addView(ruleLoad);
         r.addView(ruleDeploy);
         card.addView(r);
@@ -1582,9 +1640,7 @@ class AccountPanel extends LinearLayout {
                 StringBuilder sb = new StringBuilder();
                 if (ls != null) for (int i = Math.max(0, ls.length() - 8); i < ls.length(); i++) sb.append(ls.optString(i)).append('\n');
                 ruleDeployLog.setText(sb.toString().trim());
-                boolean was = ruleDeploying;
                 ruleDeploying = d.optBoolean("running");
-                if (was && !ruleDeploying) ruleDeploySel.clear();     // xong: chọn lại theo danh sách mới
             }
             if (!x.optBoolean("ok")) {
                 ruleState.setText("⚠ " + x.optString("error"));
@@ -1594,34 +1650,49 @@ class AccountPanel extends LinearLayout {
             }
             ruleState.setTextColor(Ui.DIM);
             String busy = x.optString("busy");
-            ruleState.setText(busy.isEmpty() ? "Bấm ô rule để đổi, bấm chip skill (rule 🎯) để chọn / bỏ, giữ lâu chip để xem hiệu ứng."
-                    : "● Đang chạy " + busy + ": rule đổi ăn ngay, muốn đổi võ tướng ra trận thì dừng trước.");
+            boolean fight = x.optBoolean("battle");
+            ruleState.setText((busy.isEmpty() ? "" : "● Đang chạy " + busy + " — đổi gì cũng ăn ngay.  ")
+                    + (fight ? "⚔ Đang trong trận: cho nghỉ sẽ làm sau trận. " : "")
+                    + (x.optBoolean("pending") ? "⏳ Còn việc đổi đội hình đợi hết trận. " : "")
+                    + "Bấm ô rule để đổi, chip skill (rule 🎯) để chọn / bỏ, giữ lâu chip xem hiệu ứng.");
+            if (!rulesPushed) { rulesPushed = true; pushRules(); }   // app mở lại: Python chưa có rule đã lưu
             ruleRoster = x;
-            renderRule();
-            pushRules();
+            String sel0 = ruleDeploySel.toString();
+            if (!ruleDeploying && System.currentTimeMillis() - ruleTouchedAt > 4000) {   // lấy theo game
+                ruleDeploySel.clear();
+                JSONArray ps = x.optJSONArray("pets");
+                java.util.TreeMap<Integer, String> ord = new java.util.TreeMap<>();
+                if (ps != null) for (int i = 0; i < ps.length(); i++) {
+                    JSONObject p = ps.optJSONObject(i);
+                    if (p.optBoolean("fight")) ord.put(p.optInt("order"), p.optString("key"));
+                }
+                ruleDeploySel.addAll(ord.values());
+            }
+            JSONObject y;
+            try { y = new JSONObject(x.toString()); y.remove("deploy"); y.remove("busy"); } catch (Exception e) { y = x; }
+            String shown = y.toString() + ruleDeploySel;
+            if (!shown.equals(ruleShown) || !sel0.equals(ruleDeploySel.toString())) {
+                ruleShown = shown;
+                renderRule();
+            }
             refreshRule();
         }, "lg_roster", tab);
     }
 
     private void refreshRule() {
         if (ruleDeploy == null) return;
-        ruleDeploy.setEnabled(!ruleDeploying);
-        ruleDeploy.setAlpha(ruleDeploying ? 0.4f : 1f);
-        ruleDeploy.setText(ruleDeploying ? "⏳  Đang đổi…" : "⚔  Áp dụng ra trận");
+        ruleDeploy.setText(ruleDeploying ? "⏳  Đang đổi…" : "💤  Cho nghỉ hết");
     }
 
     private void onRuleDeploy() {
         if (ruleRoster == null) { toast("Bấm ⟳ Tải đội hình trước"); return; }
-        if (lkRunning || pbRunning || ltkRunning || bossRunning || hnRunning || hnLoading) {
-            toast("Đang chạy việc khác — dừng trước rồi đổi võ tướng ra trận");
-            return;
-        }
         JSONArray keys = new JSONArray();
         for (String k : ruleDeploySel) keys.put(k);
         ruleDeploying = true;
         refreshRule();
         Py.call(x -> {
             if (!x.optBoolean("ok")) { ruleDeploying = false; toast(x.optString("error")); refreshRule(); return; }
+            ruleTouchedAt = System.currentTimeMillis();
             for (int i = 1; i <= 8; i++) postDelayed(this::pollRule, i * 1500L);
         }, "lg_deploy", tab, keys.toString());
     }
@@ -1687,8 +1758,6 @@ class AccountPanel extends LinearLayout {
         if (ruleRoster == null) return;
         JSONArray pets = ruleRoster.optJSONArray("pets"), cart = ruleRoster.optJSONArray("cart");
         int max = ruleRoster.optInt("max", 4);
-        if (ruleDeploySel.isEmpty() && pets != null)
-            for (int i = 0; i < pets.length(); i++) ruleDeploySel.add(pets.optJSONObject(i).optString("key"));
         ruleSummary.setText("⚔ Ra trận " + ruleDeploySel.size() + "/" + max + "  ·  🐴 Xe ngựa "
                 + (cart == null ? 0 : cart.length()) + " con");
         JSONObject nv = ruleRoster.optJSONObject("nv");
@@ -1696,10 +1765,10 @@ class AccountPanel extends LinearLayout {
         if (pets != null) for (int i = 0; i < pets.length(); i++) {
             JSONObject p = pets.optJSONObject(i);
             ruleList.addView(unitCard(c, p, String.valueOf(p.optInt("npc")), null,
-                    p.optBoolean("follow") ? "⭐ Đi theo" : "🎒 Đang mang", max));
+                    p.optInt("order", -1) == 0 ? "⭐ Dẫn đầu" : p.optBoolean("fight") ? "⚔ Đang ra trận" : "💤 Đang nghỉ", max));
         }
         if (cart != null && cart.length() > 0) {
-            TextView h = label(c, "🐴 Trong xe ngựa — bấm ⚔ để cho ra trận");
+            TextView h = label(c, "🐴 Trong xe ngựa — bấm 💤 Nghỉ để lấy ra và cho ra trận");
             h.setPadding(Ui.dp(c, 4), Ui.dp(c, 12), 0, Ui.dp(c, 4));
             ruleList.addView(h);
             for (int i = 0; i < cart.length(); i++) {
@@ -1744,12 +1813,15 @@ class AccountPanel extends LinearLayout {
         nm.addView(Ui.text(c, sub, 12, Ui.DIM));
         head.addView(nm, new LinearLayout.LayoutParams(0, -2, 1f));
         if (isPet) {
-            TextView go = ltkChip(c, on ? "⚔ Ra trận" : "＋ Ra trận", on ? Ui.OK : Ui.DIM);
+            TextView go = ltkChip(c, on ? "⚔ Ra trận" : "💤 Nghỉ", on ? Ui.OK : Ui.DIM);
             go.setOnClickListener(v -> {
                 if (ruleDeploySel.contains(key)) ruleDeploySel.remove(key);
                 else if (ruleDeploySel.size() >= max) { toast("Tối đa " + max + " võ tướng ra trận"); return; }
                 else ruleDeploySel.add(key);
+                ruleTouchedAt = System.currentTimeMillis();
                 renderRule();
+                removeCallbacks(ruleDeployNow);          // bấm liền nhiều con: gửi 1 lần sau 0,6 giây
+                postDelayed(ruleDeployNow, 600);
             });
             head.addView(go);
         }
@@ -4083,7 +4155,7 @@ class AccountPanel extends LinearLayout {
             if (pbRunning || curSec == SEC_PB) pollPb();
             if (ltkRunning || curSec == SEC_LTK) pollLtk();
             if (bossRunning || curSec == SEC_BOSS) pollBoss();
-            if (ruleDeploying) pollRule();
+            if (ruleDeploying || (curSec == SEC_RULE && ++ruleTick % 3 == 0)) pollRule();   // xem đội hình đổi trong game
             return;
         }
         if (lkRunning || curSec == SEC_LOHK) pollLohk();

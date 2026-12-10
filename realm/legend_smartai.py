@@ -205,38 +205,83 @@ EQUIPS = 6
 HAND_SLOT = 3       # EItemFitType.Equip_Hand: ô trang bị thứ 3 = vũ khí
 
 
+def _equip_blocks():
+    """Độ dài có thể của khối 6 ô trang bị trong S:0f-08. Client H5 cũ: 6 x ThingData 35 byte = 210. Server TS
+    Legend hiện tại (capture 10/12): ô trống 14 byte, ô có đồ 56 byte (ThingData nằm từ byte 35 của ô... khớp
+    Id / số lượng / cấp cường hoá) -> 84 + 42 x số ô có đồ."""
+    out = [THING * EQUIPS]
+    out += [14 * EQUIPS + 42 * k for k in range(EQUIPS + 1)]
+    return out
+
+
+def _find_weapon(blk):
+    """Vũ khí chuyên dụng trong khối trang bị: u16 mã có trong bảng vũ khí + số lượng u32 = 1 -> (mã, cấp cường hoá)."""
+    try:
+        from .weapon_skills import WEAPON_SKILLS
+    except Exception:
+        WEAPON_SKILLS = {}
+    for i in range(0, max(0, len(blk) - 19)):
+        iid = blk[i] | (blk[i + 1] << 8)
+        if iid in WEAPON_SKILLS and struct.unpack_from("<I", blk, i + 2)[0] == 1:
+            return iid, blk[i + 18]
+    if len(blk) == THING * EQUIPS:                       # bố cục cũ: ô 3 = vũ khí
+        h = THING * (HAND_SLOT - 1)
+        return struct.unpack_from("<H", blk, h)[0], blk[h + 18]
+    return 0, 0
+
+
+def _pet_head(b, o):
+    """Đầu bản ghi võ tướng tại ``o`` hợp lệ? (ô 1..20 + mã NPC có trong bảng)."""
+    if o + 3 > len(b):
+        return False
+    slot, nid = struct.unpack_from("<BH", b, o)
+    return 1 <= slot <= 20 and bool(npc_info(nid))
+
+
 def parse_pets(b):
-    """S:0f-08 -> [{"slot", "npc", "skill_lv": [3], "special": bool, "upgrade": n}] (Role.FollowNpcAppear)."""
+    """S:0f-08 -> [{"slot", "npc", "lv", "name", "skill_lv": [3], "special", "upgrade", "weapon", "weapon_lv", "soul"}]
+    (Role.FollowNpcAppear). Khối trang bị đổi độ dài theo số ô có đồ (xem _equip_blocks): thử từng độ dài, chọn cái
+    làm bản ghi sau bắt đầu đúng (hoặc vừa hết gói với con cuối)."""
     if not b:
         return []
     n = b[0]
     o = 1
     out = []
-    for _ in range(n):
+    for k in range(n):
         try:
             slot, nid = struct.unpack_from("<BH", b, o)
-            o += 3
-            lv = b[o + 4]
-            o += 4 + 1 + 4 + 2 + 12 + 1 + 1 + 1 + 2          # exp, lv, hp, sp, 6 chỉ số, chết, trung thành, lớn, điểm
-            ln = b[o]
-            name = bytes(b[o + 1:o + 1 + ln]).decode("utf-8", "replace")
-            o += 1 + ln
-            lvs = list(b[o:o + 3])
-            o += 3
-            hand = o + THING * (HAND_SLOT - 1)               # ô 3 = vũ khí: ThingData Id u16 @0, enhanceLv @18
-            weapon, wlv = struct.unpack_from("<H", b, hand)[0], b[hand + 18]
-            o += THING * EQUIPS
-            _sub, special = b[o], b[o + 1]
-            soul = struct.unpack_from("<I", b, o + 2)[0]
-            o += 2 + 4 + 1 + 1
-            up = b[o]
-            o += 1
-            if o > len(b) or len(lvs) < 3:
+            lv = b[o + 3 + 4]
+            q = o + 3 + 4 + 1 + 4 + 2 + 12 + 1 + 1 + 1 + 2   # exp, lv, hp, sp, 6 chỉ số, chết, trung thành, lớn, điểm
+            ln = b[q]
+            name = bytes(b[q + 1:q + 1 + ln]).decode("utf-8", "replace")
+            q += 1 + ln
+            lvs = list(b[q:q + 3])
+            q += 3
+            blk_len = None
+            for L in _equip_blocks():
+                end = q + L + 9
+                if end > len(b):
+                    continue
+                if (k == n - 1 and end == len(b)) or (k < n - 1 and _pet_head(b, end)):
+                    blk_len = L
+                    break
+            if blk_len is None:
+                blk_len = next((L for L in _equip_blocks() if q + L + 9 <= len(b)), None)
+                if blk_len is None:
+                    raise IndexError
+            blk = bytes(b[q:q + blk_len])
+            weapon, wlv = _find_weapon(blk)
+            q += blk_len
+            _sub, special = b[q], b[q + 1]
+            soul = struct.unpack_from("<I", b, q + 2)[0]
+            up = b[q + 8]
+            o = q + 9
+            if len(lvs) < 3:
                 raise IndexError
         except (struct.error, IndexError):
             break
-        out.append({"slot": slot, "npc": nid, "lv": lv, "name": name, "skill_lv": lvs, "special": bool(special), "upgrade": up,
-                    "weapon": weapon, "weapon_lv": wlv, "soul": soul})
+        out.append({"slot": slot, "npc": nid, "lv": lv, "name": name, "skill_lv": lvs, "special": bool(special),
+                    "upgrade": up, "weapon": weapon, "weapon_lv": wlv, "soul": soul})
     return out
 
 
@@ -788,9 +833,19 @@ class Fighter:
     ``smart`` False = đánh thường (Đấu Vật) vào con địch đầu tiên như legend_pb. ``result`` sau mỗi trận:
     "won" / "lost" / None."""
 
+    @property
+    def smart(self):
+        v = getattr(self.c, "live_smart", None)
+        return self._smart if v is None else bool(v)
+
+    @smart.setter
+    def smart(self, v):
+        self._smart = bool(v)
+
     def __init__(self, client, smart=True, log=None, config=None, rnd=random):
         self.c = client
-        self.smart = bool(smart)
+        self._smart = bool(smart)
+        client.live_smart = None         # app đổi lúc đang chạy -> rules_api.lg_live_set đặt lại
         self.log = log
         self.ai = SmartAI(config)
         self.rnd = rnd

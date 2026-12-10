@@ -676,7 +676,8 @@ def run_leader(t, stop, st, go, opts, bots=(), say=print):
         st.update(phase="stopped", state="Dừng lúc sắp xếp võ tướng")
         return False, "dừng lúc sắp xếp võ tướng"
     st.update(phase="run", state="Bắt đầu leo")
-    done, why = tk.Climb(t, stop, heal_party=None, max_fails=st["max_fails"], status=st, say=say).run()
+    t.climb = tk.Climb(t, stop, heal_party=None, max_fails=st["max_fails"], status=st, say=say)
+    done, why = t.climb.run()
     if done:
         time.sleep(2.0 if tk.STEP_GAP else 0)
         for c in [b for b in bots if b.running] + [t]:

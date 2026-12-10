@@ -319,9 +319,8 @@ def run(client, ids=None, mode="sweep", buy=True, max_gold=None, max_buys=None, 
     st = state if state is not None else {}
     st.update(dungeons={}, gold=0, rewards={}, runs=0, bought=0)
     d = Dungeon(client, log=log)
-    if smart:
-        from .legend_smartai import Fighter
-        d.ai = Fighter(client, smart=True, log=lambda m: log("  🧠 " + m))
+    from .legend_smartai import Fighter          # luôn có: bật / tắt AUTO thông minh lúc đang chạy (client.live_smart)
+    d.ai = Fighter(client, smart=smart, log=lambda m: log("  🧠 " + m) if d.ai.smart else None)
     try:
         for did in (ids or ids_for("all")):
             if should_stop():
