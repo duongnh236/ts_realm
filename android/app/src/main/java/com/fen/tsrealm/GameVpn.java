@@ -1,0 +1,484 @@
+package com.fen.tsrealm;
+
+import android.content.Context;
+import android.content.Intent;
+import android.net.VpnService;
+import android.os.ParcelFileDescriptor;
+import android.util.Log;
+
+import com.chaquo.python.PyObject;
+import com.chaquo.python.Python;
+
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.util.ArrayDeque;
+import java.util.Map;
+import java.util.Random;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Chế độ "📡 Game thật (VPN)" — bước 1, CHỈ ĐỌC.
+ *
+ * VPN chỉ bắt app game TS Legend chính thức (addAllowedApplication) và chỉ địa chỉ server game (addRoute host/32);
+ * mọi mạng khác đi thẳng. Gói IP từ game vào tun: dựng một TCP tối giản (bắt tay, ACK, cửa sổ, gửi lại khi mất)
+ * rồi chuyển NGUYÊN byte qua một socket thật (protect) tới server. Bản sao byte hai chiều đưa cho Python
+ * (realm/vpn_tap.py) để giải khung + hiện trạng thái + ghi .pcap. Không sửa / chèn byte nào.
+ */
+public class GameVpn extends VpnService {
+    static final String ACTION_START = "com.fen.tsrealm.VPN_START";
+    static final String ACTION_STOP = "com.fen.tsrealm.VPN_STOP";
+    static final String GAME_PKG = "mycard.chinesegamer.tsm";
+    private static final String TAG = "GameVpn";
+    private static final String TUN_IP = "10.111.0.1";
+    private static final int MSS = 1360;
+    private static final int TUN_MTU = 1500;
+
+    static volatile boolean running;
+    static volatile String lastError = "";
+    static volatile String appNote = "";
+
+    private ParcelFileDescriptor tun;
+    private FileOutputStream tunOut;
+    private Thread reader;
+    private byte[] serverIp;
+    private int serverPort;
+    private final Map<Integer, Conn> conns = new ConcurrentHashMap<>();
+    private final ExecutorService tapExec = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "vpn-tap");
+        t.setDaemon(true);
+        return t;
+    });
+    private PyObject tap;
+    private int nextCid = 1;
+    private final Random rnd = new Random();
+
+    static void start(Context c, String host, int port) {
+        Intent i = new Intent(c, GameVpn.class).setAction(ACTION_START).putExtra("host", host).putExtra("port", port);
+        c.startService(i);
+    }
+
+    static void stop(Context c) {
+        c.startService(new Intent(c, GameVpn.class).setAction(ACTION_STOP));
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        String a = intent == null ? null : intent.getAction();
+        if (ACTION_STOP.equals(a)) {
+            shutdown();
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_START.equals(a) && !running) {
+            String host = intent.getStringExtra("host");
+            serverPort = intent.getIntExtra("port", 6613);
+            new Thread(() -> begin(host), "vpn-start").start();
+        }
+        return START_NOT_STICKY;
+    }
+
+    private void begin(String host) {
+        try {
+            serverIp = InetAddress.getByName(host).getAddress();
+            tap = Python.getInstance().getModule("realm.vpn_tap");
+            java.io.File dir = getExternalFilesDir("captures");
+            if (dir == null) dir = new java.io.File(getFilesDir(), "captures");
+            tap.callAttr("start", dir.getAbsolutePath(), host, serverPort);
+            Builder b = new Builder()
+                    .setSession("TS Realm · Game thật")
+                    .setMtu(TUN_MTU)
+                    .addAddress(TUN_IP, 32)
+                    .addRoute(host, 32);
+            try {
+                b.addAllowedApplication(GAME_PKG);          // chỉ app game; app khác không đi qua VPN
+                appNote = "";
+            } catch (Exception e) {
+                appNote = "Chưa cài app game " + GAME_PKG + ": VPN bắt mọi app tới " + host;
+            }
+            tun = b.establish();
+            if (tun == null) throw new IOException("Android chưa cho phép VPN");
+            tunOut = new FileOutputStream(tun.getFileDescriptor());
+            running = true;
+            lastError = "";
+            reader = new Thread(this::readLoop, "vpn-tun");
+            reader.start();
+        } catch (Throwable e) {
+            lastError = String.valueOf(e.getMessage());
+            Log.w(TAG, "start", e);
+            shutdown();
+            stopSelf();
+        }
+    }
+
+    private void shutdown() {
+        running = false;
+        for (Conn c : conns.values()) c.close("VPN tắt");
+        conns.clear();
+        try { if (tun != null) tun.close(); } catch (IOException ignored) {}
+        tun = null;
+        if (reader != null) reader.interrupt();
+        tapExec.execute(() -> { try { if (tap != null) tap.callAttr("stop"); } catch (Throwable ignored) {} });
+    }
+
+    @Override
+    public void onRevoke() {               // người dùng tắt VPN trong Cài đặt / VPN khác chiếm chỗ
+        shutdown();
+        super.onRevoke();
+    }
+
+    @Override
+    public void onDestroy() {
+        shutdown();
+        super.onDestroy();
+    }
+
+    // ---------------------------------------------------------------- tun
+    private void readLoop() {
+        byte[] buf = new byte[32767];
+        try (FileInputStream in = new FileInputStream(tun.getFileDescriptor())) {
+            while (running) {
+                int n = in.read(buf);
+                if (n <= 0) continue;
+                try {
+                    onIp(buf, n);
+                } catch (Throwable e) {
+                    Log.w(TAG, "ip", e);
+                }
+            }
+        } catch (Throwable e) {
+            if (running) lastError = "đọc tun: " + e.getMessage();
+        }
+    }
+
+    private void onIp(byte[] p, int n) {
+        if (n < 40 || (p[0] >> 4 & 15) != 4 || (p[9] & 0xFF) != 6) return;          // chỉ IPv4 TCP
+        int ihl = (p[0] & 15) * 4;
+        int tot = u16(p, 2);
+        if (tot > n) return;
+        int t = ihl;
+        int sport = u16(p, t), dport = u16(p, t + 2);
+        if (dport != serverPort || !sameIp(p, 16, serverIp)) return;
+        long seq = u32(p, t + 4), ack = u32(p, t + 8);
+        int doff = (p[t + 12] >> 4 & 15) * 4;
+        int fl = p[t + 13] & 0xFF;
+        int win = u16(p, t + 14);
+        int dlen = tot - ihl - doff;
+        byte[] src = {p[12], p[13], p[14], p[15]};
+        Conn c = conns.get(sport);
+        if ((fl & 0x04) != 0) {                                    // RST
+            if (c != null) c.close("game ngắt (RST)");
+            return;
+        }
+        if ((fl & 0x02) != 0 && (fl & 0x10) == 0) {               // SYN mới
+            if (c != null) {
+                if (c.clientIsn == seq) { c.resendSynAck(); return; }   // SYN gửi lại
+                c.close("SYN mới");
+            }
+            int mss = MSS;
+            for (int o = t + 20; o + 1 < t + doff; ) {              // đọc MSS của game
+                int k = p[o] & 0xFF;
+                if (k == 0) break;
+                if (k == 1) { o++; continue; }
+                int l = p[o + 1] & 0xFF;
+                if (k == 2 && l == 4) mss = Math.min(MSS, u16(p, o + 2));
+                if (l < 2) break;
+                o += l;
+            }
+            c = new Conn(nextCid++, src, sport, seq, mss, win);
+            conns.put(sport, c);
+            c.open();
+            return;
+        }
+        if (c == null) {                                          // gói của kết nối không biết: đá RST
+            sendRst(src, sport, ack, seq + dlen + ((fl & 1) != 0 ? 1 : 0));
+            return;
+        }
+        c.onSegment(p, ihl + doff, dlen, seq, ack, fl, win);
+    }
+
+    // ---------------------------------------------------------------- một kết nối game <-> server
+    private final class Conn {
+        final int cid;
+        final byte[] cip;
+        final int cport;
+        final long clientIsn;
+        final int mss;
+        final long isn;
+        volatile long sndNxt, sndUna, rcvNxt;
+        volatile int peerWin;
+        volatile boolean established, closed, finSent, finRcvd;
+        Socket sock;
+        OutputStream out;
+        final ExecutorService wr;
+        final ArrayDeque<long[]> unacked = new ArrayDeque<>();      // {seq, len, sentAt} — dữ liệu trong ``sent``
+        final java.util.HashMap<Long, byte[]> sent = new java.util.HashMap<>();
+        long lastProgress = System.currentTimeMillis();
+
+        Conn(int cid, byte[] cip, int cport, long clientIsn, int mss, int win) {
+            this.cid = cid;
+            this.cip = cip;
+            this.cport = cport;
+            this.clientIsn = clientIsn;
+            this.mss = mss;
+            this.isn = rnd.nextInt() & 0xFFFFFFFFL;
+            this.sndNxt = (isn + 1) & 0xFFFFFFFFL;
+            this.sndUna = sndNxt;
+            this.rcvNxt = (clientIsn + 1) & 0xFFFFFFFFL;
+            this.peerWin = win;
+            wr = Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "vpn-w" + cid);
+                t.setDaemon(true);
+                return t;
+            });
+        }
+
+        void open() {
+            wr.execute(() -> {
+                try {
+                    Socket s = new Socket();
+                    protect(s);                                     // socket này đi thẳng, không vòng lại VPN
+                    s.setTcpNoDelay(true);
+                    s.connect(new InetSocketAddress(InetAddress.getByAddress(serverIp), serverPort), 10000);
+                    sock = s;
+                    out = s.getOutputStream();
+                    tapEvent("open", "port " + cport);
+                    resendSynAck();
+                    Thread rd = new Thread(this::serverLoop, "vpn-r" + cid);
+                    rd.setDaemon(true);
+                    rd.start();
+                    Thread rt = new Thread(this::retransmitLoop, "vpn-t" + cid);
+                    rt.setDaemon(true);
+                    rt.start();
+                } catch (IOException e) {
+                    tapEvent("close", "không nối được server: " + e.getMessage());
+                    sendRst(cip, cport, 0, rcvNxt);
+                    conns.remove(cport);
+                }
+            });
+        }
+
+        void resendSynAck() {
+            writeTun(build(cip, cport, isn, rcvNxt, 0x12, null, 0, 0, true));
+        }
+
+        void onSegment(byte[] p, int off, int len, long seq, long ack, int fl, int win) {
+            if (closed) return;
+            peerWin = win;
+            if ((fl & 0x10) != 0) onAck(ack);
+            if (!established && (fl & 0x10) != 0 && ack == sndNxt) established = true;
+            if (len > 0) {
+                if (seq == rcvNxt) {
+                    final byte[] d = new byte[len];
+                    System.arraycopy(p, off, d, 0, len);
+                    rcvNxt = (rcvNxt + len) & 0xFFFFFFFFL;
+                    wr.execute(() -> {
+                        try {
+                            out.write(d);
+                            out.flush();
+                        } catch (IOException e) {
+                            close("ghi server lỗi: " + e.getMessage());
+                        }
+                    });
+                    tapFeed("C", d);
+                }
+                sendAck();                                          // cả gói trùng / lệch: báo lại chỗ đang đợi
+            }
+            if ((fl & 0x01) != 0 && !finRcvd && seq + len == rcvNxt) {   // game đóng chiều gửi
+                finRcvd = true;
+                rcvNxt = (rcvNxt + 1) & 0xFFFFFFFFL;
+                sendAck();
+                wr.execute(() -> { try { sock.shutdownOutput(); } catch (Exception ignored) {} });
+                if (finSent) close("đóng");
+            }
+        }
+
+        private void onAck(long ack) {
+            synchronized (unacked) {
+                long d = (ack - sndUna) & 0xFFFFFFFFL;
+                long fly = (sndNxt - sndUna) & 0xFFFFFFFFL;
+                if (d == 0 || d > fly + 1) return;
+                sndUna = ack;
+                lastProgress = System.currentTimeMillis();
+                while (!unacked.isEmpty()) {
+                    long[] s = unacked.peekFirst();
+                    long end = (s[0] + s[1]) & 0xFFFFFFFFL;
+                    if (((ack - end) & 0xFFFFFFFFL) < 0x80000000L) {
+                        unacked.pollFirst();
+                        sent.remove(s[0]);
+                    } else break;
+                }
+                unacked.notifyAll();
+            }
+        }
+
+        private void serverLoop() {
+            byte[] b = new byte[mss];
+            try {
+                InputStream in = sock.getInputStream();
+                while (!closed) {
+                    int n = in.read(b);
+                    if (n < 0) break;
+                    if (n == 0) continue;
+                    byte[] d = new byte[n];
+                    System.arraycopy(b, 0, d, 0, n);
+                    tapFeed("S", d);
+                    synchronized (unacked) {                       // tôn trọng cửa sổ của game
+                        long wait0 = System.currentTimeMillis();
+                        while (!closed && ((sndNxt - sndUna) & 0xFFFFFFFFL) + n > Math.max(peerWin, mss)
+                                && System.currentTimeMillis() - wait0 < 15000) {
+                            unacked.wait(200);
+                        }
+                        long seq = sndNxt;
+                        sent.put(seq, d);
+                        unacked.addLast(new long[]{seq, n, System.currentTimeMillis()});
+                        sndNxt = (sndNxt + n) & 0xFFFFFFFFL;
+                        writeTun(build(cip, cport, seq, rcvNxt, 0x18, d, 0, n, false));
+                    }
+                }
+            } catch (Exception e) {
+                if (!closed) tapEvent("close", "server: " + e.getMessage());
+            }
+            if (!closed) {                                          // server đóng: gửi FIN cho game
+                synchronized (unacked) {
+                    finSent = true;
+                    writeTun(build(cip, cport, sndNxt, rcvNxt, 0x11, null, 0, 0, false));
+                    sndNxt = (sndNxt + 1) & 0xFFFFFFFFL;
+                }
+                if (finRcvd) close("đóng");
+                else {
+                    try { Thread.sleep(3000); } catch (InterruptedException ignored) {}
+                    close("server đóng");
+                }
+            }
+        }
+
+        private void retransmitLoop() {
+            while (!closed && running) {
+                try { Thread.sleep(300); } catch (InterruptedException e) { return; }
+                synchronized (unacked) {
+                    if (unacked.isEmpty() || System.currentTimeMillis() - lastProgress < 700) continue;
+                    int k = 0;
+                    for (long[] s : unacked) {                       // gửi lại phần chưa được ACK
+                        byte[] d = sent.get(s[0]);
+                        if (d == null) continue;
+                        writeTun(build(cip, cport, s[0], rcvNxt, 0x18, d, 0, d.length, false));
+                        if (++k >= 8) break;
+                    }
+                    lastProgress = System.currentTimeMillis();
+                }
+            }
+        }
+
+        void sendAck() {
+            writeTun(build(cip, cport, sndNxt, rcvNxt, 0x10, null, 0, 0, false));
+        }
+
+        void close(String why) {
+            if (closed) return;
+            closed = true;
+            conns.remove(cport, this);
+            try { if (sock != null) sock.close(); } catch (IOException ignored) {}
+            if (!finSent || !finRcvd) sendRst(cip, cport, sndNxt, rcvNxt);
+            synchronized (unacked) { unacked.notifyAll(); }
+            wr.shutdown();
+            tapEvent("close", why);
+        }
+
+        private void tapFeed(String d, byte[] data) {
+            final PyObject t = tap;
+            if (t == null) return;
+            tapExec.execute(() -> { try { t.callAttr("feed", cid, d, data); } catch (Throwable ignored) {} });
+        }
+
+        private void tapEvent(String kind, String info) {
+            final PyObject t = tap;
+            if (t == null) return;
+            tapExec.execute(() -> { try { t.callAttr("event", cid, kind, info); } catch (Throwable ignored) {} });
+        }
+    }
+
+    // ---------------------------------------------------------------- dựng gói server -> game
+    private void sendRst(byte[] cip, int cport, long seq, long ack) {
+        writeTun(build(cip, cport, seq, ack, 0x14, null, 0, 0, false));
+    }
+
+    private synchronized void writeTun(byte[] pkt) {
+        try {
+            if (tunOut != null) tunOut.write(pkt);
+        } catch (IOException e) {
+            if (running) lastError = "ghi tun: " + e.getMessage();
+        }
+    }
+
+    private int ipId;
+
+    /** Gói IPv4/TCP từ server (serverIp:serverPort) tới game (cip:cport). */
+    private byte[] build(byte[] cip, int cport, long seq, long ack, int flags, byte[] data, int off, int len, boolean syn) {
+        int opt = syn ? 4 : 0;
+        int th = 20 + opt;
+        int tot = 20 + th + len;
+        byte[] p = new byte[tot];
+        p[0] = 0x45;
+        p16(p, 2, tot);
+        p16(p, 4, ipId++ & 0xFFFF);
+        p[6] = 0x40;                                   // DF
+        p[8] = 64;
+        p[9] = 6;
+        System.arraycopy(serverIp, 0, p, 12, 4);
+        System.arraycopy(cip, 0, p, 16, 4);
+        p16(p, 10, csum(p, 0, 20, 0));
+        int t = 20;
+        p16(p, t, serverPort);
+        p16(p, t + 2, cport);
+        p32(p, t + 4, seq);
+        p32(p, t + 8, ack);
+        p[t + 12] = (byte) ((th / 4) << 4);
+        p[t + 13] = (byte) flags;
+        p16(p, t + 14, 65535);
+        if (syn) {                                     // MSS, không window scale (cửa sổ = số thật)
+            p[t + 20] = 2;
+            p[t + 21] = 4;
+            p16(p, t + 22, MSS);
+        }
+        if (len > 0) System.arraycopy(data, off, p, 20 + th, len);
+        long pseudo = 0;
+        pseudo += ((serverIp[0] & 0xFF) << 8 | (serverIp[1] & 0xFF)) + ((serverIp[2] & 0xFF) << 8 | (serverIp[3] & 0xFF));
+        pseudo += ((cip[0] & 0xFF) << 8 | (cip[1] & 0xFF)) + ((cip[2] & 0xFF) << 8 | (cip[3] & 0xFF));
+        pseudo += 6 + th + len;
+        p16(p, t + 16, csum(p, t, th + len, pseudo));
+        return p;
+    }
+
+    private static int csum(byte[] b, int off, int len, long init) {
+        long s = init;
+        int i = off, end = off + len;
+        for (; i + 1 < end; i += 2) s += ((b[i] & 0xFF) << 8) | (b[i + 1] & 0xFF);
+        if (i < end) s += (b[i] & 0xFF) << 8;
+        while ((s >> 16) != 0) s = (s & 0xFFFF) + (s >> 16);
+        return (int) (~s & 0xFFFF);
+    }
+
+    private static boolean sameIp(byte[] p, int o, byte[] ip) {
+        return ip != null && p[o] == ip[0] && p[o + 1] == ip[1] && p[o + 2] == ip[2] && p[o + 3] == ip[3];
+    }
+
+    private static int u16(byte[] b, int o) { return ((b[o] & 0xFF) << 8) | (b[o + 1] & 0xFF); }
+
+    private static long u32(byte[] b, int o) {
+        return ((long) (b[o] & 0xFF) << 24) | ((b[o + 1] & 0xFF) << 16) | ((b[o + 2] & 0xFF) << 8) | (b[o + 3] & 0xFF);
+    }
+
+    private static void p16(byte[] b, int o, int v) { b[o] = (byte) (v >> 8); b[o + 1] = (byte) v; }
+
+    private static void p32(byte[] b, int o, long v) {
+        b[o] = (byte) (v >> 24); b[o + 1] = (byte) (v >> 16); b[o + 2] = (byte) (v >> 8); b[o + 3] = (byte) v;
+    }
+}

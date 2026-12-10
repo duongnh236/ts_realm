@@ -7,6 +7,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- nút ⟳ Cập nhật: tải APK từ GitHub Release rồi mở trình cài đặt -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 🎮 Mở game: tìm app TS Legend chính thức để mở / để VPN chỉ bắt app đó -->
+    <queries>
+        <package android:name="mycard.chinesegamer.tsm" />
+    </queries>
 
     <application
         android:name="com.chaquo.python.android.PyApplication"
@@ -36,6 +40,15 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Giữ kết nối các tài khoản TS Online do người dùng bật khi app chạy nền" />
+        </service>
+        <!-- Chế độ 📡 Game thật: VPN chỉ bắt app game TS Legend tới server game, đọc gói (GameVpn.java) -->
+        <service
+            android:name=".GameVpn"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
         </service>
     </application>
 </manifest>

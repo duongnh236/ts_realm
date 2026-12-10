@@ -47,10 +47,14 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
     private LinearLayout tabBar;
     private TextView titleText;
     private View chooser;
+    /** Chế độ 📡 Game thật (VPN): màn riêng, không có tab bot (VpnPanel + GameVpn). */
+    private VpnPanel vpnPanel;
+    private boolean vpnMode;
 
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
             for (AccountPanel p : panels.values()) p.poll();
+            if (vpnPanel != null && vpnMode) vpnPanel.poll();
             ui.postDelayed(this, 1000);
         }
     };
@@ -102,6 +106,9 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
                 v -> chooseMode(false)));
         box.addView(modeCard("2.  🎰  TS Legend", "Lật ô Lò Hoàng Kim · Ghép hồn (server TS Legend)", "legend".equals(last),
                 v -> chooseMode(true)));
+        box.addView(modeCard("3.  📡  TS Legend · Game thật (VPN)",
+                "Chơi bằng app game chính thức, app này đứng giữa đọc gói: nhân vật, trận, võ tướng, ghi .pcap (chỉ đọc)",
+                "vpn".equals(last), v -> chooseVpn()));
         chooser = box;
         content.addView(box, new FrameLayout.LayoutParams(-1, -1));
     }
@@ -125,7 +132,18 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
         return c;
     }
 
+    private void chooseVpn() {
+        vpnMode = true;
+        legend = true;
+        prefs.edit().putString("mode", "vpn").apply();
+        if (chooser != null) { content.removeView(chooser); chooser = null; }
+        titleText.setText("TS Legend · Game thật " + Updater.currentVersion(this) + "  •  Kéo để di chuyển");
+        tabBar.setVisibility(View.GONE);
+        maybeStart();
+    }
+
     private void chooseMode(boolean isLegend) {
+        vpnMode = false;
         legend = isLegend;
         prefs.edit().putString("mode", isLegend ? "legend" : "realm").apply();
         if (chooser != null) { content.removeView(chooser); chooser = null; }
@@ -138,6 +156,13 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
     private void maybeStart() {
         if (!ready || legend == null) return;
         content.removeView(loading);
+        if (vpnMode) {
+            if (vpnPanel == null) vpnPanel = new VpnPanel(this);
+            if (vpnPanel.getParent() == null) content.addView(vpnPanel, new FrameLayout.LayoutParams(-1, -1));
+            ui.removeCallbacks(ticker);
+            ui.post(ticker);
+            return;
+        }
         restoreTabs();
         ui.removeCallbacks(ticker);
         ui.post(ticker);
@@ -152,6 +177,8 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
             return;
         }
         ui.removeCallbacks(ticker);
+        if (vpnPanel != null) content.removeView(vpnPanel);   // VPN (nếu đang bật) vẫn chạy nền tới khi bấm Tắt
+        vpnMode = false;
         for (AccountPanel p : panels.values()) content.removeView(p);
         panels.clear();
         chips.clear();
@@ -409,6 +436,10 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == VpnPanel.REQ_VPN && vpnPanel != null) {
+            vpnPanel.onConsent(res == RESULT_OK);
+            return;
+        }
         if (req == AccountPanel.REQ_SOUL_IMPORT && res == RESULT_OK && data != null && data.getData() != null) {
             AccountPanel p = current == null ? null : panels.get(current);
             if (p != null) p.onSoulImportPicked(data.getData());
