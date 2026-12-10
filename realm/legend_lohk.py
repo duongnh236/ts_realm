@@ -551,6 +551,12 @@ class LegendClient:
                     and struct.unpack_from("<q", pkt, 9)[0] == self.player_id:
                 n = pkt[53]
                 self.char_name = bytes(pkt[54:54 + n]).decode("utf-8", "replace") or self.char_name
+            if pkt[6] in (0x0F, 0x13):                       # đội hình võ tướng (legend_rules)
+                try:
+                    from . import legend_rules
+                    legend_rules.track(self, pkt)
+                except Exception:
+                    pass
             if (pkt[6], pkt[7]) in KEEP_LAST and len(pkt) >= 9:   # gói lúc đăng nhập mà tính năng vào sau cần
                 self.last_pkts[(pkt[6], pkt[7])] = bytes(pkt)
             bd = parse_bag_del(pkt)

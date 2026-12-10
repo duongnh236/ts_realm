@@ -29,6 +29,11 @@ def connect(tab, user, pw, log=print):
     c = S.SoulClient(log=log)
     c.connect(user, pw)
     c.user = user
+    try:
+        from .legend_rules import rules_for
+        c.rules = rules_for(tab)
+    except Exception:
+        pass
     with _LOCK:
         _SESS[str(tab)] = c
     return c

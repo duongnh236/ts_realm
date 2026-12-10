@@ -14,7 +14,7 @@ Bản Python của tsr_smartai.lua (commit e6f6008, chạy trong client H5 cũ),
   * S:33-01 (051-001) ``u8 hồi sinh`` + n x {cột, hàng, u8 thuộc tính, i32 giá trị} (đặt thẳng giá trị).
   * S:35-01 (053-001) hết trạng thái: n x {cột, hàng, u8 loại 1..5, u16 skill}; S:35-03 bị đánh bay;
     S:35-07 đổi ô; S:35-0e biến hình ``cột, hàng, u16 NPC`` (rồng ở 12939); S:0b-01 rời trận; S:0b-00 hết trận.
-  * Skill nhân vật: S:08-0d (008-013) ``u8 hệ, u16 điểm, u8 n, n x {u16 skill, u8 cấp}``.
+  * Skill nhân vật: S:08-0d (008-013) ``u8 hệ, u16 điểm, u16 n, n x {u16 skill, u8 cấp}``.
   * Võ tướng mang theo: S:0f-08 (015-008) -> cấp 3 skill (Role.FollowNpcAppear); danh sách skill theo mã NPC lấy
     từ Npc_C.dat (realm/legend_battle_db.json, sinh bởi scripts/gen_legend_battle_db.py).
 
@@ -33,6 +33,7 @@ import time
 ATTACK = 10000          # Đấu Vật (đánh thường, 0 SP)
 DEFEND = 17001          # phòng thủ
 HP, SP, MAXHP, MAXSP = 25, 26, 205, 206
+RULE_NAME = {"power": "Sức Mạnh", "effect": "Hiệu Ứng", "support": "Hỗ Trợ", "pick": "Skill chọn", "smart": "Tự động"}
 SEAL, VARY, FAINT, SPEC, STRONG = 221, 222, 223, 224, 225
 STATUS_ATTR = {SEAL: "seal", VARY: "vary", FAINT: "faint", SPEC: "spec", STRONG: "strong"}
 STATUS_KIND = {1: "seal", 2: "vary", 3: "faint", 4: "spec", 5: "strong"}
@@ -51,7 +52,8 @@ CONFIG = {
     "revive": True, "cleanse": True, "dispel": True, "buffs": True, "control": True,
     "aoe_min": 3, "finish_max_enemies": 2, "skip_untargetable": True, "cc_max_fail": 3,
     "sp_reserve": 0, "element_bonus": 1.3,
-    "extra_bonus": 1.35,          # skill vũ khí chuyên dụng / hồn: ưu tiên khi đủ SP
+    "extra_bonus": 1.1,           # skill vũ khí chuyên dụng: hơi ưu tiên khi ngang dame (hồn: không cộng)
+    "keep_heal_below": 0.6,       # chỉ chừa SP hồi máu khi phe mình có người dưới mức máu này
     "keep_heal_sp": True,         # có skill hồi máu / hồi sinh thì skill khác phải chừa đủ SP cho nó
 }
 
@@ -180,15 +182,20 @@ def parse_actions(b):
 
 
 def parse_player_skills(b):
-    """S:08-0d -> {skill: cấp}."""
+    """S:08-0d -> {skill: cấp}. Capture 09/12: ``u8 hệ, u16 điểm, u16 n, n x {u16 skill, u8 cấp}`` (bản cũ đọc n là
+    u8 nên lệch 1 byte -> nhân vật không có skill nào); vẫn nhận dạng ``u8 n`` nếu độ dài khớp."""
     if len(b) < 4:
         return None
-    n = b[3]
+    n, start = b[3], 4
+    if len(b) >= 5:
+        n16 = b[3] | (b[4] << 8)
+        if len(b) == 5 + 3 * n16 or (len(b) >= 5 + 3 * n16 and len(b) != 4 + 3 * b[3]):
+            n, start = n16, 5
     out = {}
     for i in range(n):
-        if len(b) < 4 + 3 * i + 3:
+        if len(b) < start + 3 * i + 3:
             break
-        sid, lv = struct.unpack_from("<HB", b, 4 + 3 * i)
+        sid, lv = struct.unpack_from("<HB", b, start + 3 * i)
         out[sid] = lv
     return out
 
@@ -209,8 +216,10 @@ def parse_pets(b):
         try:
             slot, nid = struct.unpack_from("<BH", b, o)
             o += 3
+            lv = b[o + 4]
             o += 4 + 1 + 4 + 2 + 12 + 1 + 1 + 1 + 2          # exp, lv, hp, sp, 6 chỉ số, chết, trung thành, lớn, điểm
             ln = b[o]
+            name = bytes(b[o + 1:o + 1 + ln]).decode("utf-8", "replace")
             o += 1 + ln
             lvs = list(b[o:o + 3])
             o += 3
@@ -226,7 +235,7 @@ def parse_pets(b):
                 raise IndexError
         except (struct.error, IndexError):
             break
-        out.append({"slot": slot, "npc": nid, "skill_lv": lvs, "special": bool(special), "upgrade": up,
+        out.append({"slot": slot, "npc": nid, "lv": lv, "name": name, "skill_lv": lvs, "special": bool(special), "upgrade": up,
                     "weapon": weapon, "weapon_lv": wlv, "soul": soul})
     return out
 
@@ -297,6 +306,16 @@ def soul_skills(nid, souls):
     return out
 
 
+def _revives(s, sid):
+    if s.get("revive"):
+        return True
+    try:
+        from .legend_rules import is_revive
+        return is_revive(sid)
+    except Exception:
+        return False
+
+
 # ---------------------------------------------------------------- vùng đánh
 def cells_for(area, c, r):
     oc = c + 1 if c % 2 == 0 else c - 1
@@ -341,7 +360,9 @@ class SmartAI:
         self.reset()
 
     def reset(self):
-        self.extra = set()             # skill vũ khí / hồn của đơn vị đang tính (Fighter đặt trước decide)
+        self.extra = set()             # skill vũ khí chuyên dụng của đơn vị đang tính (Fighter đặt trước decide)
+        self.learned = None            # hàm(đơn vị, skill) -> dame thật / mục tiêu so với đánh thường, hoặc None
+        self.debuffed = {}             # ô địch -> lượt đã gây hiệu ứng (rule Hiệu Ứng: không chồng lên)
         self.keep = 0                  # SP chừa cho hồi máu / hồi sinh của đơn vị đang tính
         self.turn = 0
         self.cc_fail, self.last_cc, self.buff_turn = {}, {}, {}
@@ -424,7 +445,7 @@ class SmartAI:
             if u.ally and not u.alive and (dead is None or u.main):
                 dead = u
         if dead:
-            r = self._pick(sks, lambda s, i: s.get("revive") and self.can_pay(me, i) and 1)
+            r = self._pick(sks, lambda s, i: _revives(s, i) and self.can_pay(me, i) and 1)
             if r:
                 return r, dead
 
@@ -553,11 +574,12 @@ class SmartAI:
                 if not self.targetable(u):
                     continue
                 v, hits, kills = self._hit_value(s, me.el, units, u)
-                v *= 1 + s.get("sp", 0) / 60.0
+                pw = self.pw(me, sid)
+                v *= pw
                 if alive <= self.cfg["finish_max_enemies"]:
                     if aoe:
                         v *= 0.6
-                    v += s.get("sp", 0) / 40.0 + (1 - u.pct)
+                    v += pw * 0.5 + (1 - u.pct)
                 else:
                     if aoe and hits >= self.cfg["aoe_min"]:
                         v = v * 1.2 + hits
@@ -578,26 +600,177 @@ class SmartAI:
             return (ATTACK, t) if t else None
         return best, bt
 
-    def decide(self, me, sks, units):
-        """-> (skill, đơn vị đích, lý do). Không có địch nào -> (DEFEND, me, "def")."""
+    def pw(self, me, sid):
+        """Dame / mục tiêu của skill so với đánh thường: số đo thật trong trận (nếu đủ) hơn số wiki."""
+        if self.learned is not None:
+            r = self.learned(me, sid)
+            if r is not None:
+                return max(0.05, r)
+        try:
+            from .legend_rules import power
+            return max(0.05, power(sid))
+        except Exception:
+            return 1.0
+
+    def decide(self, me, sks, units, rule=None):
+        """-> (skill, đơn vị đích, lý do). Không có địch nào -> (DEFEND, me, "def").
+        ``rule`` {"mode": smart|power|effect|support|pick, "skills": [...]} (legend_rules)."""
         for u in units:
             if not u.ally:
                 u.threat = self.threat(u)
+        mode = (rule or {}).get("mode") or "smart"
         self.keep = 0
-        if self.cfg.get("keep_heal_sp"):
+        low = any(u.ally and u.alive and u.pct < self.cfg.get("keep_heal_below", 1.0) for u in units) or \
+            any(u.ally and not u.alive for u in units)
+        if mode in ("smart", "support") and low and self.cfg.get("keep_heal_sp"):
             cost = [skill(x).get("sp", 0) for x in sks if skill(x) and (skill(x).get("heal") or skill(x).get("revive"))]
             self.keep = min(cost) if cost else 0
             if me.sp < self.keep:              # SP đã không đủ hồi máu thì chừa cũng vô ích
                 self.keep = 0
+        if mode == "pick":
+            return self.pick(me, [x for x in (rule.get("skills") or []) if x in sks or x in (ATTACK, DEFEND)], units)
+        if mode == "power":
+            return self._attack(me, sks, units)
+        if mode == "effect":
+            got = self.control(me, [x for x in sks if self._eff(x)], units)
+            if got:
+                self.debuffed[got[1].pos] = self.turn
+                return got[0], got[1], "control"
+            got = self.weaken(me, sks, units)
+            if got:
+                return got[0], got[1], "effect"
+            return self._attack(me, sks, units)
+        if mode == "support":
+            for name in ("revive", "heal", "cleanse"):
+                got = getattr(self, name)(me, sks, units)
+                if got:
+                    return got[0], got[1], name
+            got = self.support(me, sks, units)
+            if got:
+                return got
+            return self._attack(me, sks, units)
         for name in ("revive", "heal", "cleanse", "dispel", "control", "buff"):
             got = getattr(self, name)(me, sks, units)
             if got:
                 return got[0], got[1], name
+        return self._attack(me, sks, units)
+
+    def _attack(self, me, sks, units):
         got = self.damage(me, sks, units)
         if got:
             s = skill(got[0])
             return got[0], got[1], "aoe" if s and s.get("n", 1) >= 3 else "dmg"
         return DEFEND, me, "def"
+
+    @staticmethod
+    def _eff(sid):
+        try:
+            from .legend_rules import is_effect
+            return is_effect(sid)
+        except Exception:
+            s = skill(sid) or {}
+            return bool(s.get("hcc") or s.get("scc") or s.get("debuf"))
+
+    def weaken(self, me, sks, units):
+        """Rule Hiệu Ứng: làm yếu / đòn kèm hiệu ứng lên địch nguy hiểm nhất chưa bị mình gây hiệu ứng 3 lượt gần đây."""
+        es = [u for u in units if not u.ally and u.alive and self.targetable(u)
+              and self.turn - self.debuffed.get(u.pos, -99) >= 3 and u.seal == 0 and u.faint == 0]
+        if not es:
+            return None
+        cand = [x for x in sks if self._eff(x) and self.can_pay(me, x) and not (skill(x) or {}).get("hcc")
+                and not (skill(x) or {}).get("scc")]
+        if not cand:
+            return None
+        best = bt = bv = None
+        for sid in cand:
+            s = skill(sid)
+            for u in es:
+                v, hits, _ = self._hit_value(s, me.el, units, u) if s.get("atk") else (u.threat or 1, 1, 0)
+                v += hits * 0.5
+                if bv is None or v > bv:
+                    best, bt, bv = sid, u, v
+        if best is None:
+            return None
+        for cell in cells_for((skill(best) or {}).get("a", 1), bt.col, bt.row):
+            self.debuffed[cell] = self.turn
+        return best, bt
+
+    def support(self, me, sks, units):
+        """Rule Hỗ Trợ: khiên / buff cho đồng đội chưa có (ưu tiên nhân vật, máu thấp), buff cả đội, hồi SP."""
+        allies = [u for u in units if u.ally and u.alive]
+        best = None
+        for sid in sks:
+            s = skill(sid) or {}
+            if not self.can_pay(me, sid):
+                continue
+            if s.get("sprec"):
+                low = [u for u in allies if u.maxsp and u.sp / float(u.maxsp) < 0.4]
+                if low:
+                    tgt = min(low, key=lambda u: u.sp / float(u.maxsp or 1))
+                    sc = 3.0
+                    if best is None or sc > best[0]:
+                        best = (sc, sid, tgt, "sp")
+                continue
+            if not (s.get("shield") or s.get("buff") or s.get("guard")):
+                continue
+            key = (me.pos, sid)
+            if key in self.buff_turn and self.turn - self.buff_turn[key] < 3:
+                continue
+            free = [u for u in allies if (u.vary == 0 if s.get("shield") or s.get("guard") else u.strong == 0)]
+            if not free:
+                continue
+            if s.get("n", 1) >= 3:
+                tgt, sc = me, 2.0 + len(free) * 0.5
+            else:
+                tgt = min(free, key=lambda u: (not u.main, u.pct))
+                sc = 2.0 + (1.0 if tgt.main else 0) + (1 - tgt.pct)
+            if best is None or sc > best[0]:
+                best = (sc, sid, tgt, "buff")
+        if best is None:
+            return None
+        if best[3] == "buff":
+            self.buff_turn[(me.pos, best[1])] = self.turn
+        return best[1], best[2], best[3]
+
+    def pick(self, me, sks, units):
+        """Skill chọn sẵn: skill đầu tiên (theo thứ tự) dùng được + đích hợp lý; không có thì đánh thường."""
+        es = [u for u in units if not u.ally and u.alive and self.targetable(u)]
+        allies = [u for u in units if u.ally and u.alive]
+        for sid in sks:
+            s = skill(sid)
+            if not s or not self.can_pay(me, sid):
+                continue
+            if _revives(s, sid):
+                dead = [u for u in units if u.ally and not u.alive]
+                if dead:
+                    return sid, next((u for u in dead if u.main), dead[0]), "revive"
+                continue
+            if s.get("heal") or s.get("sprec"):
+                if allies:
+                    return sid, min(allies, key=lambda u: u.pct), "heal"
+                continue
+            if s.get("cleanse") and not s.get("atk"):
+                got = self.cleanse(me, [sid], units)
+                if got:
+                    return got[0], got[1], "cleanse"
+                continue
+            if (s.get("shield") or s.get("buff") or s.get("guard")) and not s.get("atk"):
+                got = self.support(me, [sid], units)
+                if got:
+                    return got
+                continue
+            if (s.get("hcc") or s.get("scc")) and not s.get("atk"):
+                got = self.control(me, [sid], units)
+                if got:
+                    return got[0], got[1], "control"
+                continue
+            got = self.damage(me, [sid], units)
+            if got and got[0] == sid:
+                return sid, got[1], "aoe" if s.get("n", 1) >= 3 else "dmg"
+            if es and s.get("atk"):                      # đòn khống chế đơn: đánh con nguy hiểm nhất
+                return sid, max(es, key=lambda u: u.threat or 1), "control" if s.get("hcc") or s.get("scc") else "dmg"
+        t = min(es, key=lambda u: u.pct) if es else None
+        return (ATTACK, t, "dmg") if t else (DEFEND, me, "def")
 
     def track_cc(self, units):
         for pos, t in list(self.last_cc.items()):
@@ -797,6 +970,10 @@ class Fighter:
                     self._set(u, k, v)
             if att is None or not att.mine:
                 continue
+            try:
+                self._learn(att, sk, targets)
+            except Exception:
+                pass
             want = self.sent.pop(att.pos, None)
             s = skill(sk)
             if s and not sp_seen and sk not in (ATTACK, DEFEND):
@@ -816,6 +993,42 @@ class Fighter:
             return "NV"
         d = npc_info(u.npc)
         return u.name or ((d[4] if len(d) > 4 and d[4] else "VT%d" % u.npc) if d else str(u.npc))
+
+    def rule_of(self, u):
+        """Rule app đặt cho đơn vị (``client.rules``): "nv" cho nhân vật, mã võ tướng cho võ tướng."""
+        rules = getattr(self.c, "rules", None) or {}
+        return rules.get("nv" if u.main else str(u.npc))
+
+    def learned(self, u, sid):
+        """Dame thật / mục tiêu của ``sid`` so với đánh thường của chính đơn vị này (cần ≥ 3 lần mỗi bên)."""
+        L = getattr(self.c, "dmg_learn", None)
+        if not L:
+            return None
+        key = "nv" if u.main else u.npc
+        a, b = L.get((key, sid)), L.get((key, ATTACK))
+        if not a or not b or a[0] < 3 or b[0] < 3 or not a[2] or not b[2] or not b[1]:
+            return None
+        return (a[1] / float(a[2])) / (b[1] / float(b[2]))
+
+    def _learn(self, att, sk, targets):
+        """Ghi dame thật của 1 đòn của mình (tổng HP địch mất, số mục tiêu trúng)."""
+        dmg = hits = 0
+        for dc, dr, _res, attrs in targets:
+            u = self.units.get((dc, dr))
+            if u is None or u.ally:
+                continue
+            d = sum(-v for k, v in attrs if k == HP and v < 0)
+            if d > 0:
+                dmg += d
+                hits += 1
+        if not hits:
+            return
+        L = self.c.__dict__.setdefault("dmg_learn", {})
+        key = ("nv" if att.main else att.npc, sk)
+        row = L.setdefault(key, [0, 0, 0])
+        row[0] += 1
+        row[1] += dmg
+        row[2] += hits
 
     def extras_of(self, u):
         """{skill: "VK" | "Hồn"} thêm cho võ tướng ``u`` (vũ khí chuyên dụng + hồn đang gắn), chỉ skill bấm được."""
@@ -870,8 +1083,10 @@ class Fighter:
             sid, tgt, why = ATTACK, foes[0], "thường"
             if self.smart:
                 try:
-                    self.ai.extra = set(self.extras_of(me))
-                    sid, tgt, why = self.ai.decide(me, self.skills_of(me), units)
+                    self.ai.extra = {k for k, t in self.extras_of(me).items() if t == "VK"}
+                    self.ai.learned = self.learned
+                    rule = self.rule_of(me)
+                    sid, tgt, why = self.ai.decide(me, self.skills_of(me), units, rule=rule)
                     if tgt is None:
                         sid, tgt, why = ATTACK, foes[0], "dự phòng"
                 except Exception as e:                   # bất kỳ lỗi nào: đánh thường
@@ -881,5 +1096,7 @@ class Fighter:
             self.c.send(0x32, 0x01, bytes(me.pos) + bytes(tgt.pos) + struct.pack("<H", sid)
                         + bytes([self.rnd.randint(1, 220), self.rnd.randint(0, 255)]))
             if self.smart and (sid != ATTACK or why not in ("dmg", "aoe")):
-                self._say("[L%d] %s -> %s%s (%s) @%s" % (self.turns, self._who(me), skill_name(sid), self._tag(me, sid),
-                                                         why, tgt.pos))
+                mode = (self.rule_of(me) or {}).get("mode") or "smart"
+                self._say("[L%d] %s -> %s%s (%s) @%s%s" % (self.turns, self._who(me), skill_name(sid),
+                                                           self._tag(me, sid), why, tgt.pos,
+                                                           "" if mode == "smart" else " ‹%s›" % RULE_NAME.get(mode, mode)))

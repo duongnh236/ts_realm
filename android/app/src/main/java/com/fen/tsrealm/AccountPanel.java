@@ -138,12 +138,12 @@ class AccountPanel extends LinearLayout {
 
     // ---------- giao diện ----------
     /** Các mục (tab con) của một tài khoản: chỉ hiện một mục, khỏi phải kéo dài. */
-    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👻 Hồn", "👤 Tài khoản", "🏰 Phó bản", "🗼 2K", "👹 Boss · Ải"};
+    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👻 Hồn", "👤 Tài khoản", "🏰 Phó bản", "🗼 2K", "👹 Boss · Ải", "⚔ Đội hình & Rule"};
     private static final int SEC_RUN = 0, SEC_2K = 1, SEC_LO = 2, SEC_FIGHT = 3, SEC_CB = 4, SEC_STAGE = 5, SEC_LOHK = 6,
-            SEC_SOUL = 7, SEC_ACC = 8, SEC_PB = 9, SEC_LTK = 10, SEC_BOSS = 11;
+            SEC_SOUL = 7, SEC_ACC = 8, SEC_PB = 9, SEC_LTK = 10, SEC_BOSS = 11, SEC_RULE = 12;
 
     /** Mục chỉ có ở TS Legend (Lật ô, Hồn, Phó bản, 2K, Boss · Ải). */
-    private static boolean legendOnly(int idx) { return idx == SEC_LOHK || idx == SEC_SOUL || idx == SEC_PB || idx == SEC_LTK || idx == SEC_BOSS; }
+    private static boolean legendOnly(int idx) { return idx == SEC_LOHK || idx == SEC_SOUL || idx == SEC_PB || idx == SEC_LTK || idx == SEC_BOSS || idx == SEC_RULE; }
     private final LinearLayout[] secViews = new LinearLayout[SECTIONS.length];
     private final TextView[] secChips = new TextView[SECTIONS.length];
     private int curSec = -1;
@@ -194,6 +194,7 @@ class AccountPanel extends LinearLayout {
         if (idx == SEC_PB) pollPb();
         if (idx == SEC_LTK) pollLtk();
         if (idx == SEC_BOSS) pollBoss();
+        if (idx == SEC_RULE) pollRule();
     }
 
     /** Chỉ hỏi dữ liệu trận khi tab Sân đấu đang hiện. */
@@ -293,6 +294,7 @@ class AccountPanel extends LinearLayout {
             secChips[SEC_PB].setVisibility(GONE);
             secChips[SEC_LTK].setVisibility(GONE);
             secChips[SEC_BOSS].setVisibility(GONE);
+            secChips[SEC_RULE].setVisibility(GONE);
         }
 
         bodyScroll = new ScrollView(c);
@@ -306,7 +308,8 @@ class AccountPanel extends LinearLayout {
                 secLo = section(c, body, SEC_LO), secFight = section(c, body, SEC_FIGHT),
                 secCb = section(c, body, SEC_CB), secStage = section(c, body, SEC_STAGE), secAcc = section(c, body, SEC_ACC);
         LinearLayout secLohk = section(c, body, SEC_LOHK), secSoul = section(c, body, SEC_SOUL), secPb = section(c, body, SEC_PB),
-                secLtk = section(c, body, SEC_LTK), secBoss = section(c, body, SEC_BOSS);
+                secLtk = section(c, body, SEC_LTK), secBoss = section(c, body, SEC_BOSS),
+                secRule = section(c, body, SEC_RULE);
 
         // đăng nhập
         loginCard = Ui.card(c, "Tài khoản");
@@ -521,6 +524,7 @@ class AccountPanel extends LinearLayout {
         buildPb(c, secPb);
         buildLtk(c, secLtk);
         buildBoss(c, secBoss);
+        buildRule(c, secRule);
         showLoadout(Math.max(0, Math.min(3, prefs.getInt("lo_tab", 2))));
         showSection(legend ? prefs.getInt("section", SEC_LOHK) : SEC_ACC);
         if (legend) setLegendIn(false);
@@ -1063,6 +1067,7 @@ class AccountPanel extends LinearLayout {
                     .put("smart", pbSmart.isChecked())
                     .put("max_gold", pbGold.getText().toString()).put("max_buys", pbMaxBuys.getText().toString());
         } catch (Exception ignored) {}
+        pushRules();
         pbLines.clear();
         pbNext = 0;
         pbLog.setText("");
@@ -1367,6 +1372,7 @@ class AccountPanel extends LinearLayout {
         try {
             o.put("mode", mode).put("smart", bossSmart.isChecked()).put("max_losses", bossMaxLoss.getText().toString().trim());
         } catch (Exception ignored) {}
+        pushRules();
         bossLines.clear();
         bossNext = 0;
         bossLog.setText("");
@@ -1497,6 +1503,369 @@ class AccountPanel extends LinearLayout {
         for (View v : new View[]{bossModeBoss, bossModeLegend, bossSmart, bossMaxLoss}) v.setEnabled(!bossRunning);
     }
 
+    // ---------- Đội hình xuất trận + rule AUTO từng đơn vị (realm/rules_api.py) ----------
+    private static final String[] RULE_KEYS = {"smart", "power", "effect", "support", "pick"};
+    private static final String[] RULE_LABELS = {"🧠 Tự động", "💥 Sức Mạnh", "🌀 Hiệu Ứng", "💚 Hỗ Trợ", "🎯 Skill chọn"};
+    private static final int[] RULE_COLORS = {0xFF8FA3BF, 0xFFFF8A3D, 0xFFB98CFF, 0xFF4FD68B, 0xFF4C8DFF};
+    private static final String[] RULE_HELP = {
+            "Như cũ: hồi sinh → hồi máu → giải → khống chế → buff → đánh skill dame cao nhất.",
+            "Chỉ đánh: skill có hệ số dame cao nhất (× số con trúng, khắc hệ). Đánh vài trận bot đo dame thật để chọn chuẩn hơn.",
+            "Chuyên khống chế / làm yếu / đòn kèm hiệu ứng. Không khống chế lại con đang bị khống chế, hụt nhiều lần thì bỏ con đó.",
+            "Chuyên hồi sinh, hồi máu, giải, khiên / buff (không buff lại người đang có), hồi SP. Không ai cần thì đánh.",
+            "Chỉ dùng skill bạn chọn bên dưới, theo thứ tự ①②③. Không skill nào dùng được thì đánh thường."};
+    private LinearLayout ruleList;
+    private TextView ruleState, ruleDeployLog, ruleSummary;
+    private Button ruleLoad, ruleDeploy;
+    private JSONObject ruleRules;                       // "nv" | mã võ tướng -> {mode, skills}
+    private JSONObject ruleRoster;
+    private final java.util.LinkedHashSet<String> ruleDeploySel = new java.util.LinkedHashSet<>();
+    private boolean rulePolling, ruleDeploying;
+
+    private JSONObject rules() {
+        if (ruleRules == null) {
+            try { ruleRules = new JSONObject(prefs.getString("lg_rules", "{}")); } catch (Exception e) { ruleRules = new JSONObject(); }
+        }
+        return ruleRules;
+    }
+
+    private JSONObject ruleOf(String key) {
+        JSONObject r = rules().optJSONObject(key);
+        if (r == null) {
+            r = new JSONObject();
+            try { r.put("mode", "smart").put("skills", new JSONArray()); rules().put(key, r); } catch (Exception ignored) {}
+        }
+        return r;
+    }
+
+    /** Lưu rule (theo tab) + gửi cho Python để AUTO thông minh dùng ngay, cả trận đang chạy. */
+    private void pushRules() {
+        prefs.edit().putString("lg_rules", rules().toString()).apply();
+        Py.call(x -> {}, "lg_rules_set", tab, rules().toString());
+    }
+
+    private void buildRule(Context c, LinearLayout sec) {
+        LinearLayout card = Ui.card(c, "⚔ Đội hình & Rule · AUTO thông minh");
+        card.addView(Ui.text(c, "Chọn võ tướng ra trận (mang theo tối đa 4, còn lại cất xe ngựa) và rule đánh cho nhân vật + "
+                + "từng võ tướng. Rule dùng cho 2K, Boss · Ải, Phó bản khi bật AUTO thông minh, đổi lúc đang chạy cũng ăn ngay.", 12, Ui.DIM));
+        LinearLayout r = Ui.row(c);
+        r.setPadding(0, Ui.dp(c, 8), 0, 0);
+        ruleLoad = Ui.button(c, "⟳  Tải đội hình", Ui.ACCENT);
+        ruleDeploy = Ui.button(c, "⚔  Áp dụng ra trận", Ui.OK);
+        ruleLoad.setOnClickListener(v -> pollRule());
+        ruleDeploy.setOnClickListener(v -> onRuleDeploy());
+        r.addView(ruleLoad);
+        r.addView(ruleDeploy);
+        card.addView(r);
+        ruleSummary = Ui.text(c, "", 14, Ui.TEXT);
+        ruleSummary.setTypeface(Typeface.DEFAULT_BOLD);
+        ruleSummary.setPadding(0, Ui.dp(c, 8), 0, 0);
+        card.addView(ruleSummary);
+        ruleState = Ui.text(c, "Đăng nhập TS Legend rồi bấm ⟳ Tải đội hình.", 12, Ui.DIM);
+        card.addView(ruleState);
+        ruleDeployLog = Ui.text(c, "", 12, 0xFFC9CED6);
+        ruleDeployLog.setTypeface(Typeface.MONOSPACE);
+        card.addView(ruleDeployLog);
+        sec.addView(card);
+        ruleList = new LinearLayout(c);
+        ruleList.setOrientation(LinearLayout.VERTICAL);
+        sec.addView(ruleList);
+    }
+
+    private void pollRule() {
+        if (rulePolling || ruleList == null) return;
+        rulePolling = true;
+        Py.call(x -> {
+            rulePolling = false;
+            JSONObject d = x.optJSONObject("deploy");
+            if (d != null) {
+                JSONArray ls = d.optJSONArray("lines");
+                StringBuilder sb = new StringBuilder();
+                if (ls != null) for (int i = Math.max(0, ls.length() - 8); i < ls.length(); i++) sb.append(ls.optString(i)).append('\n');
+                ruleDeployLog.setText(sb.toString().trim());
+                boolean was = ruleDeploying;
+                ruleDeploying = d.optBoolean("running");
+                if (was && !ruleDeploying) ruleDeploySel.clear();     // xong: chọn lại theo danh sách mới
+            }
+            if (!x.optBoolean("ok")) {
+                ruleState.setText("⚠ " + x.optString("error"));
+                ruleState.setTextColor(Ui.WARN);
+                refreshRule();
+                return;
+            }
+            ruleState.setTextColor(Ui.DIM);
+            String busy = x.optString("busy");
+            ruleState.setText(busy.isEmpty() ? "Bấm ô rule để đổi, bấm chip skill (rule 🎯) để chọn / bỏ, giữ lâu chip để xem hiệu ứng."
+                    : "● Đang chạy " + busy + ": rule đổi ăn ngay, muốn đổi võ tướng ra trận thì dừng trước.");
+            ruleRoster = x;
+            renderRule();
+            pushRules();
+            refreshRule();
+        }, "lg_roster", tab);
+    }
+
+    private void refreshRule() {
+        if (ruleDeploy == null) return;
+        ruleDeploy.setEnabled(!ruleDeploying);
+        ruleDeploy.setAlpha(ruleDeploying ? 0.4f : 1f);
+        ruleDeploy.setText(ruleDeploying ? "⏳  Đang đổi…" : "⚔  Áp dụng ra trận");
+    }
+
+    private void onRuleDeploy() {
+        if (ruleRoster == null) { toast("Bấm ⟳ Tải đội hình trước"); return; }
+        if (lkRunning || pbRunning || ltkRunning || bossRunning || hnRunning || hnLoading) {
+            toast("Đang chạy việc khác — dừng trước rồi đổi võ tướng ra trận");
+            return;
+        }
+        JSONArray keys = new JSONArray();
+        for (String k : ruleDeploySel) keys.put(k);
+        ruleDeploying = true;
+        refreshRule();
+        Py.call(x -> {
+            if (!x.optBoolean("ok")) { ruleDeploying = false; toast(x.optString("error")); refreshRule(); return; }
+            for (int i = 1; i <= 8; i++) postDelayed(this::pollRule, i * 1500L);
+        }, "lg_deploy", tab, keys.toString());
+    }
+
+    private static int elColor(int el) {
+        switch (el) {
+            case 1: return 0xFFC08A4A;   // Địa
+            case 2: return 0xFF4C9BFF;   // Thủy
+            case 3: return 0xFFFF6A4C;   // Hỏa
+            case 4: return 0xFF46C988;   // Phong
+            case 7: return 0xFFFFD45C;   // Quang
+            case 8: return 0xFF9B6BFF;   // Ám
+            default: return 0xFF8A93A3;
+        }
+    }
+
+    private static String elName(int el) {
+        switch (el) {
+            case 1: return "Địa";
+            case 2: return "Thủy";
+            case 3: return "Hỏa";
+            case 4: return "Phong";
+            case 7: return "Quang";
+            case 8: return "Ám";
+            default: return "";
+        }
+    }
+
+    private static int roleColor(String role) {
+        switch (role) {
+            case "dmg": return 0xFFFF9E64;
+            case "aoe": return 0xFFFF5C7A;
+            case "cc": return 0xFFB98CFF;
+            case "debuff": return 0xFFFF8AD8;
+            case "heal": return 0xFF5EE39B;
+            case "revive": return 0xFF2BF0C8;
+            case "cleanse": return 0xFF7FD4FF;
+            case "buff": case "shield": return 0xFFFFD45C;
+            case "sp": return 0xFF6FB6FF;
+            default: return 0xFF9AA0AA;
+        }
+    }
+
+    private static String roleLabel(String role) {
+        switch (role) {
+            case "dmg": return "đánh";
+            case "aoe": return "đánh lan";
+            case "cc": return "khống chế";
+            case "debuff": return "làm yếu";
+            case "heal": return "hồi máu";
+            case "revive": return "hồi sinh";
+            case "cleanse": return "giải";
+            case "buff": return "buff";
+            case "shield": return "khiên";
+            case "sp": return "hồi SP";
+            default: return "khác";
+        }
+    }
+
+    private void renderRule() {
+        Context c = getContext();
+        ruleList.removeAllViews();
+        if (ruleRoster == null) return;
+        JSONArray pets = ruleRoster.optJSONArray("pets"), cart = ruleRoster.optJSONArray("cart");
+        int max = ruleRoster.optInt("max", 4);
+        if (ruleDeploySel.isEmpty() && pets != null)
+            for (int i = 0; i < pets.length(); i++) ruleDeploySel.add(pets.optJSONObject(i).optString("key"));
+        ruleSummary.setText("⚔ Ra trận " + ruleDeploySel.size() + "/" + max + "  ·  🐴 Xe ngựa "
+                + (cart == null ? 0 : cart.length()) + " con");
+        JSONObject nv = ruleRoster.optJSONObject("nv");
+        if (nv != null) ruleList.addView(unitCard(c, nv, "nv", "👤", null, max));
+        if (pets != null) for (int i = 0; i < pets.length(); i++) {
+            JSONObject p = pets.optJSONObject(i);
+            ruleList.addView(unitCard(c, p, String.valueOf(p.optInt("npc")), null,
+                    p.optBoolean("follow") ? "⭐ Đi theo" : "🎒 Đang mang", max));
+        }
+        if (cart != null && cart.length() > 0) {
+            TextView h = label(c, "🐴 Trong xe ngựa — bấm ⚔ để cho ra trận");
+            h.setPadding(Ui.dp(c, 4), Ui.dp(c, 12), 0, Ui.dp(c, 4));
+            ruleList.addView(h);
+            for (int i = 0; i < cart.length(); i++) {
+                JSONObject p = cart.optJSONObject(i);
+                ruleList.addView(unitCard(c, p, String.valueOf(p.optInt("npc")), null, "🐴 Xe ngựa", max));
+            }
+        }
+    }
+
+    /** Thẻ 1 đơn vị: ảnh chữ cái theo hệ, tên, cấp, nút ra trận, chọn rule, chip skill. */
+    private View unitCard(Context c, JSONObject u, String ruleKey, String icon, String badge, int max) {
+        int gap = Ui.dp(c, 6);
+        LinearLayout box = new LinearLayout(c);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(gap * 2, gap * 2, gap * 2, gap * 2);
+        final String key = u.optString("key");
+        boolean isPet = !"nv".equals(ruleKey);
+        boolean on = !isPet || ruleDeploySel.contains(key);
+        int el = u.optInt("el");
+        box.setBackground(Ui.round(c, on ? Ui.CARD : 0xFF1A1C22, 14));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
+        blp.topMargin = gap * 2;
+        box.setLayoutParams(blp);
+        // đầu thẻ
+        LinearLayout head = Ui.row(c);
+        head.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        String name = u.optString("name");
+        TextView av = Ui.text(c, icon != null ? icon : (name.isEmpty() ? "?" : name.substring(0, 1).toUpperCase()), 18, 0xFFFFFFFF);
+        av.setTypeface(Typeface.DEFAULT_BOLD);
+        av.setGravity(android.view.Gravity.CENTER);
+        av.setBackground(Ui.round(c, icon != null ? 0xFF3A4252 : elColor(el), 99));
+        int sz = Ui.dp(c, 40);
+        head.addView(av, new LinearLayout.LayoutParams(sz, sz));
+        LinearLayout nm = new LinearLayout(c);
+        nm.setOrientation(LinearLayout.VERTICAL);
+        nm.setPadding(gap * 2, 0, gap, 0);
+        TextView t1 = Ui.text(c, name, 16, on ? Ui.TEXT : Ui.DIM);
+        t1.setTypeface(Typeface.DEFAULT_BOLD);
+        nm.addView(t1);
+        String sub = (u.optInt("lv") > 0 ? "Cấp " + u.optInt("lv") : (isPet ? "" : "Nhân vật"))
+                + (elName(el).isEmpty() ? "" : "  ·  " + elName(el)) + (badge != null ? "  ·  " + badge : "");
+        nm.addView(Ui.text(c, sub, 12, Ui.DIM));
+        head.addView(nm, new LinearLayout.LayoutParams(0, -2, 1f));
+        if (isPet) {
+            TextView go = ltkChip(c, on ? "⚔ Ra trận" : "＋ Ra trận", on ? Ui.OK : Ui.DIM);
+            go.setOnClickListener(v -> {
+                if (ruleDeploySel.contains(key)) ruleDeploySel.remove(key);
+                else if (ruleDeploySel.size() >= max) { toast("Tối đa " + max + " võ tướng ra trận"); return; }
+                else ruleDeploySel.add(key);
+                renderRule();
+            });
+            head.addView(go);
+        }
+        box.addView(head);
+        // chọn rule
+        final JSONObject rule = ruleOf(ruleKey);
+        String mode = rule.optString("mode", "smart");
+        Flow seg = new Flow(c, gap);
+        seg.setPadding(0, gap * 2, 0, 0);
+        int mi = 0;
+        for (int i = 0; i < RULE_KEYS.length; i++) {
+            final String mk = RULE_KEYS[i];
+            boolean sel = mk.equals(mode);
+            if (sel) mi = i;
+            TextView ch = Ui.text(c, RULE_LABELS[i], 13, sel ? 0xFFFFFFFF : RULE_COLORS[i]);
+            ch.setTypeface(sel ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            ch.setPadding(gap * 2, gap, gap * 2, gap);
+            android.graphics.drawable.GradientDrawable g = Ui.round(c, sel ? RULE_COLORS[i] : (RULE_COLORS[i] & 0x00FFFFFF) | 0x22000000, 99);
+            ch.setBackground(g);
+            ch.setOnClickListener(v -> {
+                try { rule.put("mode", mk); } catch (Exception ignored) {}
+                pushRules();
+                renderRule();
+            });
+            seg.addView(ch);
+        }
+        box.addView(seg);
+        TextView help = Ui.text(c, RULE_HELP[mi], 12, RULE_COLORS[mi]);
+        help.setPadding(0, gap, 0, gap);
+        box.addView(help);
+        // chip skill
+        JSONArray sks = u.optJSONArray("skills");
+        JSONArray picked = rule.optJSONArray("skills");
+        if (picked == null) picked = new JSONArray();
+        java.util.List<Integer> order = new java.util.ArrayList<>();
+        for (int i = 0; i < picked.length(); i++) order.add(picked.optInt(i));
+        Flow fl = new Flow(c, gap);
+        double best = 0;
+        if (sks != null) for (int i = 0; i < sks.length(); i++) best = Math.max(best, sks.optJSONObject(i).optDouble("power"));
+        if (sks == null || sks.length() == 0) box.addView(Ui.text(c, "Chưa thấy skill (đăng nhập lại để server gửi danh sách)", 12, Ui.DIM));
+        else for (int i = 0; i < sks.length(); i++) {
+            final JSONObject s = sks.optJSONObject(i);
+            final int sid = s.optInt("id");
+            String role = s.optString("role");
+            int col = roleColor(role);
+            int pos = order.indexOf(sid);
+            boolean pickMode = "pick".equals(mode);
+            boolean hi;                                   // skill rule này sẽ ưu tiên
+            switch (mode) {
+                case "power": hi = s.optDouble("power") >= best && best > 0; break;
+                case "effect": hi = s.optBoolean("effect"); break;
+                case "support": hi = s.optBoolean("support"); break;
+                case "pick": hi = pos >= 0; break;
+                default: hi = false;
+            }
+            StringBuilder lb = new StringBuilder();
+            if (pickMode && pos >= 0) lb.append(pos < 9 ? new String(Character.toChars(0x2460 + pos)) : String.valueOf(pos + 1)).append(' ');
+            else if (hi) lb.append("★ ");
+            lb.append(s.optString("name"));
+            android.text.SpannableStringBuilder sp = new android.text.SpannableStringBuilder(lb);
+            ltkPaint(sp, 0, sp.length(), col, true);
+            String tag = s.optString("tag");
+            if (!tag.isEmpty()) {
+                int tc = "VK".equals(tag) ? LTK_VK : LTK_SOUL;
+                int a = sp.length();
+                sp.append("  ").append(tag);
+                ltkPaint(sp, a, sp.length(), tc, true);
+            }
+            int a = sp.length();
+            double pw = s.optDouble("power");
+            sp.append("\n").append(roleLabel(role)).append(" · ").append(String.valueOf(s.optInt("sp"))).append(" SP");
+            if (pw > 0) sp.append(" · ×").append(String.format(VI, "%.2f", pw));
+            if (s.optInt("n") > 1) sp.append(" · ").append(String.valueOf(s.optInt("n"))).append(" con");
+            if (s.optBoolean("effect") && !"cc".equals(role) && !"debuff".equals(role)) sp.append(" · ✦hiệu ứng");
+            if (s.optBoolean("team")) sp.append(" · cả đội");
+            if (s.optBoolean("boss_immune")) sp.append(" · Boss miễn");
+            ltkPaint(sp, a, sp.length(), 0xFF9AA0AA, false);
+            sp.setSpan(new android.text.style.RelativeSizeSpan(0.82f), a, sp.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            TextView ch = new TextView(c);
+            ch.setText(sp);
+            ch.setTextSize(13);
+            ch.setPadding(gap * 2, gap, gap * 2, gap);
+            android.graphics.drawable.GradientDrawable g = Ui.round(c, hi ? (col & 0x00FFFFFF) | 0x33000000 : Ui.FIELD, 10);
+            g.setStroke(Ui.dp(c, hi ? 2 : 1), hi ? col : Ui.LINE);
+            ch.setBackground(g);
+            ch.setAlpha(pickMode && pos < 0 ? 0.6f : 1f);
+            ch.setOnClickListener(v -> {
+                if (!"pick".equals(rule.optString("mode"))) {
+                    toast("Chọn rule 🎯 Skill chọn để tự chọn skill");
+                    return;
+                }
+                JSONArray cur = rule.optJSONArray("skills");
+                JSONArray nx = new JSONArray();
+                boolean had = false;
+                if (cur != null) for (int k = 0; k < cur.length(); k++) {
+                    if (cur.optInt(k) == sid) had = true;
+                    else nx.put(cur.optInt(k));
+                }
+                if (!had) nx.put(sid);
+                try { rule.put("skills", nx); } catch (Exception ignored) {}
+                pushRules();
+                renderRule();
+            });
+            ch.setOnLongClickListener(v -> {
+                String fx = s.optString("fx");
+                toast(s.optString("name") + ": " + (fx.isEmpty() ? roleLabel(role) + ", " + s.optInt("sp") + " SP" : fx));
+                return true;
+            });
+            fl.addView(ch);
+        }
+        box.addView(fl);
+        if ("pick".equals(mode) && order.isEmpty())
+            box.addView(Ui.text(c, "⚠ Chưa chọn skill nào: bấm chip để chọn (thứ tự bấm = thứ tự ưu tiên)", 12, Ui.WARN));
+        return box;
+    }
+
     // ---- tô màu nhật ký 2K
     private static final java.util.regex.Pattern LTK_ACT = java.util.regex.Pattern.compile(
             "\\[L(\\d+)\\] (.+?) -> (.+?) \\(([^)]*)\\) @(\\(\\d+, ?\\d+\\))");
@@ -1512,6 +1881,8 @@ class AccountPanel extends LinearLayout {
             case "cleanse": return 0xFF7FD4FF;   // giải trạng thái: xanh trời
             case "buff": return 0xFFFFD45C;      // khiên / buff: vàng
             case "dispel": return 0xFFFF8AD8;    // xoá khiên địch: hồng
+            case "effect": return 0xFFFF8AD8;    // làm yếu / đòn kèm hiệu ứng
+            case "sp": return 0xFF6FB6FF;        // hồi SP
             default: return 0xFF9AA0AA;          // đánh thường / dự phòng
         }
     }
@@ -1526,6 +1897,8 @@ class AccountPanel extends LinearLayout {
             case "cleanse": return "giải";
             case "buff": return "khiên/buff";
             case "dispel": return "xoá khiên";
+            case "effect": return "hiệu ứng";
+            case "sp": return "hồi SP";
             default: return why;
         }
     }
@@ -1565,6 +1938,19 @@ class AccountPanel extends LinearLayout {
             a = sb.length();
             sb.append("@").append(m.group(5).replace(" ", ""));
             ltkPaint(sb, a, sb.length(), 0xFF8A93A3, false);
+            String tail = rest.substring(m.end());
+            int ri = tail.indexOf('‹'), rj = tail.indexOf('›');
+            if (ri >= 0 && rj > ri) {                      // rule đang dùng: ‹Sức Mạnh›
+                String rn = tail.substring(ri + 1, rj);
+                int rc = 0xFF8FA3BF;
+                for (int k = 0; k < RULE_LABELS.length; k++) if (RULE_LABELS[k].endsWith(rn)) rc = RULE_COLORS[k];
+                sb.append(' ');
+                a = sb.length();
+                sb.append(' ').append(rn).append(' ');
+                sb.setSpan(new android.text.style.BackgroundColorSpan((rc & 0x00FFFFFF) | 0x33000000), a, sb.length(),
+                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                ltkPaint(sb, a, sb.length(), rc, true);
+            }
             return;
         }
         int li = rest.indexOf("📋 ");
@@ -1683,6 +2069,7 @@ class AccountPanel extends LinearLayout {
                     .put("invite_order", ltkBotsFirst.isChecked() ? "bots_first" : "names_first")
                     .put("pet_mode", ltkCart.isChecked() ? "cart" : "use").put("max_fails", ltkFails.getText().toString());
         } catch (Exception ignored) {}
+        pushRules();
         ltkLines.clear();
         ltkNext = 0;
         ltkLog.setText("");
@@ -3696,6 +4083,7 @@ class AccountPanel extends LinearLayout {
             if (pbRunning || curSec == SEC_PB) pollPb();
             if (ltkRunning || curSec == SEC_LTK) pollLtk();
             if (bossRunning || curSec == SEC_BOSS) pollBoss();
+            if (ruleDeploying) pollRule();
             return;
         }
         if (lkRunning || curSec == SEC_LOHK) pollLohk();
