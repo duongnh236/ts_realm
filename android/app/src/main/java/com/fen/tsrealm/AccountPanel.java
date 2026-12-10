@@ -301,7 +301,7 @@ class AccountPanel extends LinearLayout {
         bodyScroll.setFillViewport(true);
         LinearLayout body = new LinearLayout(c);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(p, 0, p, p);
+        body.setPadding(p, 0, p, p + Ui.dp(c, 96));      // chừa dưới cùng: thẻ cuối không bị thanh điều hướng che
         bodyScroll.addView(body, new ScrollView.LayoutParams(-1, -2));
         addView(bodyScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         LinearLayout secRun = section(c, body, SEC_RUN), sec2k = section(c, body, SEC_2K),

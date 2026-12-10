@@ -15,7 +15,8 @@ class Flow extends ViewGroup {
 
     @Override
     protected void onMeasure(int wSpec, int hSpec) {
-        int maxW = MeasureSpec.getSize(wSpec);
+        int full = MeasureSpec.getSize(wSpec);
+        int maxW = Math.max(1, full - getPaddingLeft() - getPaddingRight());
         int x = 0, y = 0, rowH = 0;
         for (int i = 0; i < getChildCount(); i++) {
             View v = getChildAt(i);
@@ -30,13 +31,14 @@ class Flow extends ViewGroup {
             x += w + gap;
             rowH = Math.max(rowH, h);
         }
-        setMeasuredDimension(maxW, y + rowH);
+        setMeasuredDimension(full, y + rowH + getPaddingTop() + getPaddingBottom());   // tính cả padding: không cắt hàng đầu / cuối
     }
 
     @Override
     protected void onLayout(boolean changed, int l, int t, int r, int b) {
-        int maxW = r - l;
+        int maxW = r - l - getPaddingLeft() - getPaddingRight();
         int x = 0, y = 0, rowH = 0;
+        int px = getPaddingLeft(), py = getPaddingTop();
         for (int i = 0; i < getChildCount(); i++) {
             View v = getChildAt(i);
             if (v.getVisibility() == GONE) continue;
@@ -46,7 +48,7 @@ class Flow extends ViewGroup {
                 y += rowH + gap;
                 rowH = 0;
             }
-            v.layout(x, y, x + w, y + h);
+            v.layout(px + x, py + y, px + x + w, py + y + h);
             x += w + gap;
             rowH = Math.max(rowH, h);
         }
