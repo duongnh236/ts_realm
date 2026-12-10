@@ -128,7 +128,7 @@ def lohk_start(tab, user, pw, opts_json="{}"):
     cur = _RUNS.get(tab)
     if cur and cur.running:
         return _j({"ok": False, "error": "đang chạy rồi"})
-    if not user or not pw:
+    if (not user or not pw) and sess.alive(tab) is None:   # chế độ Game thật (VPN): dùng kết nối của game
         return _j({"ok": False, "error": "nhập tài khoản + mật khẩu TS Legend"})
     try:
         o = json.loads(opts_json or "{}")

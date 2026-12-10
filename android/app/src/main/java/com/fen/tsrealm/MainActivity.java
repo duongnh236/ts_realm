@@ -157,7 +157,11 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
         if (!ready || legend == null) return;
         content.removeView(loading);
         if (vpnMode) {
-            if (vpnPanel == null) vpnPanel = new VpnPanel(this);
+            if (vpnPanel == null) {
+                AccountPanel tools = new AccountPanel(this, "VPN", servers, this, true);   // tab "VPN" = kết nối của game
+                tools.asVpn();
+                vpnPanel = new VpnPanel(this, tools);
+            }
             if (vpnPanel.getParent() == null) content.addView(vpnPanel, new FrameLayout.LayoutParams(-1, -1));
             ui.removeCallbacks(ticker);
             ui.post(ticker);

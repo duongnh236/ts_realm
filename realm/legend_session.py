@@ -41,6 +41,9 @@ def connect(tab, user, pw, log=print):
 
 def close(tab):
     with _LOCK:
+        c = _SESS.get(str(tab))
+        if c is not None and getattr(c, "vpn", False):   # kết nối của app game (VPN): giữ, không ngắt
+            return
         c = _SESS.pop(str(tab), None)
     if c is not None:
         c.close()

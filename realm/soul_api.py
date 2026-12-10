@@ -130,13 +130,15 @@ def soul_load(tab, user, pw):
     t = _tab(tab)
     if t.loading or t.running:
         return _j({"ok": False, "error": "đang bận"})
-    if not user or not pw:
+    vc = sess.alive(tab)
+    vpn = vc is not None and getattr(vc, "vpn", False)    # chế độ Game thật: không đăng nhập lại, đọc túi game nhận
+    if (not user or not pw) and not vpn:
         return _j({"ok": False, "error": "nhập tài khoản + mật khẩu TS Legend"})
     t.loading, t.error = True, ""
 
     def work():
         try:
-            c = sess.connect(tab, user, pw, log=t.add)   # đăng nhập lại: kết nối chung của tab
+            c = vc if vpn else sess.connect(tab, user, pw, log=t.add)   # đăng nhập lại: kết nối chung của tab
             if c.got_bag:
                 t.add("Đã đọc túi hồn: %d hồn" % len(c.bag()))
             else:

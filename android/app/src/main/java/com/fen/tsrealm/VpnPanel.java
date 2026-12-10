@@ -28,27 +28,49 @@ final class VpnPanel extends LinearLayout {
     private final Activity act;
     private final TextView state, who, battle, pets, log, file;
     private final Button toggle;
+    private final android.widget.CheckBox auto;
+    private final android.widget.EditText autoDelay;
+    private final TextView autoState;
+    private final AccountPanel acc;                 // Lật ô · Hồn · Rule dùng kết nối của game (tab "VPN")
+    private final ScrollView statusView;
+    private final TextView tabStatus, tabTools;
     private String host = "45.77.41.161";
     private int port = 6613;
     private boolean polling, wantStart;
 
-    VpnPanel(Activity a) {
+    VpnPanel(Activity a, AccountPanel tools) {
         super(a);
         act = a;
+        acc = tools;
         setOrientation(VERTICAL);
         Context c = a;
         int p = Ui.dp(c, 12);
+        // 2 trang: trạng thái + AUTO  |  Lật ô · Hồn · Rule (AccountPanel tab VPN)
+        LinearLayout bar = Ui.row(c);
+        bar.setPadding(p, Ui.dp(c, 8), p, Ui.dp(c, 4));
+        tabStatus = pageChip(c, "📡 Trạng thái · AUTO");
+        tabTools = pageChip(c, "🎰 Lật ô · Hồn · Rule");
+        bar.addView(tabStatus);
+        bar.addView(tabTools);
+        addView(bar);
+        android.widget.FrameLayout pages = new android.widget.FrameLayout(c);
+        addView(pages, new LayoutParams(-1, 0, 1f));
         ScrollView sv = new ScrollView(c);
+        statusView = sv;
         LinearLayout body = new LinearLayout(c);
         body.setOrientation(VERTICAL);
         body.setPadding(p, p, p, p + Ui.dp(c, 96));
         sv.addView(body, new ScrollView.LayoutParams(-1, -2));
-        addView(sv, new LayoutParams(-1, -1));
+        pages.addView(sv, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        pages.addView(acc, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        tabStatus.setOnClickListener(v -> page(false));
+        tabTools.setOnClickListener(v -> page(true));
 
-        LinearLayout card = Ui.card(c, "📡 Game thật · VPN (chỉ đọc)");
+        LinearLayout card = Ui.card(c, "📡 Game thật · VPN");
         card.addView(Ui.text(c, "Chơi bằng app TS Legend chính thức. App này bật một VPN chỉ bắt app game tới server "
-                + "game và chuyển nguyên gói qua lại, đồng thời đọc gói để hiện nhân vật, trận đánh, võ tướng ra trận và "
-                + "ghi file .pcap (khỏi cần PCAPdroid). Bước này KHÔNG gửi / sửa gói nào. Chỉ chạy được 1 VPN một lúc.",
+                + "game và chuyển nguyên gói qua lại, đọc gói để hiện nhân vật, trận đánh, võ tướng và ghi file .pcap "
+                + "(khỏi cần PCAPdroid). Lệnh của bot (AUTO, Lật ô, Hồn, ra trận) được chèn thêm vào kết nối của game. "
+                + "Bật VPN TRƯỚC khi đăng nhập game để bot nhận đủ túi hồn / bảng Lò. Chỉ chạy được 1 VPN một lúc.",
                 12, Ui.DIM));
         LinearLayout r = Ui.row(c);
         r.setPadding(0, Ui.dp(c, 8), 0, 0);
@@ -69,6 +91,23 @@ final class VpnPanel extends LinearLayout {
         file = Ui.text(c, "", 11, Ui.DIM);
         card.addView(file);
         body.addView(card);
+
+        LinearLayout ca = Ui.card(c, "🧠 AUTO thông minh đánh hộ");
+        ca.addView(Ui.text(c, "Tới lượt thì đợi vài giây: nếu fen / auto của game chưa ra lệnh thì bot ra lệnh cho nhân vật "
+                + "+ võ tướng theo rule ở 🎰 › ⚔ Đội hình & Rule. Fen bấm trước thì bot nhường lượt đó. Nên TẮT auto của game.",
+                12, Ui.DIM));
+        auto = Ui.check(c, "Bật AUTO thông minh trong game thật", false);
+        ca.addView(auto);
+        LinearLayout dr = Ui.row(c);
+        dr.addView(Ui.text(c, "Đợi người chơi (giây)", 13, Ui.TEXT), new LayoutParams(0, -2, 1f));
+        autoDelay = Ui.number(c, "1.2", act.getSharedPreferences("vpn", Context.MODE_PRIVATE).getString("auto_delay", "1.2"));
+        dr.addView(autoDelay, new LayoutParams(Ui.dp(c, 72), -2));
+        ca.addView(dr);
+        autoState = Ui.text(c, "", 12, Ui.DIM);
+        ca.addView(autoState);
+        auto.setOnCheckedChangeListener((b, on) -> { if (!syncing) pushAuto(); });
+        autoDelay.setOnFocusChangeListener((v, f) -> { if (!f) pushAuto(); });
+        body.addView(ca);
 
         LinearLayout c2 = Ui.card(c, "👤 Nhân vật");
         who = Ui.text(c, "—", 14, Ui.TEXT);
@@ -92,11 +131,42 @@ final class VpnPanel extends LinearLayout {
         c5.addView(log);
         body.addView(c5);
 
+        page(false);
         Py.call(x -> {
             host = x.optString("host", host);
             port = x.optInt("port", port);
         }, "vpn_target");
         refreshButton();
+    }
+
+    private TextView pageChip(Context c, String label) {
+        TextView t = Ui.text(c, label, 14, Ui.TEXT);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(Ui.dp(c, 12), Ui.dp(c, 7), Ui.dp(c, 12), Ui.dp(c, 7));
+        LayoutParams lp = new LayoutParams(0, -2, 1f);
+        lp.rightMargin = Ui.dp(c, 6);
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    private boolean onTools, syncing;
+
+    void page(boolean tools) {
+        onTools = tools;
+        statusView.setVisibility(tools ? GONE : VISIBLE);
+        acc.setVisibility(tools ? VISIBLE : GONE);
+        for (TextView t : new TextView[]{tabStatus, tabTools}) {
+            boolean on = (t == tabTools) == tools;
+            t.setBackground(Ui.round(getContext(), on ? Ui.ACCENT : Ui.FIELD, 16));
+            t.setTextColor(on ? 0xFFFFFFFF : Ui.DIM);
+        }
+    }
+
+    private void pushAuto() {
+        String d = autoDelay.getText().toString().trim();
+        act.getSharedPreferences("vpn", Context.MODE_PRIVATE).edit().putString("auto_delay", d).apply();
+        Py.call(x -> toast(x.optBoolean("on") ? "🧠 AUTO bật · đợi " + x.optDouble("delay") + " giây" : "AUTO tắt"),
+                "vpn_auto", String.valueOf(auto.isChecked()), d);
     }
 
     private void toast(String s) {
@@ -147,6 +217,7 @@ final class VpnPanel extends LinearLayout {
     // ---------------------------------------------------------------- cập nhật (MainActivity gọi mỗi giây)
     void poll() {
         refreshButton();
+        acc.poll();
         if (polling) return;
         polling = true;
         Py.call(this::apply, "vpn_status");
@@ -178,6 +249,16 @@ final class VpnPanel extends LinearLayout {
         who.setText((name.isEmpty() ? "(chưa thấy — đăng nhập trong game)" : name)
                 + (sc == null || sc == JSONObject.NULL ? "" : "\nMap " + sc + (pos == null ? "" : " @(" + pos.optInt(0) + "," + pos.optInt(1) + ")"))
                 + (x.isNull("gold") ? "" : "\nVàng " + x.optLong("gold")));
+        JSONObject au = x.optJSONObject("auto");
+        if (au != null) {
+            if (au.optBoolean("on") != auto.isChecked()) {
+                syncing = true;
+                auto.setChecked(au.optBoolean("on"));
+                syncing = false;
+            }
+            autoState.setText((au.optBoolean("on") ? "● Đang bật" : "○ Tắt") + "  ·  bot đã đánh " + au.optInt("turns")
+                    + " lượt, nhường " + au.optInt("skipped") + " lượt  ·  " + x.optInt("bot_frames") + " gói bot đã gửi");
+        }
         showBattle(x.optJSONObject("battle"));
         showPets(x.optJSONArray("pets"));
         JSONArray ls = x.optJSONArray("lines");

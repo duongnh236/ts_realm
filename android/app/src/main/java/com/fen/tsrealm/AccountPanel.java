@@ -177,6 +177,23 @@ class AccountPanel extends LinearLayout {
         chip.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
     }
 
+    private TextView lgOut;
+    /** Tab của chế độ 📡 Game thật: dùng kết nối của app game (realm/vpn_tap.py, tab "VPN"), không đăng nhập. */
+    boolean vpnTab;
+
+    /** Biến tab này thành bảng điều khiển của chế độ Game thật: chỉ Lật ô, Hồn, Đội hình & Rule. */
+    void asVpn() {
+        vpnTab = true;
+        lkUser.setText("Game thật");                      // giá trị giả cho các bước kiểm tra trong app;
+        lkPass.setText("vpn");                            // Python thấy tab VPN đã có kết nối nên không đăng nhập
+        if (lgOut != null) lgOut.setVisibility(GONE);
+        if (lgSkip != null) lgSkip.setVisibility(GONE);
+        for (int i = 0; i < secChips.length; i++)
+            if (i != SEC_LOHK && i != SEC_SOUL && i != SEC_RULE) secChips[i].setVisibility(GONE);
+        setLegendIn(true);
+        showSection(SEC_LOHK);
+    }
+
     void showSection(int idx) {
         if (idx < 0 || idx >= SECTIONS.length) idx = SEC_RUN;   // mục đã bỏ còn lưu trong prefs
         if (legend) { if (!legendOnly(idx)) idx = SEC_LOHK; }   // TS Legend: chỉ có Lật ô + Hồn + Phó bản
@@ -750,6 +767,7 @@ class AccountPanel extends LinearLayout {
         lgWho.setTypeface(Typeface.DEFAULT_BOLD);
         hr.addView(lgWho, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView out = Ui.text(c, "Đăng xuất", 13, Ui.DIM);
+        lgOut = out;
         out.setPadding(Ui.dp(c, 10), Ui.dp(c, 4), Ui.dp(c, 10), Ui.dp(c, 4));
         out.setBackground(Ui.round(c, Ui.FIELD, 12));
         out.setOnClickListener(v -> legendLogout());
@@ -803,7 +821,7 @@ class AccountPanel extends LinearLayout {
     private void updateLegendHead() {
         if (lgWho == null) return;
         String st = lkRunning ? "● Đang lật ô" : hnRunning ? "● Đang ghép hồn" : hnLoading ? "● Đang đọc túi hồn"
-                : hnAlive ? "● Đã kết nối" : "○ Chưa kết nối";
+                : hnAlive ? "● Đã kết nối" : vpnTab ? "○ Bật VPN rồi vào game" : "○ Chưa kết nối";
         lgWho.setText("👤 " + lkUser.getText().toString().trim() + "   " + st);
         lgWho.setTextColor(lkRunning || hnRunning || hnLoading ? Ui.OK : hnAlive ? Ui.ACCENT : Ui.TEXT);
     }

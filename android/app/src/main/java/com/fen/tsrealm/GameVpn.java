@@ -25,12 +25,14 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Chế độ "📡 Game thật (VPN)" — bước 1, CHỈ ĐỌC.
+ * Chế độ "📡 Game thật (VPN)".
  *
  * VPN chỉ bắt app game TS Legend chính thức (addAllowedApplication) và chỉ địa chỉ server game (addRoute host/32);
  * mọi mạng khác đi thẳng. Gói IP từ game vào tun: dựng một TCP tối giản (bắt tay, ACK, cửa sổ, gửi lại khi mất)
  * rồi chuyển NGUYÊN byte qua một socket thật (protect) tới server. Bản sao byte hai chiều đưa cho Python
- * (realm/vpn_tap.py) để giải khung + hiện trạng thái + ghi .pcap. Không sửa / chèn byte nào.
+ * (realm/vpn_tap.py) để giải khung + hiện trạng thái + ghi .pcap. Byte của game không bị sửa; bot chỉ CHÈN thêm
+ * nguyên gói của mình (inject) vào chiều game -> server, đúng lúc luồng của game đang ở ranh giới gói (không cắt
+ * đôi gói của game). Trả lời của server cho gói bot vẫn tới game như thường.
  */
 public class GameVpn extends VpnService {
     static final String ACTION_START = "com.fen.tsrealm.VPN_START";
@@ -58,6 +60,17 @@ public class GameVpn extends VpnService {
     });
     private PyObject tap;
     private int nextCid = 1;
+    private static volatile GameVpn self;
+    private volatile Conn last;                     // kết nối game gần nhất (để chèn gói bot)
+
+    /** Python (vpn_tap.VpnClient.send) gọi: chèn 1 gói đủ khung (đã XOR) vào kết nối game đang mở. */
+    static boolean inject(byte[] frame) {
+        GameVpn v = self;
+        Conn c = v == null ? null : v.last;
+        if (c == null || c.closed || c.out == null) return false;
+        c.inject(frame);
+        return true;
+    }
     private final Random rnd = new Random();
 
     static void start(Context c, String host, int port) {
@@ -107,6 +120,7 @@ public class GameVpn extends VpnService {
             if (tun == null) throw new IOException("Android chưa cho phép VPN");
             tunOut = new FileOutputStream(tun.getFileDescriptor());
             running = true;
+            self = this;
             lastError = "";
             reader = new Thread(this::readLoop, "vpn-tun");
             reader.start();
@@ -120,6 +134,7 @@ public class GameVpn extends VpnService {
 
     private void shutdown() {
         running = false;
+        if (self == this) self = null;
         for (Conn c : conns.values()) c.close("VPN tắt");
         conns.clear();
         try { if (tun != null) tun.close(); } catch (IOException ignored) {}
@@ -221,6 +236,11 @@ public class GameVpn extends VpnService {
         final ArrayDeque<long[]> unacked = new ArrayDeque<>();      // {seq, len, sentAt} — dữ liệu trong ``sent``
         final java.util.HashMap<Long, byte[]> sent = new java.util.HashMap<>();
         long lastProgress = System.currentTimeMillis();
+        // ranh giới gói của luồng game -> server (chỉ dùng trong luồng wr): chèn gói bot đúng chỗ
+        private int frameLeft, hdrHave;
+        private final byte[] hdr = new byte[4];
+        private boolean desync;
+        private final ArrayDeque<byte[]> pending = new ArrayDeque<>();
 
         Conn(int cid, byte[] cip, int cport, long clientIsn, int mss, int win) {
             this.cid = cid;
@@ -249,6 +269,7 @@ public class GameVpn extends VpnService {
                     s.connect(new InetSocketAddress(InetAddress.getByAddress(serverIp), serverPort), 10000);
                     sock = s;
                     out = s.getOutputStream();
+                    last = this;
                     tapEvent("open", "port " + cport);
                     resendSynAck();
                     Thread rd = new Thread(this::serverLoop, "vpn-r" + cid);
@@ -282,6 +303,8 @@ public class GameVpn extends VpnService {
                     wr.execute(() -> {
                         try {
                             out.write(d);
+                            track(d);
+                            flushPending();
                             out.flush();
                         } catch (IOException e) {
                             close("ghi server lỗi: " + e.getMessage());
@@ -298,6 +321,53 @@ public class GameVpn extends VpnService {
                 wr.execute(() -> { try { sock.shutdownOutput(); } catch (Exception ignored) {} });
                 if (finSent) close("đóng");
             }
+        }
+
+        /** Theo dõi khung c0 91 + độ dài (u16, cả đầu) của luồng game, đã XOR 0xAD. */
+        private void track(byte[] d) {
+            int i = 0;
+            while (i < d.length) {
+                if (frameLeft > 0) {
+                    int k = Math.min(frameLeft, d.length - i);
+                    frameLeft -= k;
+                    i += k;
+                    continue;
+                }
+                hdr[hdrHave++] = (byte) (d[i++] ^ 0xAD);
+                if (hdrHave == 4) {
+                    hdrHave = 0;
+                    if ((hdr[0] & 0xFF) != 0xC0 || (hdr[1] & 0xFF) != 0x91) { desync = true; continue; }
+                    desync = false;
+                    frameLeft = Math.max(0, ((hdr[2] & 0xFF) | (hdr[3] & 0xFF) << 8) - 4);
+                }
+            }
+        }
+
+        private boolean atBoundary() {
+            return frameLeft == 0 && hdrHave == 0 && !desync;
+        }
+
+        private void flushPending() throws IOException {
+            while (!pending.isEmpty() && atBoundary()) {
+                byte[] f = pending.pollFirst();
+                out.write(f);
+                tapFeed("I", f);
+            }
+        }
+
+        void inject(byte[] frame) {
+            final byte[] f = frame.clone();
+            try {
+                wr.execute(() -> {
+                    try {
+                        pending.addLast(f);
+                        flushPending();                     // game đang giữa gói: đợi game gửi hết gói rồi mới chèn
+                        out.flush();
+                    } catch (IOException e) {
+                        close("ghi server lỗi: " + e.getMessage());
+                    }
+                });
+            } catch (Exception ignored) {}
         }
 
         private void onAck(long ack) {

@@ -1,7 +1,12 @@
 """Chế độ "📡 Game thật (VPN)": app game TS Legend chính thức chạy bình thường, VpnService của app mình đứng giữa
-(android GameVpn.java) và chuyển nguyên byte giữa game và server thật. Bước 1 CHỈ ĐỌC: module này nhận bản sao
-luồng byte hai chiều, giải khung (c0 91 + XOR 0xAD), dùng lại các bộ đọc gói của bot (legend_lohk / legend_rules /
-legend_smartai) để hiện trạng thái, và ghi file .pcap (thay PCAPdroid). Không gửi / sửa gói nào.
+(android GameVpn.java) và chuyển nguyên byte giữa game và server thật. Module này nhận bản sao luồng byte hai chiều,
+giải khung (c0 91 + XOR 0xAD), dùng lại các bộ đọc gói của bot (legend_lohk / legend_rules / legend_smartai) để hiện
+trạng thái, và ghi file .pcap (thay PCAPdroid).
+
+Bước 2: kết nối của game được đăng ký như một "tài khoản" tab ``VPN`` trong legend_session (VpnClient), nên Lật ô
+(lohk_api), Ghép / quay hồn (soul_api), Đội hình & Rule dùng lại nguyên code bot: lệnh của bot được CHÈN thành
+nguyên gói vào luồng game -> server (GameVpn.inject, chỉ chèn ở ranh giới gói). AUTO thông minh: tới lượt thì đợi
+một chút, game / người chơi chưa ra lệnh thì bot ra lệnh (theo rule từng đơn vị); người chơi bấm trước thì bot bỏ lượt.
 
 Java gọi:  start(dir, host, port) · event(cid, "open"|"close", info) · feed(cid, "C"|"S", bytes) · stop()
 App gọi (android_api):  vpn_status() -> JSON  ·  vpn_new_file() -> JSON
@@ -34,15 +39,51 @@ NAMES = {
 }
 
 
-class _Client(LL.LegendClient):
-    """LegendClient không có socket: chỉ nhận gói server để cập nhật trạng thái. send() không làm gì (bước 1)."""
+TAB = "VPN"                         # tên "tab" của kết nối game thật trong legend_session / *_api
+
+
+def _inject(frame: bytes) -> bool:
+    """Đưa 1 gói (đã XOR, đủ khung) cho GameVpn chèn vào luồng game -> server. Ngoài Android: không làm gì."""
+    try:
+        from java import jclass          # Chaquopy
+    except ImportError:
+        return False
+    try:
+        return bool(jclass("com.fen.tsrealm.GameVpn").inject(frame))
+    except Exception:
+        return False
+
+
+from .legend_soul import SoulClient     # noqa: E402
+
+
+class VpnClient(SoulClient):
+    """Kết nối của app game (qua VPN) đóng vai một tài khoản bot: nhận gói server như thường, send() chèn gói vào
+    luồng của game. Không tự đăng nhập / đóng kết nối thật (đó là việc của game)."""
+
+    vpn = True
 
     def __init__(self):
         super().__init__(log=lambda m: None)
-        self.alive = True
+        self.alive = False
+        self.user = "Game thật"
+        self.sent_frames = 0
 
-    def send(self, *a, **k):       # tuyệt đối không gửi gì trong chế độ chỉ đọc
-        return None
+    def connect(self, *a, **k):
+        raise RuntimeError("chế độ Game thật: đăng nhập trong app game, không đăng nhập lại từ bot")
+
+    def close(self):
+        pass                             # không ngắt kết nối của game
+
+    def send(self, op, sub, body=b""):
+        if not self.alive:
+            raise ConnectionError("game chưa nối server (VPN)")
+        if not _inject(LL.frame(op, sub, body)):
+            raise ConnectionError("không chèn được gói vào kết nối game")
+        self.sent_frames += 1
+
+
+_Client = VpnClient
 
 
 class _Pcap:
@@ -114,14 +155,53 @@ class Tap:
     def _reset_client(self):
         self.c = _Client()
         self.fighter = None
+        self.turn_id = 0
+        self.user_acted = False
+        self.auto_turns = 0
+        self.auto_skipped = 0
+        try:
+            from .legend_rules import rules_for
+            self.c.rules = rules_for(TAB)
+        except Exception:
+            pass
         try:
             from .legend_smartai import Fighter
-            f = Fighter(self.c, smart=False)
-            f._turn = lambda: None                 # chỉ theo dõi trận, không ra lệnh
+            f = Fighter(self.c, smart=True, log=lambda m: self._line("🧠 " + m) if AUTO["on"] else None)
+            real = f._turn
+            f._turn = lambda: self._auto_turn(real)
             self.fighter = f
         except Exception:
             self.fighter = None
         self.last_battle = None
+        try:
+            from . import legend_session as sess
+            with sess._LOCK:
+                sess._SESS[TAB] = self.c           # Lật ô / Hồn / Rule của tab VPN dùng kết nối này
+        except Exception:
+            pass
+
+    def _auto_turn(self, real):
+        """S:34-01 tới lượt: AUTO bật thì đợi ``delay`` giây, game / người chơi chưa ra lệnh (C:32-01) thì bot ra."""
+        if not AUTO["on"] or not self.c.alive:
+            return
+        tid = self.turn_id
+
+        def go():
+            time.sleep(AUTO["delay"])
+            with _LOCK:
+                if not AUTO["on"] or tid != self.turn_id:
+                    return
+                if self.user_acted:
+                    self.auto_skipped += 1
+                    self._line("🧠 lượt này người chơi đã ra lệnh — bot bỏ qua")
+                    return
+                self.auto_turns += 1
+            try:
+                real()
+            except Exception as e:
+                self._line("🧠 lỗi AUTO: %s" % e)
+
+        threading.Thread(target=go, daemon=True, name="vpn-auto").start()
 
     def new_file(self):
         if self.pcap is not None:
@@ -136,17 +216,23 @@ class Tap:
             if not any(c.get("closed") is None for c in self.conns.values()):
                 self._reset_client()               # phiên mới (game đăng nhập lại): làm lại trạng thái
             self.conns[cid] = {"open": time.time(), "C": 0, "S": 0, "closed": None}
+            self.c.alive = True
             self._line("🔌 game nối server (#%d) %s" % (cid, info))
         elif kind == "close":
             c = self.conns.get(cid)
             if c is not None:
                 c["closed"] = time.time()
+            if not any(v.get("closed") is None for v in self.conns.values()):
+                self.c.alive = False
             self._line("⛔ ngắt kết nối #%d %s" % (cid, info))
             self.buf.pop((cid, "C"), None)
             self.buf.pop((cid, "S"), None)
 
     def feed(self, cid, d, data):
         data = bytes(data)
+        bot = d == "I"                             # gói bot chèn vào (GameVpn.inject): tính như chiều game gửi
+        if bot:
+            d = "C"
         self.counts[d] += len(data)
         c = self.conns.get(cid)
         if c is not None:
@@ -162,19 +248,25 @@ class Tap:
             self.pcap.add(cid, d, raw)
         except Exception:
             self.errors += 1
-        buf = self.buf.setdefault((cid, d), bytearray())
+        buf = self.buf.setdefault((cid, "I" if bot else d), bytearray())
         buf += dec
         for pkt in LL.split_frames(buf):
-            self._frame(d, pkt)
+            self._frame(d, pkt, bot)
 
-    def _frame(self, d, pkt):
+    def _frame(self, d, pkt, bot=False):
         if len(pkt) < 8:
             return
         self.frames[d] += 1
         op, sub = pkt[6], pkt[7]
         if not (d == "S" and (op, sub) in ((0x34, 0x01), (0x14, 0x01))):     # bỏ bớt gói lặp lại liên tục
             nm = NAMES.get((op, sub), "")
-            self._line("%s %02x-%02x %4d%s" % ("⬆" if d == "C" else "⬇", op, sub, len(pkt), "  " + nm if nm else ""))
+            self._line("%s %02x-%02x %4d%s" % ("🤖" if bot else "⬆" if d == "C" else "⬇", op, sub, len(pkt),
+                                               "  " + nm if nm else ""))
+        if d == "C" and not bot and (op, sub) == (0x32, 0x01):
+            self.user_acted = True                 # người chơi / auto của game đã ra lệnh lượt này
+        if d == "S" and (op, sub) == (0x34, 0x01):
+            self.turn_id += 1
+            self.user_acted = False
         if d == "S":
             try:
                 self.c._on(bytes(pkt))
@@ -226,12 +318,15 @@ class Tap:
             "bytes": dict(self.counts), "frames": dict(self.frames), "errors": self.errors,
             "battle": b if b and (b["on"] or b["units"]) else self.last_battle,
             "pets": pets, "lines": self.lines[-60:],
+            "auto": {"on": AUTO["on"], "delay": AUTO["delay"], "turns": self.auto_turns, "skipped": self.auto_skipped},
+            "bot_frames": self.c.sent_frames,
             "pcap": self.pcap.path if self.pcap else "", "pcap_size": self.pcap.size if self.pcap else 0,
         }
 
 
 _TAP = None
 _LAST_STOP = None
+AUTO = {"on": False, "delay": 1.2}        # AUTO thông minh đánh hộ trong game thật
 
 
 def start(folder, host, port):
@@ -247,6 +342,7 @@ def stop():
     global _TAP, _LAST_STOP
     with _LOCK:
         if _TAP is not None:
+            _TAP.c.alive = False
             if _TAP.pcap is not None:
                 _TAP.pcap.close()
             _LAST_STOP = _TAP.pcap.path if _TAP.pcap else None
@@ -290,3 +386,14 @@ def vpn_new_file():
 def vpn_target():
     """Máy chủ game mặc định cho VPN (lấy theo bot)."""
     return json.dumps({"ok": True, "host": LL.HOST, "port": LL.PORT}, ensure_ascii=False)
+
+
+def vpn_auto(on="false", delay=""):
+    """Bật / tắt AUTO thông minh đánh hộ trong game thật (rule từng đơn vị lấy ở tab ⚔ Đội hình & Rule)."""
+    AUTO["on"] = str(on).lower() in ("1", "true", "yes", "on")
+    try:
+        if str(delay).strip():
+            AUTO["delay"] = max(0.0, min(10.0, float(delay)))
+    except ValueError:
+        pass
+    return json.dumps({"ok": True, "on": AUTO["on"], "delay": AUTO["delay"]}, ensure_ascii=False)
