@@ -1446,12 +1446,8 @@ class AccountPanel extends LinearLayout {
         if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
         if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
-        if (bossModeWorld.isChecked()) {
-            prefs.edit().putString("boss_mode", "world").apply();
-            toast("🌍 Boss thế giới: chưa có file ghi trận — bật 📡 VPN rồi đánh tay 1 trận để bot học cách vào boss");
-            return;
-        }
-        String mode = bossModeLegend.isChecked() ? "legend" : bossModeTower.isChecked() ? "tower" : "boss";
+        String mode = bossModeLegend.isChecked() ? "legend" : bossModeTower.isChecked() ? "tower"
+                : bossModeWorld.isChecked() ? "world" : "boss";
         int el = 0;
         for (int i = 0; i < towerEl.length; i++) if (towerEl[i].isChecked()) el = i;
         prefs.edit().putString("boss_mode", mode).putBoolean("boss_smart", bossSmart.isChecked())
@@ -1460,7 +1456,8 @@ class AccountPanel extends LinearLayout {
         JSONObject o = new JSONObject();
         try {
             o.put("mode", mode).put("smart", bossSmart.isChecked()).put("max_losses", bossMaxLoss.getText().toString().trim())
-                    .put("element", el).put("to_floor", towerTo.getText().toString().trim());
+                    .put("element", el).put("to_floor", towerTo.getText().toString().trim())
+                    .put("pet", prefs.getInt("wb_pet", 0)).put("wb_rules", wbRules());
         } catch (Exception ignored) {}
         pushRules();
         bossLines.clear();
@@ -1514,14 +1511,19 @@ class AccountPanel extends LinearLayout {
         }
         boolean legendMode = "legend".equals(b.optString("mode"));
         boolean towerMode = "tower".equals(b.optString("mode"));
-        String icon = towerMode ? "🗼 " : legendMode ? "🏯 " : "👹 ";
+        boolean worldMode = "world".equals(b.optString("mode"));
+        String icon = worldMode ? "🌍 " : towerMode ? "🗼 " : legendMode ? "🏯 " : "👹 ";
         JSONArray stages = b.optJSONArray("stages");
         int total = stages == null ? 0 : stages.length(), cleared = 0;
         if (stages != null) for (int i = 0; i < stages.length(); i++) {
             JSONObject s = stages.optJSONObject(i);
             if (s != null && s.optInt("done") >= s.optInt("max", 1)) cleared++;
         }
-        if (towerMode) {
+        if (worldMode) {
+            JSONArray tr = b.optJSONArray("tries");
+            bossTitle.setText(icon + "Boss thế giới" + (tr != null ? "  · lần " + tr.optInt(0) + "/" + tr.optInt(1) : "")
+                    + (b.optString("boss_el").isEmpty() || b.isNull("boss_el") ? "" : "  · hệ " + b.optString("boss_el")));
+        } else if (towerMode) {
             int fl = b.optInt("floor");
             bossTitle.setText(icon + b.optString("title") + (fl > 0 ? "  · tầng " + fl + "/100" : ""));
         } else bossTitle.setText(icon + b.optString("title") + "  " + cleared + "/" + total);
@@ -1530,6 +1532,13 @@ class AccountPanel extends LinearLayout {
         int ml = b.optInt("max_losses");
         bossStats.setText("⚔ " + b.optInt("fights") + " trận  ·  ✅ thắng " + b.optInt("wins") + "  ·  💀 thua "
                 + b.optInt("losses") + "/" + (ml > 0 ? String.valueOf(ml) : "∞") + "  ·  🎟 còn lượt " + b.optInt("left"));
+        if (worldMode) {
+            JSONArray tr = b.optJSONArray("tries");
+            bossBar.setMax(tr != null ? Math.max(1, tr.optInt(1)) : 5);
+            bossBar.setProgress(tr != null ? tr.optInt(0) : 0);
+            bossStats.setText("💥 cao nhất " + String.format(VI, "%,d", b.optLong("best")) + "  ·  tổng hôm nay "
+                    + String.format(VI, "%,d", b.optLong("total")) + "  ·  🏅 hạng " + (b.optInt("rank") > 0 ? b.optInt("rank") : "?"));
+        }
         String state = b.optString("state");
         if (b.optBoolean("in_battle")) state = "⚔ " + state;
         bossLine.setText(state);
@@ -1548,7 +1557,12 @@ class AccountPanel extends LinearLayout {
             row.addView(nm, new LinearLayout.LayoutParams(Ui.dp(c, 84), -2));
             String chip;
             int col;
-            if (s.optInt("wins") > 0) { chip = "✅ đã thắng"; col = Ui.OK; }
+            if (worldMode) {
+                chip = s.optBoolean("current") && s.optInt("done") == 0 ? "⚔ đang đánh · " + String.format(VI, "%,d", s.optLong("dmg"))
+                        : "💥 " + String.format(VI, "%,d", s.optLong("dmg")) + " dame";
+                col = s.optBoolean("current") && s.optInt("done") == 0 ? Ui.ACCENT : 0xFFFFC857;
+            }
+            else if (s.optInt("wins") > 0) { chip = "✅ đã thắng"; col = Ui.OK; }
             else if (s.optInt("done") >= s.optInt("max", 1)) { chip = "✔ đã qua hôm nay"; col = Ui.DIM; }
             else if (s.optBoolean("skip")) { chip = "⏭ " + s.optString("note"); col = Ui.WARN; }
             else if (s.optBoolean("current")) { chip = "⚔ đang đánh"; col = Ui.ACCENT; }
@@ -1596,6 +1610,7 @@ class AccountPanel extends LinearLayout {
         bossStop.setAlpha(bossRunning ? 1f : 0.4f);
         for (View v : new View[]{bossModeBoss, bossModeLegend, bossModeTower, bossSmart, bossMaxLoss, towerTo}) v.setEnabled(!bossRunning);
         for (View v : towerEl) if (v != null) v.setEnabled(!bossRunning);
+        if (bossModeWorld != null) bossModeWorld.setEnabled(!bossRunning);
     }
 
     // ---------- Đội hình xuất trận + rule AUTO từng đơn vị (realm/rules_api.py) ----------

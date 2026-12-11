@@ -111,7 +111,7 @@ final class GameOverlay {
     private final WindowManager wm;
     private final WindowManager.LayoutParams lp;
     private final LinearLayout root, body;
-    private final TextView bubble, title, info, log, autoBtn, bossBtn, legendBtn, towerBtn;
+    private final TextView bubble, title, info, log, autoBtn, bossBtn, legendBtn, towerBtn, worldBtn;
     private boolean expanded = true, autoOn, bossRunning, polling;
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -204,10 +204,13 @@ final class GameOverlay {
         legendBtn.setOnClickListener(v -> boss("legend"));
         towerBtn = small(c, "🗼 Tháp");
         towerBtn.setOnClickListener(v -> boss("tower"));
+        worldBtn = small(c, "🌍 Boss TG");
+        worldBtn.setOnClickListener(v -> boss("world"));
         btns.addView(autoBtn);
         btns.addView(bossBtn);
         btns.addView(legendBtn);
         btns.addView(towerBtn);
+        btns.addView(worldBtn);
         body.addView(btns);
         log = Ui.text(c, "", 10, Ui.DIM);
         log.setPadding(0, p / 2, 0, 0);
@@ -291,7 +294,9 @@ final class GameOverlay {
         try {
             o.put("mode", mode).put("smart", sp.getBoolean("boss_smart", true))
                     .put("max_losses", sp.getString("boss_max_loss", "3"))
-                    .put("element", sp.getInt("tower_el", 0)).put("to_floor", sp.getString("tower_to", "100"));
+                    .put("element", sp.getInt("tower_el", 0)).put("to_floor", sp.getString("tower_to", "100"))
+                    .put("pet", sp.getInt("wb_pet", 0));
+            try { o.put("wb_rules", new JSONObject(sp.getString("wb_rules", "{}"))); } catch (Exception ignored) {}
         } catch (Exception ignored) {}
         Py.call(x -> {
             if (!x.optBoolean("ok")) info.setText("❌ " + x.optString("error"));
@@ -340,6 +345,7 @@ final class GameOverlay {
         bossBtn.setBackground(Ui.round(ctx, bossRunning ? Ui.BAD : Ui.FIELD, 12));
         legendBtn.setVisibility(bossRunning ? View.GONE : View.VISIBLE);
         towerBtn.setVisibility(bossRunning ? View.GONE : View.VISIBLE);
+        worldBtn.setVisibility(bossRunning ? View.GONE : View.VISIBLE);
         if (bs != null && (bossRunning || bs.optInt("fights") > 0)) {
             sb.append("\n").append(bs.optString("title")).append(": ").append(bs.optString("state"))
                     .append("\n").append(bs.optInt("fights")).append(" trận · thắng ").append(bs.optInt("wins"))

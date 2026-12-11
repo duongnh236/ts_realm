@@ -70,7 +70,7 @@ def boss_start(tab, user, pw, opts_json="{}"):
     except ValueError:
         o = {}
     mode = str(o.get("mode"))
-    mode = mode if mode in ("legend", "tower") else "boss"
+    mode = mode if mode in ("legend", "tower", "world") else "boss"
     try:
         max_losses = max(0, int(str(o.get("max_losses", 3)).strip() or 0))
     except ValueError:
@@ -78,7 +78,7 @@ def boss_start(tab, user, pw, opts_json="{}"):
     smart = o.get("smart", True) is not False
     r = _Run()
     r.running = True
-    r.st = {"mode": mode, "title": "Tháp Luân Hồi" if mode == "tower" else B.MODES[mode]["name"],
+    r.st = {"mode": mode, "title": {"tower": "Tháp Luân Hồi", "world": "Boss thế giới"}.get(mode) or B.MODES[mode]["name"],
             "state": "Đang kết nối", "fights": 0, "wins": 0,
             "losses": 0, "max_losses": max_losses, "stages": {}, "items": []}
     _RUNS[tab] = r
@@ -88,13 +88,17 @@ def boss_start(tab, user, pw, opts_json="{}"):
             c = sess.alive(tab)
             if c is None:
                 c = sess.connect(tab, user, pw, log=r.add)
-            if mode != "tower":
+            if mode not in ("tower", "world"):
                 r.add("%s %s · %s · thua tối đa %s" % (B.MODES[mode]["icon"], B.MODES[mode]["name"],
                                                       "AUTO thông minh" if smart else "đánh thường",
                                                       max_losses or "∞"))
             if getattr(c, "vpn", False):            # game thật: nút thoát / nhận quà trên bảng cũ của game không
                 from . import vpn_tap                # được kéo nhân vật ra khỏi ải bot đang đánh
-                if mode == "tower":                  # game tự leo tầng sau / mở lại tháp: để bot làm, khỏi đánh 2 lần
+                if mode == "world":
+                    vpn_tap.block([0x2002, 0x1401, 0x0202])
+                    r.add("📡 Game thật: trong lúc bot đánh Boss thế giới, bấm NPC và chat của game bị chặn (để không "
+                          "vào trận 2 lần) — đi lại bình thường")
+                elif mode == "tower":                  # game tự leo tầng sau / mở lại tháp: để bot làm, khỏi đánh 2 lần
                     vpn_tap.block([0x3001, 0x0202, 0x2002, 0x1401])
                     r.add("📡 Game thật: trong lúc bot leo tháp, lệnh leo / mở tháp và chat của game bị chặn "
                           "(để không vào trận 2 lần) — dừng bot là chat lại bình thường")
@@ -103,7 +107,20 @@ def boss_start(tab, user, pw, opts_json="{}"):
                     r.add("📡 Game thật: chặn lệnh rời phó bản của game trong lúc bot đánh — bảng kết quả trong game "
                           "cứ đóng, không cần bấm nhận quà (bot nhận rồi)")
             try:
-                if mode == "tower":
+                if mode == "world":
+                    from . import legend_worldboss as WB
+                    wr = o.get("wb_rules") or {}
+                    if isinstance(wr, str):
+                        try:
+                            wr = json.loads(wr)
+                        except ValueError:
+                            wr = {}
+                    try:
+                        pet = int(o.get("pet") or 0)
+                    except ValueError:
+                        pet = 0
+                    WB.run(c, pet=pet, rules=wr, smart=smart, log=r.add, should_stop=r.stop.is_set, state=r.st)
+                elif mode == "tower":
                     from . import legend_luanhoi as LH
                     try:
                         el = int(o.get("element") or 0)

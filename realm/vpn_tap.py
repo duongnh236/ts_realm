@@ -269,6 +269,11 @@ class Tap:
             nm = NAMES.get((op, sub), "")
             self._line("%s %02x-%02x %4d%s" % ("🤖" if bot else "⬆" if d == "C" else "⬇", op, sub, len(pkt),
                                                "  " + nm if nm else ""))
+        if d == "C" and not bot and (op, sub) == (0x06, 0x01) and len(pkt) >= 14:
+            try:
+                self.c.pos = struct.unpack_from("<HH", pkt, 10)   # game tự đi: giữ vị trí cho bot (Boss thế giới)
+            except Exception:
+                pass
         if d == "C" and not bot and (op, sub) == (0x32, 0x01):
             self.user_acted = True                 # người chơi / auto của game đã ra lệnh lượt này
         if d == "S" and (op, sub) == (0x34, 0x01):
