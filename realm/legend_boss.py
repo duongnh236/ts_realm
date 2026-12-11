@@ -240,8 +240,13 @@ def run(client, mode="boss", ids=None, max_losses=3, smart=True, log=print, shou
                 else:
                     st["losses"] += 1
                     row["losses"] += 1
+                    if mode == "boss":               # boss đã đánh thua: đánh lại cũng không có quà -> bỏ qua con này
+                        row["skip"] = True
+                        row["note"] = "đã thua — không đánh lại"
                     log("💀 THUA %s (%d lượt, %ds) — thua %d/%s" % (name, r.get("turns", 0), r.get("secs", 0),
                                                                     st["losses"], st["max_losses"] or "∞"))
+                    if mode == "boss":
+                        log("⏭ %s: đã thua — bỏ qua, không đánh lại (đánh lại cũng không có quà)" % name)
                 sleep(1.5)
                 p2 = rn.refresh()
                 if p2:

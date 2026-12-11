@@ -238,50 +238,107 @@ def _pet_head(b, o):
     return 1 <= slot <= 20 and bool(npc_info(nid))
 
 
+def _pet_head_full(b, o):
+    """Như _pet_head + cấp 1..250 và độ dài tên hợp lý (tránh trùng nhầm mã đồ trong khối trang bị)."""
+    if not _pet_head(b, o):
+        return False
+    q = o + 3 + 4 + 1 + 4 + 2 + 12 + 1 + 1 + 1 + 2
+    if not (q < len(b) and b[o + 7] <= 250 and b[q] <= 48 and q + 1 + b[q] + 3 <= len(b)):
+        return False
+    lvs = b[q + 1 + b[q]:q + 1 + b[q] + 3]
+    return 1 <= max(lvs) and max(lvs) <= 20              # cấp 3 skill: con thật luôn có skill cấp >= 1
+
+
+def _pet_rec(b, o):
+    """Phần đầu bản ghi võ tướng tại ``o`` -> (slot, nid, lv, name, lvs, q = đầu khối trang bị)."""
+    slot, nid = struct.unpack_from("<BH", b, o)
+    lv = b[o + 3 + 4]
+    q = o + 3 + 4 + 1 + 4 + 2 + 12 + 1 + 1 + 1 + 2   # exp, lv, hp, sp, 6 chỉ số, chết, trung thành, lớn, điểm
+    ln = b[q]
+    name = bytes(b[q + 1:q + 1 + ln]).decode("utf-8", "replace")
+    q += 1 + ln
+    lvs = list(b[q:q + 3])
+    if len(lvs) < 3:
+        raise IndexError
+    return slot, nid, lv, name, lvs, q + 3
+
+
 def parse_pets(b):
     """S:0f-08 -> [{"slot", "npc", "lv", "name", "skill_lv": [3], "special", "upgrade", "weapon", "weapon_lv", "soul"}]
-    (Role.FollowNpcAppear). Khối trang bị đổi độ dài theo số ô có đồ (xem _equip_blocks): thử từng độ dài, chọn cái
-    làm bản ghi sau bắt đầu đúng (hoặc vừa hết gói với con cuối)."""
+    (Role.FollowNpcAppear). Khối trang bị dài thay đổi (ô trống / có đồ / có ngọc: 84 + 42k, 210, cả 252, 273 ở
+    capture 11/12), nên tìm cách cắt sao cho MỌI bản ghi sau đều có đầu hợp lệ và vừa hết gói: thử các độ dài quen
+    trước rồi tới mọi độ dài, quay lui khi bản ghi sau không khớp (tránh nhận nhầm mã đồ trong khối thành võ tướng)."""
     if not b:
         return []
     n = b[0]
-    o = 1
-    out = []
-    for k in range(n):
+    memo = {}
+
+    def lens(q):
+        seen = set()
+        for L in _equip_blocks():
+            seen.add(L)
+            yield L
+        for L in range(14 * EQUIPS, len(b) - q - 9 + 1):
+            if L not in seen:
+                yield L
+
+    def chain(o, k):
+        """Cắt bản ghi thứ k.. từ ``o`` -> list hoặc None."""
+        if k == n:
+            return [] if o == len(b) else None
+        key = (o, k)
+        if key in memo:
+            return memo[key]
+        memo[key] = None
+        if not (_pet_head_full(b, o) if k else _pet_head(b, o)):
+            return None
         try:
-            slot, nid = struct.unpack_from("<BH", b, o)
-            lv = b[o + 3 + 4]
-            q = o + 3 + 4 + 1 + 4 + 2 + 12 + 1 + 1 + 1 + 2   # exp, lv, hp, sp, 6 chỉ số, chết, trung thành, lớn, điểm
-            ln = b[q]
-            name = bytes(b[q + 1:q + 1 + ln]).decode("utf-8", "replace")
-            q += 1 + ln
-            lvs = list(b[q:q + 3])
-            q += 3
-            blk_len = None
-            for L in _equip_blocks():
-                end = q + L + 9
-                if end > len(b):
-                    continue
-                if (k == n - 1 and end == len(b)) or (k < n - 1 and _pet_head(b, end)):
-                    blk_len = L
-                    break
-            if blk_len is None:
-                blk_len = next((L for L in _equip_blocks() if q + L + 9 <= len(b)), None)
-                if blk_len is None:
-                    raise IndexError
-            blk = bytes(b[q:q + blk_len])
+            slot, nid, lv, name, lvs, q = _pet_rec(b, o)
+        except (struct.error, IndexError):
+            return None
+        for L in lens(q):
+            end = q + L + 9
+            if end > len(b):
+                continue
+            if k < n - 1 and not _pet_head_full(b, end):
+                continue
+            if k == n - 1 and end != len(b):
+                continue
+            rest = chain(end, k + 1)
+            if rest is None:
+                continue
+            blk = bytes(b[q:q + L])
             weapon, wlv = _find_weapon(blk)
-            q += blk_len
-            _sub, special = b[q], b[q + 1]
-            soul = struct.unpack_from("<I", b, q + 2)[0]
-            up = b[q + 8]
-            o = q + 9
-            if len(lvs) < 3:
-                raise IndexError
+            t = q + L
+            rec = {"slot": slot, "npc": nid, "lv": lv, "name": name, "skill_lv": lvs, "special": bool(b[t + 1]),
+                   "upgrade": b[t + 8], "weapon": weapon, "weapon_lv": wlv,
+                   "soul": struct.unpack_from("<I", b, t + 2)[0]}
+            memo[key] = [rec] + rest
+            return memo[key]
+        return None
+
+    full = chain(1, 0)
+    if full is not None:
+        return full
+    # không cắt khớp hết (gói lạ): lấy dần từng con như trước, dừng ở con đầu tiên không chắc
+    out, o = [], 1
+    for k in range(n):
+        if not _pet_head(b, o):
+            break
+        try:
+            slot, nid, lv, name, lvs, q = _pet_rec(b, o)
         except (struct.error, IndexError):
             break
-        out.append({"slot": slot, "npc": nid, "lv": lv, "name": name, "skill_lv": lvs, "special": bool(special),
-                    "upgrade": up, "weapon": weapon, "weapon_lv": wlv, "soul": soul})
+        L = next((L for L in _equip_blocks() if q + L + 9 <= len(b) and
+                  (k == n - 1 or _pet_head_full(b, q + L + 9))), None)
+        if L is None:
+            break
+        weapon, wlv = _find_weapon(bytes(b[q:q + L]))
+        t = q + L
+        out.append({"slot": slot, "npc": nid, "lv": lv, "name": name, "skill_lv": lvs, "special": bool(b[t + 1]),
+                    "upgrade": b[t + 8], "weapon": weapon, "weapon_lv": wlv,
+                    "soul": struct.unpack_from("<I", b, t + 2)[0]})
+        o = t + 9
     return out
 
 
