@@ -189,7 +189,7 @@ class AccountPanel extends LinearLayout {
         if (lgOut != null) lgOut.setVisibility(GONE);
         if (lgSkip != null) lgSkip.setVisibility(GONE);
         for (int i = 0; i < secChips.length; i++)
-            if (i != SEC_LOHK && i != SEC_SOUL && i != SEC_RULE && i != SEC_BOSS) secChips[i].setVisibility(GONE);
+            if (!legendOnly(i)) secChips[i].setVisibility(GONE);    // đủ mục TS Legend: Lật ô, Hồn, PB, 2K, Boss · Ải · Tháp, Rule
         setLegendIn(true);
         showSection(SEC_LOHK);
     }
@@ -1291,7 +1291,10 @@ class AccountPanel extends LinearLayout {
     }
 
     // ---------- Boss + Ải truyền thuyết TS Legend (realm/boss_api.py, dùng chung kết nối TS Legend) ----------
-    private android.widget.RadioButton bossModeBoss, bossModeLegend;
+    private android.widget.RadioButton bossModeBoss, bossModeLegend, bossModeTower;
+    private final android.widget.RadioButton[] towerEl = new android.widget.RadioButton[5];
+    private LinearLayout towerBox;
+    private EditText towerTo;
     private CheckBox bossSmart;
     private EditText bossMaxLoss;
     private Button bossGo, bossStop;
@@ -1303,7 +1306,7 @@ class AccountPanel extends LinearLayout {
     private final java.util.ArrayDeque<String> bossLines = new java.util.ArrayDeque<>();
 
     private void buildBoss(Context c, LinearLayout sec) {
-        LinearLayout card = Ui.card(c, "👹 Boss · 🏯 Ải truyền thuyết · TS Legend");
+        LinearLayout card = Ui.card(c, "👹 Boss · 🏯 Ải truyền thuyết · 🗼 Tháp Luân Hồi");
         card.addView(Ui.text(c, "Mở bảng như trong game, đánh lần lượt từng Boss (6 con) hoặc từng Ải (5 ải) còn lượt hôm nay. "
                 + "Thắng thì xong mã đó, thua không mất lượt nên vòng sau đánh lại. Thua đủ số lần cài bên dưới thì dừng. "
                 + "Dùng chung kết nối với Lật ô / Hồn / Phó bản / 2K (chạy cái này thì các mục đó phải dừng).", 12, Ui.DIM));
@@ -1311,8 +1314,31 @@ class AccountPanel extends LinearLayout {
         android.widget.RadioGroup mg = new android.widget.RadioGroup(c);
         bossModeBoss = radio(c, mg, "👹 Đánh Boss (Boss 1 → 6)");
         bossModeLegend = radio(c, mg, "🏯 Ải truyền thuyết (Ải 1 → 5)");
-        ("legend".equals(prefs.getString("boss_mode", "boss")) ? bossModeLegend : bossModeBoss).setChecked(true);
+        bossModeTower = radio(c, mg, "🗼 Tháp Luân Hồi (leo tầng tiếp theo → 100)");
+        String bm = prefs.getString("boss_mode", "boss");
+        ("legend".equals(bm) ? bossModeLegend : "tower".equals(bm) ? bossModeTower : bossModeBoss).setChecked(true);
         card.addView(mg);
+        // Tháp Luân Hồi: hệ quái + leo tới tầng
+        towerBox = new LinearLayout(c);
+        towerBox.setOrientation(LinearLayout.VERTICAL);
+        towerBox.addView(label(c, "🗼 Hệ quái trong tháp (tự chọn = hệ \"đánh yếu\" hôm nay theo NPC)"));
+        android.widget.RadioGroup eg = new android.widget.RadioGroup(c);
+        eg.setOrientation(android.widget.RadioGroup.HORIZONTAL);
+        String[] en = {"Tự chọn", "Thổ", "Thủy", "Hỏa", "Phong"};
+        int elSel = prefs.getInt("tower_el", 0);
+        for (int i = 0; i < en.length; i++) {
+            towerEl[i] = radio(c, eg, en[i]);
+            if (i == elSel) towerEl[i].setChecked(true);
+        }
+        towerBox.addView(eg);
+        towerTo = Ui.number(c, "100", prefs.getString("tower_to", "100"));
+        LinearLayout tr = Ui.row(c);
+        tr.addView(label(c, "Leo tới tầng (tối đa 100)"), new LinearLayout.LayoutParams(0, -2, 1f));
+        tr.addView(towerTo, new LinearLayout.LayoutParams(Ui.dp(c, 72), -2));
+        towerBox.addView(tr);
+        card.addView(towerBox);
+        towerBox.setVisibility(bossModeTower.isChecked() ? VISIBLE : GONE);
+        mg.setOnCheckedChangeListener((g, id) -> towerBox.setVisibility(bossModeTower.isChecked() ? VISIBLE : GONE));
         bossSmart = Ui.check(c, "🧠 AUTO thông minh (skill vũ khí / hồn, khống chế, hồi máu, hồi sinh…; tắt thì đánh thường)",
                 prefs.getBoolean("boss_smart", true));
         card.addView(bossSmart);
@@ -1403,12 +1429,16 @@ class AccountPanel extends LinearLayout {
         if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
         if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
-        String mode = bossModeLegend.isChecked() ? "legend" : "boss";
+        String mode = bossModeLegend.isChecked() ? "legend" : bossModeTower.isChecked() ? "tower" : "boss";
+        int el = 0;
+        for (int i = 0; i < towerEl.length; i++) if (towerEl[i].isChecked()) el = i;
         prefs.edit().putString("boss_mode", mode).putBoolean("boss_smart", bossSmart.isChecked())
-                .putString("boss_max_loss", bossMaxLoss.getText().toString().trim()).apply();
+                .putString("boss_max_loss", bossMaxLoss.getText().toString().trim())
+                .putInt("tower_el", el).putString("tower_to", towerTo.getText().toString().trim()).apply();
         JSONObject o = new JSONObject();
         try {
-            o.put("mode", mode).put("smart", bossSmart.isChecked()).put("max_losses", bossMaxLoss.getText().toString().trim());
+            o.put("mode", mode).put("smart", bossSmart.isChecked()).put("max_losses", bossMaxLoss.getText().toString().trim())
+                    .put("element", el).put("to_floor", towerTo.getText().toString().trim());
         } catch (Exception ignored) {}
         pushRules();
         bossLines.clear();
@@ -1461,14 +1491,18 @@ class AccountPanel extends LinearLayout {
             return;
         }
         boolean legendMode = "legend".equals(b.optString("mode"));
-        String icon = legendMode ? "🏯 " : "👹 ";
+        boolean towerMode = "tower".equals(b.optString("mode"));
+        String icon = towerMode ? "🗼 " : legendMode ? "🏯 " : "👹 ";
         JSONArray stages = b.optJSONArray("stages");
         int total = stages == null ? 0 : stages.length(), cleared = 0;
         if (stages != null) for (int i = 0; i < stages.length(); i++) {
             JSONObject s = stages.optJSONObject(i);
             if (s != null && s.optInt("done") >= s.optInt("max", 1)) cleared++;
         }
-        bossTitle.setText(icon + b.optString("title") + "  " + cleared + "/" + total);
+        if (towerMode) {
+            int fl = b.optInt("floor");
+            bossTitle.setText(icon + b.optString("title") + (fl > 0 ? "  · tầng " + fl + "/100" : ""));
+        } else bossTitle.setText(icon + b.optString("title") + "  " + cleared + "/" + total);
         bossBar.setMax(Math.max(1, total));
         bossBar.setProgress(cleared);
         int ml = b.optInt("max_losses");
@@ -1481,7 +1515,7 @@ class AccountPanel extends LinearLayout {
                 || state.startsWith("Lỗi") || state.contains("mất kết nối") ? Ui.BAD : Ui.TEXT);
         // từng mã: tên + chip trạng thái
         bossStages.removeAllViews();
-        if (stages != null) for (int i = 0; i < stages.length(); i++) {
+        if (stages != null) for (int i = towerMode ? Math.max(0, stages.length() - 8) : 0; i < stages.length(); i++) {
             JSONObject s = stages.optJSONObject(i);
             if (s == null) continue;
             LinearLayout row = Ui.row(c);
@@ -1538,7 +1572,8 @@ class AccountPanel extends LinearLayout {
         bossGo.setAlpha(bossRunning ? 0.4f : 1f);
         bossStop.setEnabled(bossRunning);
         bossStop.setAlpha(bossRunning ? 1f : 0.4f);
-        for (View v : new View[]{bossModeBoss, bossModeLegend, bossSmart, bossMaxLoss}) v.setEnabled(!bossRunning);
+        for (View v : new View[]{bossModeBoss, bossModeLegend, bossModeTower, bossSmart, bossMaxLoss, towerTo}) v.setEnabled(!bossRunning);
+        for (View v : towerEl) if (v != null) v.setEnabled(!bossRunning);
     }
 
     // ---------- Đội hình xuất trận + rule AUTO từng đơn vị (realm/rules_api.py) ----------

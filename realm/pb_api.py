@@ -89,8 +89,10 @@ def pb_start(tab, user, pw, opts_json="{}"):
                 "mua thêm lượt tới khi hết lượt mua" if buy else "không mua thêm lượt",
                 max_gold or "∞", (", mua tối đa %d lượt/PB" % max_buys) if max_buys else "")
                   + (" · AUTO thông minh" if smart else " · đánh thường"))
-            P.run(c, ids=ids, mode=mode, buy=buy, max_gold=max_gold, max_buys=max_buys, log=r.add,
-                  should_stop=r.stop.is_set, state=r.st, smart=smart)
+            from .vpn_tap import guard
+            with guard(c, [0x0D04], r.add, "chặn lệnh rời phó bản của game trong lúc bot chạy (bảng kết quả cứ đóng)"):
+                P.run(c, ids=ids, mode=mode, buy=buy, max_gold=max_gold, max_buys=max_buys, log=r.add,
+                      should_stop=r.stop.is_set, state=r.st, smart=smart)
         except Exception as e:
             r.error = str(e)
             r.add("Lỗi: %s" % e)

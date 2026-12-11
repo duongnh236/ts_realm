@@ -31,11 +31,87 @@ final class GameOverlay {
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static GameOverlay inst;
 
+    // ---- 📋 Bảng đầy đủ nổi trên game: mượn nguyên màn VPN (VpnPanel) của app, đặt vào 1 cửa sổ overlay, để khỏi
+    // mở app bot (mở app = game bị đưa xuống nền, Unity dừng -> game đứng). Cửa sổ này nhận phím (gõ số được), game
+    // vẫn chạy phía dưới; chạm ra ngoài bảng là chạm vào game.
+    private static View panel;                       // MainActivity đăng ký (VpnPanel)
+    private static android.view.ViewGroup home;
+    private static android.view.ViewGroup.LayoutParams homeLp;
+    private static int homeIdx;
+    private static LinearLayout big;
+
+    static void setPanel(View v) {
+        panel = v;
+    }
+
+    static boolean panelOut() {
+        return big != null;
+    }
+
+    /** Trả bảng về app (MainActivity.onResume gọi). */
+    static void returnPanel() {
+        if (big == null) return;
+        LinearLayout b = big;
+        big = null;
+        try { ((WindowManager) b.getContext().getSystemService(Context.WINDOW_SERVICE)).removeView(b); } catch (Exception ignored) {}
+        b.removeAllViews();
+        if (panel != null && panel.getParent() instanceof android.view.ViewGroup)
+            ((android.view.ViewGroup) panel.getParent()).removeView(panel);
+        if (panel != null && home != null) {
+            try { home.addView(panel, Math.min(homeIdx, home.getChildCount()), homeLp); } catch (Exception ignored) {}
+        }
+    }
+
+    private void showPanel() {
+        if (big != null) { returnPanel(); return; }
+        if (panel == null || !(panel.getParent() instanceof android.view.ViewGroup)) {
+            info.setText("Mở app bot 1 lần (chế độ 📡) rồi mới mở được bảng đầy đủ");
+            return;
+        }
+        home = (android.view.ViewGroup) panel.getParent();
+        homeIdx = home.indexOfChild(panel);
+        homeLp = panel.getLayoutParams();
+        home.removeView(panel);
+        Context c = ctx;
+        LinearLayout b = new LinearLayout(c);
+        b.setOrientation(LinearLayout.VERTICAL);
+        b.setBackground(Ui.round(c, 0xF2151719, 14));
+        LinearLayout bar = Ui.row(c);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(Ui.dp(c, 10), Ui.dp(c, 6), Ui.dp(c, 6), Ui.dp(c, 6));
+        TextView t = Ui.text(c, "📋 Bot · Game thật (game vẫn chạy phía dưới)", 13, Ui.DIM);
+        bar.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView x = small(c, "✕ Thu bảng");
+        x.setOnClickListener(v -> returnPanel());
+        bar.addView(x);
+        b.addView(bar);
+        b.addView(panel, new LinearLayout.LayoutParams(-1, 0, 1f));
+        android.util.DisplayMetrics m = c.getResources().getDisplayMetrics();
+        boolean land = m.widthPixels > m.heightPixels;
+        int type = Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : WindowManager.LayoutParams.TYPE_PHONE;
+        WindowManager.LayoutParams l = new WindowManager.LayoutParams(
+                land ? (int) (m.widthPixels * 0.55f) : (int) (m.widthPixels * 0.96f),
+                land ? (int) (m.heightPixels * 0.92f) : (int) (m.heightPixels * 0.70f), type,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT);
+        l.gravity = Gravity.TOP | (land ? Gravity.END : Gravity.CENTER_HORIZONTAL);
+        l.y = Ui.dp(c, 8);
+        l.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
+        try {
+            wm.addView(b, l);
+            big = b;
+        } catch (Exception e) {
+            b.removeAllViews();
+            home.addView(panel, homeIdx, homeLp);
+            info.setText("Không mở được bảng nổi: " + e.getMessage());
+        }
+    }
+
     private final Context ctx;
     private final WindowManager wm;
     private final WindowManager.LayoutParams lp;
     private final LinearLayout root, body;
-    private final TextView bubble, title, info, log, autoBtn, bossBtn, legendBtn;
+    private final TextView bubble, title, info, log, autoBtn, bossBtn, legendBtn, towerBtn;
     private boolean expanded = true, autoOn, bossRunning, polling;
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -75,6 +151,7 @@ final class GameOverlay {
     }
 
     static void hide() {
+        returnPanel();
         GameOverlay o = inst;
         inst = null;
         if (o == null) return;
@@ -101,6 +178,9 @@ final class GameOverlay {
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setPadding(p, 0, p, 0);
         head.addView(title, new LinearLayout.LayoutParams(Ui.dp(c, 150), -2));
+        TextView full = small(c, "📋");
+        full.setOnClickListener(v -> showPanel());
+        head.addView(full);
         TextView app = small(c, "📱");
         app.setOnClickListener(v -> openApp());
         head.addView(app);
@@ -122,9 +202,12 @@ final class GameOverlay {
         bossBtn.setOnClickListener(v -> boss("boss"));
         legendBtn = small(c, "🏯 Ải");
         legendBtn.setOnClickListener(v -> boss("legend"));
+        towerBtn = small(c, "🗼 Tháp");
+        towerBtn.setOnClickListener(v -> boss("tower"));
         btns.addView(autoBtn);
         btns.addView(bossBtn);
         btns.addView(legendBtn);
+        btns.addView(towerBtn);
         body.addView(btns);
         log = Ui.text(c, "", 10, Ui.DIM);
         log.setPadding(0, p / 2, 0, 0);
@@ -207,7 +290,8 @@ final class GameOverlay {
         JSONObject o = new JSONObject();
         try {
             o.put("mode", mode).put("smart", sp.getBoolean("boss_smart", true))
-                    .put("max_losses", sp.getString("boss_max_loss", "3"));
+                    .put("max_losses", sp.getString("boss_max_loss", "3"))
+                    .put("element", sp.getInt("tower_el", 0)).put("to_floor", sp.getString("tower_to", "100"));
         } catch (Exception ignored) {}
         Py.call(x -> {
             if (!x.optBoolean("ok")) info.setText("❌ " + x.optString("error"));
@@ -255,6 +339,7 @@ final class GameOverlay {
         bossBtn.setText(bossRunning ? "■ Dừng" : "👹 Boss");
         bossBtn.setBackground(Ui.round(ctx, bossRunning ? Ui.BAD : Ui.FIELD, 12));
         legendBtn.setVisibility(bossRunning ? View.GONE : View.VISIBLE);
+        towerBtn.setVisibility(bossRunning ? View.GONE : View.VISIBLE);
         if (bs != null && (bossRunning || bs.optInt("fights") > 0)) {
             sb.append("\n").append(bs.optString("title")).append(": ").append(bs.optString("state"))
                     .append("\n").append(bs.optInt("fights")).append(" trận · thắng ").append(bs.optInt("wins"))

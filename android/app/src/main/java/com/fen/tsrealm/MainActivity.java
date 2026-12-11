@@ -161,7 +161,9 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
                 AccountPanel tools = new AccountPanel(this, "VPN", servers, this, true);   // tab "VPN" = kết nối của game
                 tools.asVpn();
                 vpnPanel = new VpnPanel(this, tools);
+                GameOverlay.setPanel(vpnPanel);
             }
+            GameOverlay.returnPanel();
             if (vpnPanel.getParent() == null) content.addView(vpnPanel, new FrameLayout.LayoutParams(-1, -1));
             ui.removeCallbacks(ticker);
             ui.post(ticker);
@@ -181,6 +183,7 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
             return;
         }
         ui.removeCallbacks(ticker);
+        GameOverlay.returnPanel();
         if (vpnPanel != null) content.removeView(vpnPanel);   // VPN (nếu đang bật) vẫn chạy nền tới khi bấm Tắt
         vpnMode = false;
         for (AccountPanel p : panels.values()) content.removeView(p);
@@ -316,6 +319,7 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
     protected void onResume() {
         super.onResume();
         applyAppWindow();
+        GameOverlay.returnPanel();                     // mở lại app: bảng VPN đang nổi trên game thì về lại app
     }
 
     // ---------- tab ----------

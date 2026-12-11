@@ -557,6 +557,12 @@ class LegendClient:
                     legend_rules.track(self, pkt)
                 except Exception:
                     pass
+            if pkt[6] == 0x55 and pkt[7] in (0x01, 0x02):    # bộ đếm (tầng Tháp Luân Hồi đã qua...)
+                try:
+                    from . import legend_luanhoi
+                    legend_luanhoi.track(self, pkt)
+                except Exception:
+                    pass
             if (pkt[6], pkt[7]) in KEEP_LAST and len(pkt) >= 9:   # gói lúc đăng nhập mà tính năng vào sau cần
                 self.last_pkts[(pkt[6], pkt[7])] = bytes(pkt)
             bd = parse_bag_del(pkt)

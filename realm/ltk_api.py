@@ -169,7 +169,10 @@ def ltk_start(leader_tab, user="", pw="", member_tabs_json="[]", opts_json="{}")
                 "cất võ tướng vào xe ngựa" if opts.get("pet_mode") == "cart" else "dùng võ tướng",
                 (" · tab bot: " + ", ".join(b._label for b in bots)) if bots else "",
                 (" · người ngoài: " + ", ".join(names)) if names else ""))
-            done, why = LT.run_leader(t, lead.stop, lead.st, lead.go, opts, bots=bots, say=lead.add)
+            from .vpn_tap import guard
+            with guard(c, [0x0D04], lead.add, "chặn lệnh rời phó bản của game trong lúc bot chạy 2K — đừng tự đi "
+                                              "lại trong game, nhân vật do bot dẫn"):
+                done, why = LT.run_leader(t, lead.stop, lead.st, lead.go, opts, bots=bots, say=lead.add)
             lead.add("Kết thúc: %s" % ("xong 2K" if done else why))
         except Exception as e:
             lead.error = str(e)

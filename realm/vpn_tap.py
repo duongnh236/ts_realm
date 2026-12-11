@@ -404,6 +404,26 @@ def block(codes):
         pass
 
 
+class guard:
+    """with guard(c, [mã...], say): khi ``c`` là kết nối game thật (VPN) thì chặn các gói game đó trong lúc bot chạy."""
+
+    def __init__(self, c, codes, say=None, why=""):
+        self.on = bool(getattr(c, "vpn", False))
+        self.codes, self.say, self.why = codes, say, why
+
+    def __enter__(self):
+        if self.on:
+            block(self.codes)
+            if self.say and self.why:
+                self.say("📡 Game thật: " + self.why)
+        return self
+
+    def __exit__(self, *a):
+        if self.on:
+            block([])
+        return False
+
+
 def _boss_busy():
     try:
         from . import boss_api
