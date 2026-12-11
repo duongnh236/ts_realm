@@ -1291,7 +1291,9 @@ class AccountPanel extends LinearLayout {
     }
 
     // ---------- Boss + Ải truyền thuyết TS Legend (realm/boss_api.py, dùng chung kết nối TS Legend) ----------
-    private android.widget.RadioButton bossModeBoss, bossModeLegend, bossModeTower;
+    private android.widget.RadioButton bossModeBoss, bossModeLegend, bossModeTower, bossModeWorld;
+    private LinearLayout wbBox, wbBody;
+    private String wbUnit = "nv";                        // đang xem skill của: "nv" | mã võ tướng
     private final android.widget.RadioButton[] towerEl = new android.widget.RadioButton[5];
     private LinearLayout towerBox;
     private EditText towerTo;
@@ -1315,8 +1317,10 @@ class AccountPanel extends LinearLayout {
         bossModeBoss = radio(c, mg, "👹 Đánh Boss (Boss 1 → 6)");
         bossModeLegend = radio(c, mg, "🏯 Ải truyền thuyết (Ải 1 → 5)");
         bossModeTower = radio(c, mg, "🗼 Tháp Luân Hồi (leo tầng tiếp theo → 100)");
+        bossModeWorld = radio(c, mg, "🌍 Boss thế giới (1 tướng + skill riêng)");
         String bm = prefs.getString("boss_mode", "boss");
-        ("legend".equals(bm) ? bossModeLegend : "tower".equals(bm) ? bossModeTower : bossModeBoss).setChecked(true);
+        ("legend".equals(bm) ? bossModeLegend : "tower".equals(bm) ? bossModeTower : "world".equals(bm) ? bossModeWorld
+                : bossModeBoss).setChecked(true);
         card.addView(mg);
         // Tháp Luân Hồi: hệ quái + leo tới tầng
         towerBox = new LinearLayout(c);
@@ -1338,7 +1342,20 @@ class AccountPanel extends LinearLayout {
         towerBox.addView(tr);
         card.addView(towerBox);
         towerBox.setVisibility(bossModeTower.isChecked() ? VISIBLE : GONE);
-        mg.setOnCheckedChangeListener((g, id) -> towerBox.setVisibility(bossModeTower.isChecked() ? VISIBLE : GONE));
+        // Boss thế giới: chọn 1 tướng + skill nhân vật / tướng (gọn: 1 ô thả xuống + chip)
+        wbBox = new LinearLayout(c);
+        wbBox.setOrientation(LinearLayout.VERTICAL);
+        wbBody = new LinearLayout(c);
+        wbBody.setOrientation(LinearLayout.VERTICAL);
+        wbBox.addView(wbBody);
+        card.addView(wbBox);
+        wbBox.setVisibility(bossModeWorld.isChecked() ? VISIBLE : GONE);
+        renderWb();
+        mg.setOnCheckedChangeListener((g, id) -> {
+            towerBox.setVisibility(bossModeTower.isChecked() ? VISIBLE : GONE);
+            wbBox.setVisibility(bossModeWorld.isChecked() ? VISIBLE : GONE);
+            if (bossModeWorld.isChecked() && ruleRoster == null) pollRule();
+        });
         bossSmart = Ui.check(c, "🧠 AUTO thông minh (skill vũ khí / hồn, khống chế, hồi máu, hồi sinh…; tắt thì đánh thường)",
                 prefs.getBoolean("boss_smart", true));
         card.addView(bossSmart);
@@ -1429,6 +1446,11 @@ class AccountPanel extends LinearLayout {
         if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
         if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
+        if (bossModeWorld.isChecked()) {
+            prefs.edit().putString("boss_mode", "world").apply();
+            toast("🌍 Boss thế giới: chưa có file ghi trận — bật 📡 VPN rồi đánh tay 1 trận để bot học cách vào boss");
+            return;
+        }
         String mode = bossModeLegend.isChecked() ? "legend" : bossModeTower.isChecked() ? "tower" : "boss";
         int el = 0;
         for (int i = 0; i < towerEl.length; i++) if (towerEl[i].isChecked()) el = i;
@@ -1710,6 +1732,7 @@ class AccountPanel extends LinearLayout {
                     + "Bấm ô rule để đổi, chip skill (rule 🎯) để chọn / bỏ, giữ lâu chip xem hiệu ứng.");
             if (!rulesPushed) { rulesPushed = true; pushRules(); }   // app mở lại: Python chưa có rule đã lưu
             ruleRoster = x;
+            renderWb();
             String sel0 = ruleDeploySel.toString();
             if (!ruleDeploying && System.currentTimeMillis() - ruleTouchedAt > 4000) {   // lấy theo game
                 ruleDeploySel.clear();
@@ -1984,6 +2007,144 @@ class AccountPanel extends LinearLayout {
         box.addView(hw);
         if ("support".equals(mode)) box.addView(hpRow(c, rule));
         return box;
+    }
+
+    // ---------- 🌍 Boss thế giới: tướng + skill ----------
+    private JSONObject wbRules() {
+        try { return new JSONObject(prefs.getString("wb_rules", "{}")); } catch (Exception e) { return new JSONObject(); }
+    }
+
+    private void renderWb() {
+        if (wbBody == null) return;
+        Context c = getContext();
+        int gap = Ui.dp(c, 6);
+        wbBody.removeAllViews();
+        LinearLayout hr = Ui.row(c);
+        hr.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        hr.addView(label(c, "🌍 Tướng đánh boss"), new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView rl = ltkChip(c, "⟳ Tải", Ui.ACCENT);
+        rl.setOnClickListener(v -> pollRule());
+        hr.addView(rl);
+        wbBody.addView(hr);
+        JSONArray pets = ruleRoster == null ? null : ruleRoster.optJSONArray("pets");
+        if (pets == null) {
+            wbBody.addView(Ui.text(c, "Bấm ⟳ Tải để lấy võ tướng đang mang theo (cần đang đăng nhập / bật VPN).", 12, Ui.DIM));
+            return;
+        }
+        final java.util.List<JSONObject> list = new java.util.ArrayList<>();
+        java.util.List<String> names = new java.util.ArrayList<>();
+        names.add("— Không mang tướng —");
+        list.add(null);
+        int cur = prefs.getInt("wb_pet", 0), at = 0;
+        for (int i = 0; i < pets.length(); i++) {
+            JSONObject p = pets.optJSONObject(i);
+            if (p == null) continue;
+            list.add(p);
+            names.add(p.optString("name") + (p.optInt("lv") > 0 ? "  ·  Cấp " + p.optInt("lv") : "")
+                    + (elName(p.optInt("el")).isEmpty() ? "" : "  ·  " + elName(p.optInt("el"))));
+            if (p.optInt("npc") == cur) at = list.size() - 1;
+        }
+        Spinner sp = new Spinner(c);
+        sp.setBackground(Ui.round(c, Ui.FIELD, 8));
+        sp.setPadding(Ui.dp(c, 6), 0, 0, 0);
+        ArrayAdapter<String> ad = new ArrayAdapter<String>(c, android.R.layout.simple_spinner_item, names) {
+            @Override public View getView(int pos, View cv, android.view.ViewGroup parent) {
+                TextView t = (TextView) super.getView(pos, cv, parent);
+                t.setTextColor(Ui.TEXT);
+                t.setTextSize(14);
+                return t;
+            }
+        };
+        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        sp.setAdapter(ad);
+        sp.setSelection(at);
+        final int at0 = at;
+        sp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int pos, long id) {
+                if (pos == at0) return;
+                JSONObject p = list.get(pos);
+                prefs.edit().putInt("wb_pet", p == null ? 0 : p.optInt("npc")).apply();
+                if (!"nv".equals(wbUnit)) wbUnit = p == null ? "nv" : String.valueOf(p.optInt("npc"));
+                post(() -> renderWb());
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+        });
+        wbBody.addView(sp, new LinearLayout.LayoutParams(-1, Ui.dp(c, 40)));
+        // chọn đơn vị để xem skill: Nhân vật | tướng đã chọn
+        final JSONObject pet = list.get(at);
+        if (pet == null) wbUnit = "nv";
+        else if (!"nv".equals(wbUnit)) wbUnit = String.valueOf(pet.optInt("npc"));
+        Flow seg = new Flow(c, gap);
+        seg.setPadding(0, gap * 2, 0, gap);
+        String[][] units = pet == null ? new String[][]{{"nv", "👤 Nhân vật"}}
+                : new String[][]{{"nv", "👤 Nhân vật"}, {String.valueOf(pet.optInt("npc")), "🐉 " + pet.optString("name")}};
+        for (String[] uo : units) {
+            boolean sel = uo[0].equals(wbUnit);
+            TextView ch = Ui.text(c, uo[1], 13, sel ? 0xFFFFFFFF : Ui.ACCENT);
+            ch.setTypeface(sel ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            ch.setPadding(gap * 2, gap, gap * 2, gap);
+            ch.setBackground(Ui.round(c, sel ? Ui.ACCENT : (Ui.ACCENT & 0x00FFFFFF) | 0x22000000, 99));
+            final String uk = uo[0];
+            ch.setOnClickListener(v -> { wbUnit = uk; renderWb(); });
+            seg.addView(ch);
+        }
+        wbBody.addView(seg);
+        JSONObject unit = "nv".equals(wbUnit) ? (ruleRoster == null ? null : ruleRoster.optJSONObject("nv")) : pet;
+        if (unit == null) return;
+        final JSONObject all = wbRules();
+        JSONObject r0 = all.optJSONObject(wbUnit);
+        if (r0 == null) r0 = new JSONObject();
+        final JSONObject rule = r0;
+        boolean pick = "pick".equals(rule.optString("mode"));
+        Flow mf = new Flow(c, gap);
+        for (String[] m : new String[][]{{"smart", "🧠 Tự động (ưu tiên dame boss)"}, {"pick", "🎯 Chọn skill"}}) {
+            boolean sel = m[0].equals(pick ? "pick" : "smart");
+            TextView ch = Ui.text(c, m[1], 12, sel ? 0xFFFFFFFF : 0xFF8FA3BF);
+            ch.setPadding(gap * 2, gap, gap * 2, gap);
+            ch.setBackground(Ui.round(c, sel ? 0xFF4C8DFF : 0x228FA3BF, 99));
+            final String mk = m[0];
+            ch.setOnClickListener(v -> {
+                try {
+                    rule.put("mode", mk);
+                    all.put(wbUnit, rule);
+                } catch (Exception ignored) {}
+                prefs.edit().putString("wb_rules", all.toString()).apply();
+                renderWb();
+            });
+            mf.addView(ch);
+        }
+        wbBody.addView(mf);
+        if (!pick) {
+            wbBody.addView(Ui.text(c, "Bot tự chọn skill dame boss cao nhất (đo dame thật sau vài trận), tránh đánh vào phản đòn / khiên.", 11, Ui.DIM));
+            return;
+        }
+        JSONArray sks = unit.optJSONArray("skills");
+        JSONArray picked = rule.optJSONArray("skills");
+        java.util.List<Integer> order = new java.util.ArrayList<>();
+        if (picked != null) for (int i = 0; i < picked.length(); i++) order.add(picked.optInt(i));
+        Flow fl = new Flow(c, gap);
+        fl.setPadding(0, gap, 0, 0);
+        if (sks != null) for (int i = 0; i < sks.length(); i++) {
+            final JSONObject s = sks.optJSONObject(i);
+            if (s == null) continue;
+            int pos = order.indexOf(s.optInt("id"));
+            String mark = pos < 0 ? null : pos < 9 ? new String(Character.toChars(0x2460 + pos)) : String.valueOf(pos + 1);
+            fl.addView(skillChip(c, s, mark, pos >= 0, pos < 0, v -> {
+                JSONArray nx = new JSONArray();
+                boolean had = false;
+                for (int x : order) { if (x == s.optInt("id")) had = true; else nx.put(x); }
+                if (!had) nx.put(s.optInt("id"));
+                try {
+                    rule.put("skills", nx);
+                    all.put(wbUnit, rule);
+                } catch (Exception ignored) {}
+                prefs.edit().putString("wb_rules", all.toString()).apply();
+                renderWb();
+            }));
+        }
+        wbBody.addView(fl);
+        wbBody.addView(Ui.text(c, order.isEmpty() ? "⚠ Bấm chip để chọn (thứ tự bấm = thứ tự ưu tiên ①②)"
+                : "Mỗi lượt dùng skill đầu tiên đủ SP theo thứ tự ①②; hết SP thì đánh thường.", 11, order.isEmpty() ? Ui.WARN : Ui.DIM));
     }
 
     /** Chip 1 skill: tên + VK / Hồn, vai · SP · hệ số. ``mark`` hiện trước tên (①, ✓). */
