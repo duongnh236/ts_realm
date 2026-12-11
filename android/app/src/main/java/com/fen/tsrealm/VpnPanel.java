@@ -10,6 +10,7 @@ import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -92,6 +93,7 @@ final class VpnPanel extends LinearLayout {
         float_.setOnClickListener(v -> onFloat());
         r2.addView(float_);
         card.addView(r2);
+        buildPkg(c, card);
         card.addView(Ui.text(c, "Đừng chuyển qua lại giữa app bot và game: game bị đưa xuống nền dễ rớt kết nối. "
                 + "Bật 🫧 rồi ở yên trong game — cửa sổ nổi có trận, AUTO, Boss · Ải và log.", 11, Ui.DIM));
         state = Ui.text(c, "", 13, Ui.TEXT);
@@ -231,9 +233,81 @@ final class VpnPanel extends LinearLayout {
         if (float_ != null) float_.setText(GameOverlay.shown() ? "🫧  Tắt bot nổi" : "🫧  Bot nổi trên game");
     }
 
+    // ---------------------------------------------------------------- chọn app game (bản chính thức / bản clone)
+    private EditText pkgField;
+    private Flow pkgChips;
+
+    private void buildPkg(Context c, LinearLayout card) {
+        LinearLayout r = Ui.row(c);
+        r.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        r.setPadding(0, Ui.dp(c, 10), 0, 0);
+        r.addView(Ui.text(c, "🎮 Bundle ID game", 13, Ui.TEXT), new LayoutParams(0, -2, 1f));
+        TextView def = Ui.text(c, "↺ Bản gốc", 12, Ui.ACCENT);
+        def.setPadding(Ui.dp(c, 8), Ui.dp(c, 4), Ui.dp(c, 8), Ui.dp(c, 4));
+        def.setOnClickListener(v -> setPkg(GameVpn.GAME_PKG));
+        r.addView(def);
+        card.addView(r);
+        pkgField = Ui.field(c, GameVpn.GAME_PKG, false);
+        pkgField.setText(GameVpn.pkg(act));
+        pkgField.setSingleLine(true);
+        pkgField.setOnFocusChangeListener((v, f) -> { if (!f) setPkg(pkgField.getText().toString()); });
+        pkgField.setOnEditorActionListener((v, a, e) -> { setPkg(pkgField.getText().toString()); return false; });
+        card.addView(pkgField);
+        pkgChips = new Flow(c, Ui.dp(c, 6));
+        pkgChips.setPadding(0, Ui.dp(c, 6), 0, 0);
+        card.addView(pkgChips);
+        card.addView(Ui.text(c, "Game clone (bundle ID khác) thì điền vào đây hoặc bấm chip app tìm thấy trên máy. "
+                + "Đổi xong tắt VPN bật lại cho ăn.", 11, Ui.DIM));
+        findGames(c);
+    }
+
+    private void setPkg(String p) {
+        p = p == null ? "" : p.trim();
+        if (p.isEmpty()) p = GameVpn.GAME_PKG;
+        String old = GameVpn.pkg(act);
+        act.getSharedPreferences("vpn", Context.MODE_PRIVATE).edit().putString("game_pkg", p).apply();
+        if (!p.equals(pkgField.getText().toString())) pkgField.setText(p);
+        if (!p.equals(old)) {
+            boolean has = act.getPackageManager().getLaunchIntentForPackage(p) != null;
+            toast((has ? "Game: " : "⚠ Chưa thấy app ") + p + (GameVpn.running ? " — tắt VPN bật lại cho ăn" : ""));
+        }
+        findGames(act);
+    }
+
+    /** Liệt kê app trên máy có vẻ là TS Legend (bản gốc + clone) để bấm chọn nhanh. */
+    private void findGames(Context c) {
+        if (pkgChips == null) return;
+        pkgChips.removeAllViews();
+        android.content.pm.PackageManager pm = act.getPackageManager();
+        Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        String cur = GameVpn.pkg(act);
+        java.util.LinkedHashMap<String, String> found = new java.util.LinkedHashMap<>();
+        try {
+            for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(q, 0)) {
+                String p = ri.activityInfo.packageName;
+                String lb = String.valueOf(ri.loadLabel(pm));
+                String l = (p + " " + lb).toLowerCase(java.util.Locale.ROOT);
+                if (p.equals(act.getPackageName())) continue;
+                if (l.contains("chinesegamer") || l.contains("tsm") || l.contains("legend") || l.contains("ts ")
+                        || l.contains("thiên sứ") || l.contains("clone") || l.contains("dual") || p.equals(cur))
+                    found.put(p, lb);
+            }
+        } catch (Exception ignored) {}
+        for (java.util.Map.Entry<String, String> e : found.entrySet()) {
+            boolean sel = e.getKey().equals(cur);
+            TextView t = Ui.text(c, (sel ? "✓ " : "") + e.getValue() + " · " + e.getKey(), 11, sel ? 0xFFFFFFFF : Ui.ACCENT);
+            int pd = Ui.dp(c, 6);
+            t.setPadding(pd * 2, pd / 2 + 2, pd * 2, pd / 2 + 2);
+            t.setBackground(Ui.round(c, sel ? Ui.ACCENT : (Ui.ACCENT & 0x00FFFFFF) | 0x22000000, 99));
+            t.setOnClickListener(v -> setPkg(e.getKey()));
+            pkgChips.addView(t);
+        }
+    }
+
     private void openGame() {
-        Intent i = act.getPackageManager().getLaunchIntentForPackage(GameVpn.GAME_PKG);
-        if (i == null) { toast("Chưa cài app game TS Legend (" + GameVpn.GAME_PKG + ")"); return; }
+        String pk = GameVpn.pkg(act);
+        Intent i = act.getPackageManager().getLaunchIntentForPackage(pk);
+        if (i == null) { toast("Không mở được app " + pk + " — kiểm tra lại Bundle ID"); return; }
         if (!GameVpn.running) toast("Nhớ bật VPN trước khi vào game để bot đọc được gói");
         if (GameOverlay.allowed(act)) GameOverlay.show(act);      // vào game là có bot nổi luôn
         act.startActivity(i);

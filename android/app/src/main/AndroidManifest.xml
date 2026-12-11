@@ -12,6 +12,11 @@
     <!-- 🎮 Mở game: tìm app TS Legend chính thức để mở / để VPN chỉ bắt app đó -->
     <queries>
         <package android:name="mycard.chinesegamer.tsm" />
+        <!-- bản clone game (bundle ID khác): thấy mọi app có biểu tượng để mở + cho qua VPN -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application

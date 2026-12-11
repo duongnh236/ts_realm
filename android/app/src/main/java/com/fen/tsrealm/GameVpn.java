@@ -38,6 +38,12 @@ public class GameVpn extends VpnService {
     static final String ACTION_START = "com.fen.tsrealm.VPN_START";
     static final String ACTION_STOP = "com.fen.tsrealm.VPN_STOP";
     static final String GAME_PKG = "mycard.chinesegamer.tsm";
+
+    /** Bundle ID game đang chọn (app chính thức hoặc bản clone fen điền ở 📡). */
+    static String pkg(Context c) {
+        String p = c.getSharedPreferences("vpn", Context.MODE_PRIVATE).getString("game_pkg", GAME_PKG).trim();
+        return p.isEmpty() ? GAME_PKG : p;
+    }
     private static final String TAG = "GameVpn";
     private static final String TUN_IP = "10.111.0.1";
     private static final int MSS = 1360;
@@ -117,12 +123,16 @@ public class GameVpn extends VpnService {
                     .setMtu(TUN_MTU)
                     .addAddress(TUN_IP, 32)
                     .addRoute(host, 32);
-            try {
-                b.addAllowedApplication(GAME_PKG);          // chỉ app game; app khác không đi qua VPN
-                appNote = "";
-            } catch (Exception e) {
-                appNote = "Chưa cài app game " + GAME_PKG + ": VPN bắt mọi app tới " + host;
+            // chỉ app game (bản đang chọn + bản chính thức nếu có); app khác không đi qua VPN
+            String want = pkg(this);
+            int ok = 0;
+            for (String p : new String[]{want, GAME_PKG}) {
+                if (ok > 0 && p.equals(want)) continue;
+                try { b.addAllowedApplication(p); ok++; } catch (Exception ignored) {}
             }
+            appNote = ok > 0 ? "" : "Chưa cài app game " + want + ": VPN bắt mọi app tới " + host;
+            try { getPackageManager().getPackageInfo(want, 0); }
+            catch (Exception e) { if (ok > 0) appNote = "Không thấy app " + want + " — VPN chỉ bắt " + GAME_PKG; }
             tun = b.establish();
             if (tun == null) throw new IOException("Android chưa cho phép VPN");
             tunOut = new FileOutputStream(tun.getFileDescriptor());
