@@ -21,6 +21,7 @@ Java gọi các hàm cấp module, mọi giá trị trả về là chuỗi JSON 
     boss_start/boss_status/boss_stop -> Boss + Ải truyền thuyết TS Legend (realm/boss_api.py)
     vpn_status/vpn_new_file/vpn_target -> chế độ 📡 Game thật (VPN chỉ đọc, realm/vpn_tap.py)
     lg_roster/lg_rules_set/lg_deploy/lg_live_set -> đội hình xuất trận + rule AUTO từng đơn vị TS Legend (realm/rules_api.py)
+    inv_state/inv_icons/inv_equip/inv_apply -> 🎒 túi đồ + 👕 tủ đồ (thay bộ) TS Legend (realm/items_api.py)
 Chạy được cả trên máy tính (test) nếu đã ``bootstrap.prepare``.
 """
 from __future__ import annotations
@@ -648,6 +649,7 @@ from .pb_api import pb_list, pb_start, pb_status, pb_stop  # noqa: E402,F401  (t
 from .ltk_api import ltk_go, ltk_start, ltk_status, ltk_stop, ltk_tabs  # noqa: E402,F401  (tab 2K TS Legend)
 from .boss_api import boss_start, boss_status, boss_stop  # noqa: E402,F401  (tab Boss / Ải TS Legend)
 from .rules_api import lg_deploy, lg_live_set, lg_roster, lg_rules_set  # noqa: E402,F401  (đội hình + rule AUTO TS Legend)
+from .items_api import inv_apply, inv_equip, inv_icons, inv_state  # noqa: E402,F401  (🎒 Rương + 👕 Tủ đồ TS Legend)
 from .vpn_tap import vpn_auto, vpn_new_file, vpn_overlay, vpn_status, vpn_target  # noqa: E402,F401  (chế độ 📡 Game thật · VPN)
 
 

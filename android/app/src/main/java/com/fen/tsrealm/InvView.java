@@ -1,0 +1,475 @@
+package com.fen.tsrealm;
+
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Typeface;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 🎒 Rương + 👕 Tủ đồ TS Legend (realm/items_api.py): đồ đang mặc của nhân vật / từng võ tướng, bộ đồ đã lưu (đặt tên,
+ * thay nhanh), túi đồ có hình + chỉ số, bấm món để xem / so với món đang mặc / mặc ngay. Dùng chung kết nối của tab
+ * (cả chế độ 📡 VPN).
+ */
+class InvView extends LinearLayout {
+    private static final String[] FIT = {"", "Mũ", "Áo", "Vũ khí", "Tay", "Giày", "Trang sức"};
+    private static final String[] FIT_ICON = {"", "🎩", "👘", "⚔", "🧤", "👢", "💍"};
+    private static final int[] Q_COLOR = {0xFFB0B6C0, 0xFF6FD3FF, 0xFF4C8DFF, 0xFFB98CFF, 0xFFFFC857, 0xFFFF6B6B};
+
+    private final String tab;
+    private final SharedPreferences prefs;
+    private final ViewGroup units, worn, bagBox, filters;
+    private final LinearLayout sets;
+    private final TextView state, log;
+    private JSONObject data;
+    private String unit = "0";                       // "0" nhân vật, "1".."4" võ tướng
+    private int fitFilter = 0;
+    private boolean polling;
+    private final Map<Integer, Bitmap> icons = new HashMap<>();
+    private final Map<Integer, String> iconPath = new HashMap<>();
+    private String shown = "";
+
+    InvView(Context c, String tab, SharedPreferences prefs) {
+        super(c);
+        this.tab = tab;
+        this.prefs = prefs;
+        setOrientation(VERTICAL);
+        int gap = Ui.dp(c, 6);
+        LinearLayout card = Ui.card(c, "🎒 Rương · 👕 Tủ đồ");
+        card.addView(Ui.text(c, "Chọn nhân vật / võ tướng, lưu bộ đồ đang mặc (đặt tên) rồi bấm Thay để mặc lại cả bộ. "
+                + "Bấm món trong túi để xem chỉ số, so với món đang mặc và mặc ngay. Thay đồ ngoài trận.", 12, Ui.DIM));
+        state = Ui.text(c, "Đang tải…", 12, Ui.DIM);
+        state.setPadding(0, gap, 0, 0);
+        card.addView(state);
+        units = new Flow(c, gap);
+        units.setPadding(0, gap * 2, 0, gap);
+        card.addView(units);
+        card.addView(label(c, "👕 Đang mặc"));
+        worn = new Flow(c, gap);
+        card.addView(worn);
+        LinearLayout sh = Ui.row(c);
+        sh.setGravity(Gravity.CENTER_VERTICAL);
+        sh.setPadding(0, gap * 2, 0, 0);
+        sh.addView(label(c, "🗂 Bộ đồ đã lưu"), new LayoutParams(0, -2, 1f));
+        TextView save = chip(c, "＋ Lưu bộ đang mặc", Ui.OK);
+        save.setOnClickListener(v -> saveSet());
+        sh.addView(save);
+        card.addView(sh);
+        sets = new LinearLayout(c);
+        sets.setOrientation(VERTICAL);
+        card.addView(sets);
+        card.addView(label(c, "🎒 Túi đồ (đồ mặc được)"));
+        filters = new Flow(c, gap);
+        card.addView(filters);
+        bagBox = new Flow(c, gap);
+        bagBox.setPadding(0, gap, 0, 0);
+        card.addView(bagBox);
+        log = Ui.text(c, "", 11, Ui.DIM);
+        log.setPadding(0, gap * 2, 0, 0);
+        card.addView(log);
+        addView(card);
+    }
+
+    private TextView label(Context c, String s) {
+        TextView t = Ui.text(c, s, 13, Ui.TEXT);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setPadding(0, Ui.dp(c, 10), 0, Ui.dp(c, 4));
+        return t;
+    }
+
+    private TextView chip(Context c, String text, int color) {
+        TextView t = Ui.text(c, text, 12, color);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        int p = Ui.dp(c, 6);
+        t.setPadding(p + p / 2, p / 2 + 2, p + p / 2, p / 2 + 2);
+        t.setBackground(Ui.round(c, (color & 0x00FFFFFF) | 0x33000000, 99));
+        return t;
+    }
+
+    private void toast(String s) {
+        Toast.makeText(getContext(), s, Toast.LENGTH_SHORT).show();
+    }
+
+    // ---------- dữ liệu
+    void poll() {
+        if (polling) return;
+        polling = true;
+        Py.call(x -> {
+            polling = false;
+            if (!x.optBoolean("ok")) {
+                state.setText("⚠ " + x.optString("error"));
+                return;
+            }
+            data = x;
+            JSONArray lg = x.optJSONArray("log");
+            StringBuilder sb = new StringBuilder();
+            if (lg != null) for (int i = lg.length() - 1; i >= 0; i--) sb.append(lg.optString(i)).append(i > 0 ? "\n" : "");
+            log.setText(sb.toString());
+            state.setText(x.has("hint") ? "⚠ " + x.optString("hint")
+                    : (x.optBoolean("busy") ? "⏳ Đang thay đồ…  " : "") + (x.optBoolean("battle") ? "⚔ Đang trong trận — thay đồ sau trận.  " : "")
+                    + "Túi: " + bagCount() + " món");
+            String key = x.optJSONArray("bag").toString().hashCode() + "|" + x.optJSONObject("char").toString().hashCode()
+                    + "|" + x.optJSONArray("pets").toString().hashCode() + "|" + unit + "|" + fitFilter + "|" + icons.size();
+            if (!key.equals(shown)) {
+                shown = key;
+                render();
+            }
+            loadIcons();
+        }, "inv_state", tab);
+    }
+
+    private int bagCount() {
+        JSONArray b = data == null ? null : data.optJSONArray("bag");
+        return b == null ? 0 : b.length();
+    }
+
+    private void loadIcons() {
+        if (data == null) return;
+        JSONArray ids = new JSONArray();
+        JSONArray bag = data.optJSONArray("bag");
+        if (bag != null) for (int i = 0; i < bag.length(); i++) {
+            JSONObject it = bag.optJSONObject(i);
+            if (it.optBoolean("equip") && !iconPath.containsKey(it.optInt("id"))) ids.put(it.optInt("id"));
+        }
+        for (JSONObject eq : allWorn()) if (!iconPath.containsKey(eq.optInt("id"))) ids.put(eq.optInt("id"));
+        if (ids.length() == 0) return;
+        Py.call(x -> {
+            JSONObject ic = x.optJSONObject("icons");
+            boolean got = false;
+            if (ic != null) for (java.util.Iterator<String> k = ic.keys(); k.hasNext(); ) {
+                String id = k.next();
+                String p = ic.optString(id);
+                iconPath.put(Integer.parseInt(id), p);
+                Bitmap bm = BitmapFactory.decodeFile(p);
+                if (bm != null) { icons.put(Integer.parseInt(id), bm); got = true; }
+            }
+            if (!x.optBoolean("pak", true)) {           // máy không có offline_core.pak: không có hình, khỏi hỏi lại
+                for (int i = 0; i < ids.length(); i++) iconPath.put(ids.optInt(i), "");
+            }
+            if (got) render();
+        }, "inv_icons", tab, ids.toString());
+    }
+
+    private List<JSONObject> allWorn() {
+        List<JSONObject> out = new ArrayList<>();
+        if (data == null) return out;
+        JSONObject ch = data.optJSONObject("char");
+        addEquip(out, ch == null ? null : ch.optJSONObject("equip"));
+        JSONArray ps = data.optJSONArray("pets");
+        if (ps != null) for (int i = 0; i < ps.length(); i++) addEquip(out, ps.optJSONObject(i).optJSONObject("equip"));
+        return out;
+    }
+
+    private static void addEquip(List<JSONObject> out, JSONObject eq) {
+        if (eq == null) return;
+        for (java.util.Iterator<String> k = eq.keys(); k.hasNext(); ) out.add(eq.optJSONObject(k.next()));
+    }
+
+    private JSONObject wornOf(String u) {
+        if (data == null) return new JSONObject();
+        if ("0".equals(u)) {
+            JSONObject ch = data.optJSONObject("char");
+            JSONObject eq = ch == null ? null : ch.optJSONObject("equip");
+            return eq == null ? new JSONObject() : eq;
+        }
+        JSONArray ps = data.optJSONArray("pets");
+        if (ps != null) for (int i = 0; i < ps.length(); i++) {
+            JSONObject p = ps.optJSONObject(i);
+            if (String.valueOf(p.optInt("slot")).equals(u)) {
+                JSONObject eq = p.optJSONObject("equip");
+                return eq == null ? new JSONObject() : eq;
+            }
+        }
+        return new JSONObject();
+    }
+
+    private String unitName(String u) {
+        if ("0".equals(u)) {
+            JSONObject ch = data == null ? null : data.optJSONObject("char");
+            return ch == null ? "Nhân vật" : ch.optString("name", "Nhân vật");
+        }
+        JSONArray ps = data == null ? null : data.optJSONArray("pets");
+        if (ps != null) for (int i = 0; i < ps.length(); i++) {
+            JSONObject p = ps.optJSONObject(i);
+            if (String.valueOf(p.optInt("slot")).equals(u)) return p.optString("name");
+        }
+        return "Võ tướng " + u;
+    }
+
+    /** Khoá lưu bộ đồ: nhân vật "nv", võ tướng theo mã NPC (đổi ô vẫn giữ bộ). */
+    private String setKey(String u) {
+        if ("0".equals(u)) return "nv";
+        JSONArray ps = data == null ? null : data.optJSONArray("pets");
+        if (ps != null) for (int i = 0; i < ps.length(); i++) {
+            JSONObject p = ps.optJSONObject(i);
+            if (String.valueOf(p.optInt("slot")).equals(u)) return "npc" + p.optInt("npc");
+        }
+        return "slot" + u;
+    }
+
+    private JSONObject allSets() {
+        try { return new JSONObject(prefs.getString("inv_sets", "{}")); } catch (Exception e) { return new JSONObject(); }
+    }
+
+    // ---------- vẽ
+    private void render() {
+        Context c = getContext();
+        int gap = Ui.dp(c, 6);
+        units.removeAllViews();
+        List<String[]> us = new ArrayList<>();
+        us.add(new String[]{"0", "👤 " + unitName("0")});
+        JSONArray ps = data == null ? null : data.optJSONArray("pets");
+        if (ps != null) for (int i = 0; i < ps.length(); i++) {
+            JSONObject p = ps.optJSONObject(i);
+            us.add(new String[]{String.valueOf(p.optInt("slot")), "🐉 " + p.optString("name")});
+        }
+        for (String[] uo : us) {
+            boolean sel = uo[0].equals(unit);
+            TextView t = Ui.text(c, uo[1], 13, sel ? 0xFFFFFFFF : Ui.ACCENT);
+            t.setTypeface(sel ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            t.setPadding(gap * 2, gap, gap * 2, gap);
+            t.setBackground(Ui.round(c, sel ? Ui.ACCENT : (Ui.ACCENT & 0x00FFFFFF) | 0x22000000, 99));
+            t.setOnClickListener(v -> { unit = uo[0]; shown = ""; render(); });
+            units.addView(t);
+        }
+        // đang mặc: 6 ô
+        worn.removeAllViews();
+        JSONObject eq = wornOf(unit);
+        for (int f = 1; f <= 6; f++) {
+            JSONObject it = eq.optJSONObject(String.valueOf(f));
+            worn.addView(tile(c, it, FIT[f], f, true));
+        }
+        // bộ đồ đã lưu
+        sets.removeAllViews();
+        JSONArray list = allSets().optJSONArray(setKey(unit));
+        if (list == null || list.length() == 0)
+            sets.addView(Ui.text(c, "Chưa có bộ nào — mặc đồ như ý rồi bấm ＋ Lưu bộ đang mặc.", 12, Ui.DIM));
+        else for (int i = 0; i < list.length(); i++) {
+            final int idx = i;
+            JSONObject s = list.optJSONObject(i);
+            LinearLayout r = Ui.row(c);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPadding(gap * 2, gap, gap, gap);
+            r.setBackground(Ui.round(c, Ui.FIELD, 10));
+            LinearLayout nm = new LinearLayout(c);
+            nm.setOrientation(VERTICAL);
+            TextView t1 = Ui.text(c, s.optString("name"), 14, Ui.TEXT);
+            t1.setTypeface(Typeface.DEFAULT_BOLD);
+            nm.addView(t1);
+            JSONArray its = s.optJSONArray("items");
+            StringBuilder sb = new StringBuilder();
+            if (its != null) for (int k = 0; k < its.length(); k++) {
+                JSONObject x = its.optJSONObject(k);
+                if (sb.length() > 0) sb.append(" · ");
+                sb.append(FIT_ICON[Math.max(0, Math.min(6, x.optInt("fit")))]).append(shortName(x.optString("name")));
+            }
+            nm.addView(Ui.text(c, sb.toString(), 11, Ui.DIM));
+            r.addView(nm, new LayoutParams(0, -2, 1f));
+            TextView go = chip(c, "⚡ Thay", Ui.OK);
+            go.setOnClickListener(v -> applySet(s));
+            TextView ren = chip(c, "✎", Ui.ACCENT);
+            ren.setOnClickListener(v -> renameSet(idx));
+            TextView del = chip(c, "🗑", Ui.BAD);
+            del.setOnClickListener(v -> deleteSet(idx));
+            LayoutParams lp = new LayoutParams(-2, -2);
+            lp.leftMargin = gap;
+            r.addView(go, lp);
+            r.addView(ren, new LayoutParams(lp));
+            r.addView(del, new LayoutParams(lp));
+            LayoutParams rlp = new LayoutParams(-1, -2);
+            rlp.topMargin = gap;
+            sets.addView(r, rlp);
+        }
+        // lọc túi
+        filters.removeAllViews();
+        for (int f = 0; f <= 6; f++) {
+            final int ff = f;
+            boolean sel = f == fitFilter;
+            TextView t = Ui.text(c, f == 0 ? "Tất cả" : FIT_ICON[f] + " " + FIT[f], 12, sel ? 0xFFFFFFFF : 0xFF9AA0AA);
+            t.setPadding(gap * 2, gap / 2 + 2, gap * 2, gap / 2 + 2);
+            t.setBackground(Ui.round(c, sel ? 0xFF3A4252 : Ui.FIELD, 99));
+            t.setOnClickListener(v -> { fitFilter = ff; shown = ""; render(); });
+            filters.addView(t);
+        }
+        bagBox.removeAllViews();
+        JSONArray bag = data == null ? null : data.optJSONArray("bag");
+        int n = 0;
+        if (bag != null) for (int i = 0; i < bag.length(); i++) {
+            JSONObject it = bag.optJSONObject(i);
+            if (!it.optBoolean("equip")) continue;
+            if (fitFilter != 0 && it.optInt("fit") != fitFilter) continue;
+            bagBox.addView(tile(c, it, null, it.optInt("fit"), false));
+            n++;
+        }
+        if (n == 0) bagBox.addView(Ui.text(c, "Không có món nào", 12, Ui.DIM));
+    }
+
+    private static String shortName(String s) {
+        int i = s.indexOf('【');
+        if (i < 0) i = s.indexOf('(');
+        return i > 0 ? s.substring(0, i).trim() : s;
+    }
+
+    /** Ô 1 món: hình (hoặc biểu tượng vị trí) + tên ngắn + cấp. */
+    private View tile(Context c, JSONObject it, String emptyLabel, int fit, boolean wornTile) {
+        int gap = Ui.dp(c, 4);
+        LinearLayout box = new LinearLayout(c);
+        box.setOrientation(VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(gap, gap, gap, gap);
+        int q = it == null ? 0 : Math.max(0, Math.min(5, it.optInt("q")));
+        android.graphics.drawable.GradientDrawable g = Ui.round(c, it == null ? 0xFF1A1C22 : Ui.FIELD, 10);
+        g.setStroke(Ui.dp(c, it == null ? 1 : 2), it == null ? Ui.LINE : Q_COLOR[q]);
+        box.setBackground(g);
+        int w = Ui.dp(c, 74);
+        box.setLayoutParams(new LayoutParams(w, -2));
+        int sz = Ui.dp(c, 40);
+        Bitmap bm = it == null ? null : icons.get(it.optInt("id"));
+        if (bm != null) {
+            ImageView iv = new ImageView(c);
+            iv.setImageBitmap(bm);
+            box.addView(iv, new LayoutParams(sz, sz));
+        } else {
+            TextView ic = Ui.text(c, FIT_ICON[Math.max(0, Math.min(6, fit))], 22, it == null ? 0xFF555A63 : Q_COLOR[q]);
+            ic.setGravity(Gravity.CENTER);
+            box.addView(ic, new LayoutParams(sz, sz));
+        }
+        String nm = it == null ? emptyLabel : shortName(it.optString("name"));
+        TextView t = Ui.text(c, nm, 10, it == null ? Ui.DIM : Ui.TEXT);
+        t.setGravity(Gravity.CENTER);
+        t.setMaxLines(2);
+        box.addView(t);
+        if (it != null) {
+            String sub = (it.optInt("lv") > 0 ? "Lv" + it.optInt("lv") : "") + (it.optInt("enh") > 0 ? " +" + it.optInt("enh") : "");
+            if (!sub.isEmpty()) box.addView(Ui.text(c, sub, 9, Ui.DIM));
+            box.setOnClickListener(v -> detail(it, wornTile));
+        }
+        return box;
+    }
+
+    private static String stats(JSONObject it) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(it.optString("quality")).append(it.optInt("lv") > 0 ? " · Lv " + it.optInt("lv") : "")
+                .append(" · ").append(it.optString("fit_name"));
+        if (it.optInt("enh") > 0) sb.append(" · cường hoá +").append(it.optInt("enh"));
+        if (it.optInt("refine") > 0) sb.append(" · tinh luyện ").append(it.optInt("refine"));
+        JSONArray a = it.optJSONArray("aff");
+        if (a != null && a.length() > 0) {
+            sb.append("\n");
+            for (int i = 0; i < a.length(); i++) {
+                JSONArray p = a.optJSONArray(i);
+                sb.append("\n• ").append(p.optString(0)).append("  +").append(p.optInt(1));
+            }
+        }
+        return sb.toString();
+    }
+
+    private void detail(JSONObject it, boolean wornTile) {
+        Context c = getContext();
+        StringBuilder sb = new StringBuilder(stats(it));
+        String desc = it.optString("desc");
+        if (!desc.isEmpty()) sb.append("\n\n").append(desc);
+        JSONObject cur = wornOf(unit).optJSONObject(String.valueOf(it.optInt("fit")));
+        if (!wornTile && cur != null) {
+            sb.append("\n\n— Đang mặc (").append(unitName(unit)).append("): ").append(cur.optString("name")).append("\n")
+                    .append(stats(cur));
+        }
+        AlertDialog.Builder b = new AlertDialog.Builder(c).setTitle(it.optString("name")).setMessage(sb.toString())
+                .setNegativeButton("Đóng", null);
+        if (!wornTile) b.setPositiveButton("Mặc cho " + unitName(unit), (d, w) ->
+                Py.call(x -> { if (!x.optBoolean("ok")) toast(x.optString("error")); else toast("Đã gửi lệnh mặc"); poll(); },
+                        "inv_equip", tab, Integer.parseInt(unit), it.optInt("slot")));
+        b.show();
+    }
+
+    // ---------- bộ đồ
+    private void saveSet() {
+        if (data == null) return;
+        JSONObject eq = wornOf(unit);
+        if (eq.length() == 0) { toast("Chưa thấy đồ đang mặc"); return; }
+        Context c = getContext();
+        EditText e = Ui.field(c, "Tên bộ (vd Bộ dame, Bộ thủ)", false);
+        JSONArray cur = allSets().optJSONArray(setKey(unit));
+        e.setText("Bộ " + ((cur == null ? 0 : cur.length()) + 1));
+        new AlertDialog.Builder(c).setTitle("Lưu bộ đồ của " + unitName(unit)).setView(e)
+                .setPositiveButton("Lưu", (d, w) -> {
+                    try {
+                        JSONArray items = new JSONArray();
+                        for (int f = 1; f <= 6; f++) {
+                            JSONObject it = eq.optJSONObject(String.valueOf(f));
+                            if (it == null) continue;
+                            items.put(new JSONObject().put("fit", f).put("id", it.optInt("id")).put("sig", it.optString("sig"))
+                                    .put("name", it.optString("name")));
+                        }
+                        JSONObject all = allSets();
+                        JSONArray list = all.optJSONArray(setKey(unit));
+                        if (list == null) list = new JSONArray();
+                        String nm = e.getText().toString().trim();
+                        list.put(new JSONObject().put("name", nm.isEmpty() ? "Bộ " + (list.length() + 1) : nm).put("items", items));
+                        all.put(setKey(unit), list);
+                        prefs.edit().putString("inv_sets", all.toString()).apply();
+                    } catch (Exception ignored) {}
+                    shown = "";
+                    render();
+                }).setNegativeButton("Huỷ", null).show();
+    }
+
+    private void renameSet(int idx) {
+        Context c = getContext();
+        JSONObject all = allSets();
+        JSONArray list = all.optJSONArray(setKey(unit));
+        if (list == null || idx >= list.length()) return;
+        EditText e = Ui.field(c, "Tên bộ", false);
+        e.setText(list.optJSONObject(idx).optString("name"));
+        new AlertDialog.Builder(c).setTitle("Đổi tên bộ").setView(e).setPositiveButton("Lưu", (d, w) -> {
+            try {
+                list.optJSONObject(idx).put("name", e.getText().toString().trim());
+                all.put(setKey(unit), list);
+                prefs.edit().putString("inv_sets", all.toString()).apply();
+            } catch (Exception ignored) {}
+            shown = "";
+            render();
+        }).setNegativeButton("Huỷ", null).show();
+    }
+
+    private void deleteSet(int idx) {
+        JSONObject all = allSets();
+        JSONArray list = all.optJSONArray(setKey(unit));
+        if (list == null || idx >= list.length()) return;
+        new AlertDialog.Builder(getContext()).setTitle("Xoá bộ \"" + list.optJSONObject(idx).optString("name") + "\"?")
+                .setPositiveButton("Xoá", (d, w) -> {
+                    list.remove(idx);
+                    try { all.put(setKey(unit), list); } catch (Exception ignored) {}
+                    prefs.edit().putString("inv_sets", all.toString()).apply();
+                    shown = "";
+                    render();
+                }).setNegativeButton("Huỷ", null).show();
+    }
+
+    private void applySet(JSONObject s) {
+        JSONArray its = s.optJSONArray("items");
+        if (its == null || its.length() == 0) return;
+        Py.call(x -> {
+            if (!x.optBoolean("ok")) toast(x.optString("error"));
+            else toast("⚡ Đang thay " + s.optString("name") + " cho " + unitName(unit));
+            poll();
+        }, "inv_apply", tab, Integer.parseInt(unit), its.toString());
+    }
+}

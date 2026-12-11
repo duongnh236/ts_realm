@@ -11,6 +11,7 @@ import android.os.Environment;
 import android.provider.MediaStore;
 import android.graphics.Typeface;
 import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -138,12 +139,12 @@ class AccountPanel extends LinearLayout {
 
     // ---------- giao diện ----------
     /** Các mục (tab con) của một tài khoản: chỉ hiện một mục, khỏi phải kéo dài. */
-    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👻 Hồn", "👤 Tài khoản", "🏰 Phó bản", "🗼 2K", "👹 Boss · Ải", "⚔ Đội hình & Rule"};
+    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👻 Hồn", "👤 Tài khoản", "🏰 Phó bản", "🗼 2K", "👹 Boss · Ải", "⚔ Đội hình & Rule", "🎒 Tủ đồ"};
     private static final int SEC_RUN = 0, SEC_2K = 1, SEC_LO = 2, SEC_FIGHT = 3, SEC_CB = 4, SEC_STAGE = 5, SEC_LOHK = 6,
-            SEC_SOUL = 7, SEC_ACC = 8, SEC_PB = 9, SEC_LTK = 10, SEC_BOSS = 11, SEC_RULE = 12;
+            SEC_SOUL = 7, SEC_ACC = 8, SEC_PB = 9, SEC_LTK = 10, SEC_BOSS = 11, SEC_RULE = 12, SEC_INV = 13;
 
     /** Mục chỉ có ở TS Legend (Lật ô, Hồn, Phó bản, 2K, Boss · Ải). */
-    private static boolean legendOnly(int idx) { return idx == SEC_LOHK || idx == SEC_SOUL || idx == SEC_PB || idx == SEC_LTK || idx == SEC_BOSS || idx == SEC_RULE; }
+    private static boolean legendOnly(int idx) { return idx == SEC_LOHK || idx == SEC_SOUL || idx == SEC_PB || idx == SEC_LTK || idx == SEC_BOSS || idx == SEC_RULE || idx == SEC_INV; }
     private final LinearLayout[] secViews = new LinearLayout[SECTIONS.length];
     private final TextView[] secChips = new TextView[SECTIONS.length];
     private int curSec = -1;
@@ -212,6 +213,7 @@ class AccountPanel extends LinearLayout {
         if (idx == SEC_LTK) pollLtk();
         if (idx == SEC_BOSS) pollBoss();
         if (idx == SEC_RULE) pollRule();
+        if (idx == SEC_INV && invView != null) invView.poll();
     }
 
     /** Chỉ hỏi dữ liệu trận khi tab Sân đấu đang hiện. */
@@ -312,6 +314,7 @@ class AccountPanel extends LinearLayout {
             secChips[SEC_LTK].setVisibility(GONE);
             secChips[SEC_BOSS].setVisibility(GONE);
             secChips[SEC_RULE].setVisibility(GONE);
+            secChips[SEC_INV].setVisibility(GONE);
         }
 
         bodyScroll = new ScrollView(c);
@@ -326,7 +329,7 @@ class AccountPanel extends LinearLayout {
                 secCb = section(c, body, SEC_CB), secStage = section(c, body, SEC_STAGE), secAcc = section(c, body, SEC_ACC);
         LinearLayout secLohk = section(c, body, SEC_LOHK), secSoul = section(c, body, SEC_SOUL), secPb = section(c, body, SEC_PB),
                 secLtk = section(c, body, SEC_LTK), secBoss = section(c, body, SEC_BOSS),
-                secRule = section(c, body, SEC_RULE);
+                secRule = section(c, body, SEC_RULE), secInv = section(c, body, SEC_INV);
 
         // đăng nhập
         loginCard = Ui.card(c, "Tài khoản");
@@ -542,6 +545,8 @@ class AccountPanel extends LinearLayout {
         buildLtk(c, secLtk);
         buildBoss(c, secBoss);
         buildRule(c, secRule);
+        invView = new InvView(c, tab, prefs);
+        secInv.addView(invView);
         showLoadout(Math.max(0, Math.min(3, prefs.getInt("lo_tab", 2))));
         showSection(legend ? prefs.getInt("section", SEC_LOHK) : SEC_ACC);
         if (legend) setLegendIn(false);
@@ -1293,6 +1298,7 @@ class AccountPanel extends LinearLayout {
     // ---------- Boss + Ải truyền thuyết TS Legend (realm/boss_api.py, dùng chung kết nối TS Legend) ----------
     private android.widget.RadioButton bossModeBoss, bossModeLegend, bossModeTower, bossModeWorld;
     private LinearLayout wbBox, wbBody;
+    private EditText lgGoal;
     private String wbUnit = "nv";                        // đang xem skill của: "nv" | mã võ tướng
     private final android.widget.RadioButton[] towerEl = new android.widget.RadioButton[5];
     private LinearLayout towerBox;
@@ -1348,6 +1354,24 @@ class AccountPanel extends LinearLayout {
         wbBody = new LinearLayout(c);
         wbBody.setOrientation(LinearLayout.VERTICAL);
         wbBox.addView(wbBody);
+        LinearLayout gr = new LinearLayout(c);
+        gr.setOrientation(LinearLayout.HORIZONTAL);
+        gr.setGravity(Gravity.CENTER_VERTICAL);
+        gr.setPadding(0, Ui.dp(c, 8), 0, 0);
+        gr.addView(label(c, "🎯 Dừng khi tổng dame hôm nay đạt"), new LinearLayout.LayoutParams(0, -2, 1f));
+        lgGoal = Ui.number(c, "0 = đánh hết lượt", prefs.getString("lg_wb_goal", "100000"));
+        gr.addView(lgGoal, new LinearLayout.LayoutParams(Ui.dp(c, 110), -2));
+        wbBox.addView(gr);
+        Flow gp = new Flow(c, Ui.dp(c, 6));
+        gp.setPadding(0, Ui.dp(c, 6), 0, 0);
+        for (String[] pr : new String[][]{{"100.000", "100000"}, {"300.000", "300000"}, {"500.000", "500000"},
+                {"1.000.000", "1000000"}, {"Đánh hết lượt", "0"}}) {
+            TextView t = ltkChip(c, pr[0], "0".equals(pr[1]) ? Ui.DIM : Ui.ACCENT);
+            t.setOnClickListener(v -> { lgGoal.setText(pr[1]); prefs.edit().putString("lg_wb_goal", pr[1]).apply(); });
+            gp.addView(t);
+        }
+        wbBox.addView(gp);
+        wbBox.addView(Ui.text(c, "Mốc 100.000 = nhận thư thưởng. Đạt mốc là thôi, khỏi phí lượt.", 11, Ui.DIM));
         card.addView(wbBox);
         wbBox.setVisibility(bossModeWorld.isChecked() ? VISIBLE : GONE);
         renderWb();
@@ -1452,12 +1476,14 @@ class AccountPanel extends LinearLayout {
         for (int i = 0; i < towerEl.length; i++) if (towerEl[i].isChecked()) el = i;
         prefs.edit().putString("boss_mode", mode).putBoolean("boss_smart", bossSmart.isChecked())
                 .putString("boss_max_loss", bossMaxLoss.getText().toString().trim())
-                .putInt("tower_el", el).putString("tower_to", towerTo.getText().toString().trim()).apply();
+                .putInt("tower_el", el).putString("tower_to", towerTo.getText().toString().trim())
+                .putString("lg_wb_goal", lgGoal.getText().toString().trim()).apply();
         JSONObject o = new JSONObject();
         try {
             o.put("mode", mode).put("smart", bossSmart.isChecked()).put("max_losses", bossMaxLoss.getText().toString().trim())
                     .put("element", el).put("to_floor", towerTo.getText().toString().trim())
-                    .put("pet", prefs.getInt("wb_pet", 0)).put("wb_rules", wbRules());
+                    .put("pet", prefs.getInt("wb_pet", 0)).put("wb_rules", wbRules())
+                    .put("wb_goal", lgGoal.getText().toString().trim());
         } catch (Exception ignored) {}
         pushRules();
         bossLines.clear();
@@ -4471,6 +4497,8 @@ class AccountPanel extends LinearLayout {
 
     // ---------- cập nhật từ Python (MainActivity gọi mỗi giây) ----------
     private boolean polling;
+    private InvView invView;
+    private int invTick;
 
     void poll() {
         if (legend) {                                  // TS Legend không có phiên TS Realm để hỏi
@@ -4480,6 +4508,7 @@ class AccountPanel extends LinearLayout {
             if (ltkRunning || curSec == SEC_LTK) pollLtk();
             if (bossRunning || curSec == SEC_BOSS) pollBoss();
             if (ruleDeploying || (curSec == SEC_RULE && ++ruleTick % 3 == 0)) pollRule();   // xem đội hình đổi trong game
+            if (curSec == SEC_INV && invView != null && ++invTick % 2 == 0) invView.poll();
             return;
         }
         if (lkRunning || curSec == SEC_LOHK) pollLohk();

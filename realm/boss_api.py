@@ -119,7 +119,14 @@ def boss_start(tab, user, pw, opts_json="{}"):
                         pet = int(o.get("pet") or 0)
                     except ValueError:
                         pet = 0
-                    WB.run(c, pet=pet, rules=wr, smart=smart, log=r.add, should_stop=r.stop.is_set, state=r.st)
+                    try:
+                        goal = max(0, int(str(o.get("wb_goal") or 0).replace(".", "").replace(",", "").strip() or 0))
+                    except ValueError:
+                        goal = 0
+                    if goal:
+                        r.add("🎯 Dừng khi tổng dame hôm nay ≥ %s" % "{:,}".format(goal))
+                    WB.run(c, pet=pet, rules=wr, goal=goal, smart=smart, log=r.add, should_stop=r.stop.is_set,
+                           state=r.st)
                 elif mode == "tower":
                     from . import legend_luanhoi as LH
                     try:

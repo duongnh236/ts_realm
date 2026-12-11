@@ -327,7 +327,7 @@ def parse_pets(b):
             t = q + L
             rec = {"slot": slot, "npc": nid, "lv": lv, "name": name, "skill_lv": lvs, "special": bool(b[t + 1]),
                    "upgrade": b[t + 8], "weapon": weapon, "weapon_lv": wlv,
-                   "soul": struct.unpack_from("<I", b, t + 2)[0]}
+                   "soul": struct.unpack_from("<I", b, t + 2)[0], "equip_raw": blk}
             memo[key] = [rec] + rest
             return memo[key]
         return None
@@ -352,7 +352,7 @@ def parse_pets(b):
         t = q + L
         out.append({"slot": slot, "npc": nid, "lv": lv, "name": name, "skill_lv": lvs, "special": bool(b[t + 1]),
                     "upgrade": b[t + 8], "weapon": weapon, "weapon_lv": wlv,
-                    "soul": struct.unpack_from("<I", b, t + 2)[0]})
+                    "soul": struct.unpack_from("<I", b, t + 2)[0], "equip_raw": bytes(b[q:q + L])})
         o = t + 9
     return out
 

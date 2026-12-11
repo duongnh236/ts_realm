@@ -126,13 +126,13 @@ def lead_pet(c, npc, log=print, gap=0.6):
     return bool(now) and now[0] == npc
 
 
-def run(client, pet=0, rules=None, max_fights=0, smart=True, log=print, should_stop=lambda: False, state=None,
+def run(client, pet=0, rules=None, max_fights=0, goal=0, smart=True, log=print, should_stop=lambda: False, state=None,
         sleep=time.sleep):
     """Đánh Boss thế giới tới hết lượt hôm nay (hoặc ``max_fights`` trận). ``rules`` {"nv": {...}, "<mã>": {...}}."""
     st = state if state is not None else {}
     st.update(mode="world", title="Boss thế giới", state="Đang chuẩn bị", fights=0, wins=0, losses=0,
               max_losses=0, stages={}, rewards={}, items=[], current=None, why="", dmg=0, best=0, total=0,
-              rank=0, tries=None, boss_el=None, turns_left=None)
+              rank=0, tries=None, boss_el=None, turns_left=None, goal=goal)
     from . import legend_pb as P
     from .legend_smartai import Fighter
     d = P.Dungeon(client, log=log)
@@ -227,6 +227,8 @@ def run(client, pet=0, rules=None, max_fights=0, smart=True, log=print, should_s
         while not should_stop():
             if max_fights and st["fights"] >= max_fights:
                 return done("XONG — đủ %d trận" % max_fights)
+            if goal and st["total"] >= goal:
+                return done("XONG — tổng dame hôm nay %s ≥ mốc %s" % ("{:,}".format(st["total"]), "{:,}".format(goal)))
             if st["tries"] and st["tries"][0] >= st["tries"][1]:
                 return done("XONG — hết lượt hôm nay (%d/%d)" % st["tries"][:2])
             st["state"] = "Đang nói chuyện NPC"

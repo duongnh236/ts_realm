@@ -557,6 +557,12 @@ class LegendClient:
                     legend_rules.track(self, pkt)
                 except Exception:
                     pass
+            if pkt[6] == 0x17 or (pkt[6], pkt[7]) == (0x0F, 0x08):   # túi đồ / đồ đang mặc (tủ đồ)
+                try:
+                    from . import legend_items
+                    legend_items.track(self, pkt)
+                except Exception:
+                    pass
             if pkt[6] == 0x55 and pkt[7] in (0x01, 0x02):    # bộ đếm (tầng Tháp Luân Hồi đã qua...)
                 try:
                     from . import legend_luanhoi

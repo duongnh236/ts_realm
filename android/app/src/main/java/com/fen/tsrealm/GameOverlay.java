@@ -295,7 +295,7 @@ final class GameOverlay {
             o.put("mode", mode).put("smart", sp.getBoolean("boss_smart", true))
                     .put("max_losses", sp.getString("boss_max_loss", "3"))
                     .put("element", sp.getInt("tower_el", 0)).put("to_floor", sp.getString("tower_to", "100"))
-                    .put("pet", sp.getInt("wb_pet", 0));
+                    .put("pet", sp.getInt("wb_pet", 0)).put("wb_goal", sp.getString("lg_wb_goal", "100000"));
             try { o.put("wb_rules", new JSONObject(sp.getString("wb_rules", "{}"))); } catch (Exception ignored) {}
         } catch (Exception ignored) {}
         Py.call(x -> {
