@@ -2,6 +2,9 @@
 
 Giao thức (capture PCAPdroid 11/12/2026 09:19, cổng 6613, leo Hỏa tầng 14 -> 34):
 
+  * Tới tháp (người chơi làm trước): C:02-02 ``/หอวัฏ ปราสาท`` ("Đến lâu đài Tháp Luân Hồi") -> S:0c-00 chính mình
+    sang map 0xee35 (990, 1270) -> client C:0c-01 (tải map xong); đứng đó ~30s rồi mới bấm NPC (không cần đi bộ).
+  * Về: C:44-01 ``u16 map cũ, u8 0`` -> S:0c-00 về map cũ.
   * Mở: C:20-02 ``08`` + C:14-01 ``01 00`` -> S:02-0a hộp thoại (chữ Thái): "100 tầng: chọn hệ — quái mọi tầng
     là hệ đã chọn · đổi hệ mỗi lần vào · tầng đã qua dùng chung mọi hệ · hôm nay: hệ <A> đánh mạnh · hệ <B> đánh
     yếu", nút ``Thổ/Thủy/Hỏa/Phong`` = lệnh chat ``/หอวัฏ ธาตุ 1..4``.
@@ -20,6 +23,9 @@ import time
 
 from . import legend_pb as P
 
+import random
+
+SCENE = 0xEE35                      # lâu đài Tháp Luân Hồi
 COUNTER = 0x02C3                    # S:55-0x: tầng cao nhất đã qua (dùng chung mọi hệ)
 TOP = 100
 ELEMENTS = {1: "Thổ", 2: "Thủy", 3: "Hỏa", 4: "Phong"}
@@ -103,6 +109,10 @@ def floor_done(c):
     return v[0] if v else None
 
 
+def _human(a, b):
+    return random.uniform(a, b)
+
+
 def run(client, element=0, max_losses=3, smart=True, log=print, should_stop=lambda: False, state=None,
         sleep=time.sleep, to_floor=TOP):
     """Leo tháp tới ``to_floor`` (mặc định 100). ``element`` 1..4, 0 = tự chọn hệ "đánh yếu" hôm nay."""
@@ -135,11 +145,43 @@ def run(client, element=0, max_losses=3, smart=True, log=print, should_stop=lamb
                                                                          st["losses"]))
         return st
 
+    vpn = bool(getattr(client, "vpn", False))
+    home = {"scene": None}
+
+    def go_tower():
+        """Như người chơi: lệnh "Đến lâu đài Tháp Luân Hồi", đợi sang map, đứng 1 lúc rồi mới bấm NPC."""
+        if getattr(client, "scene", None) == SCENE:
+            return True
+        home["scene"] = getattr(client, "scene", None)
+        st["state"] = "Đang tới lâu đài Tháp Luân Hồi"
+        log("🚶 Tới lâu đài Tháp Luân Hồi…")
+        client.send(0x02, 0x02, chat_cmd("/หอวัฏ ปราสาท"))
+        end = time.time() + 10
+        while time.time() < end and client.alive and getattr(client, "scene", None) != SCENE:
+            sleep(0.1)
+        if getattr(client, "scene", None) != SCENE:
+            log("⚠️ chưa thấy sang map tháp — thử mở tháp tại chỗ")
+            return False
+        if not vpn:                               # VPN: game tự gửi "tải map xong"
+            sleep(_human(1.0, 1.8))
+            client.send(0x0C, 0x01)
+        wait = _human(6, 12)
+        log("🏯 Đã tới tháp — đứng %ds như người rồi mới nói chuyện NPC" % wait)
+        sleep(wait)
+        return True
+
+    def go_home():
+        if home["scene"] and getattr(client, "scene", None) == SCENE and client.alive:
+            sleep(_human(3, 8))
+            client.send(0x44, 0x01, struct.pack("<HB", home["scene"], 0))
+            log("🚶 Rời tháp, về map cũ")
+
     def open_tower():
         w.ev.clear()
         client.send(0x20, 0x02, b"\x08")
         client.send(0x14, 0x01, b"\x01\x00")
         r = w.take("dialog", 5)
+        sleep(_human(1.5, 3.5))                   # đọc hộp thoại rồi mới chọn hệ
         if el["v"] not in ELEMENTS:
             weak = weak_element(r[1] if r else w.dialog)
             el["v"] = weak or 3
@@ -147,9 +189,11 @@ def run(client, element=0, max_losses=3, smart=True, log=print, should_stop=lamb
         client.send(0x02, 0x02, chat_cmd("/หอวัฏ ธาตุ %d" % el["v"]))
         if w.take("open", 6) is None:
             log("⚠️ server chưa mở bảng tháp (S:30-03) — vẫn thử đánh")
-        sleep(0.3)
+        client.send(0x30, 0x02, struct.pack("<I", (floor_done(client) or 0) + 1))
+        sleep(_human(1.2, 3.5))
 
     try:
+        go_tower()
         open_tower()
         fl = (floor_done(client) or 0) + 1
         log("🗼 Tháp Luân Hồi · hệ %s · đã qua tầng %s · đánh từ tầng %d tới %d · thua tối đa %s"
@@ -167,9 +211,8 @@ def run(client, element=0, max_losses=3, smart=True, log=print, should_stop=lamb
             d.ev.clear()
             d.turns, d.battle = 0, False
             t0 = time.time()
-            client.send(0x30, 0x02, struct.pack("<I", fl))
             client.send(0x30, 0x01, struct.pack("<I", fl))
-            sleep(0.6)
+            sleep(_human(0.9, 2.2))
             client.send(0x02, 0x02, chat_cmd("/หอวัฏ เริ่ม %d" % fl))
             s = w.take("start", 8)
             if s is None:
@@ -201,13 +244,16 @@ def run(client, element=0, max_losses=3, smart=True, log=print, should_stop=lamb
                 r["done"] = 1
                 log("✅ QUA tầng %d (%d lượt, %ds)" % (got_fl, d.turns, secs))
                 fl = max(fl, got_fl) + 1
-                sleep(1.5)
+                client.send(0x30, 0x02, struct.pack("<I", got_fl))     # như client: xem bảng tầng vừa qua + tầng sau
+                client.send(0x30, 0x02, struct.pack("<I", fl))
+                sleep(_human(0.9, 2.0))
             else:
                 st["losses"] += 1
                 r["losses"] += 1
                 log("💀 THUA tầng %d (%d lượt, %ds) — thua %d/%s" % (got_fl, d.turns, secs, st["losses"],
                                                                        st["max_losses"] or "∞"))
-                sleep(2.0)
+                client.send(0x30, 0x02, struct.pack("<I", got_fl))
+                sleep(_human(3, 10))
                 if not (st["max_losses"] and st["losses"] >= st["max_losses"]):
                     open_tower()                  # như client: thua thì mở lại tháp rồi đánh lại
         return done("dừng theo yêu cầu")
@@ -215,6 +261,11 @@ def run(client, element=0, max_losses=3, smart=True, log=print, should_stop=lamb
         log("Lỗi: %s" % e)
         return done("lỗi: %s" % e)
     finally:
+        try:
+            if client.alive:
+                go_home()
+        except Exception:
+            pass
         w.detach()
         d.detach()
         fighter.detach()
