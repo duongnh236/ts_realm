@@ -64,7 +64,7 @@ public class GameVpn extends VpnService {
     private volatile Conn last;                     // kết nối game gần nhất (để chèn gói bot)
 
     /** Python (vpn_tap.VpnClient.send) gọi: chèn 1 gói đủ khung (đã XOR) vào kết nối game đang mở. */
-    static boolean inject(byte[] frame) {
+    public static boolean inject(byte[] frame) {   // public: Chaquopy chỉ gọi được thành phần public
         GameVpn v = self;
         Conn c = v == null ? null : v.last;
         if (c == null || c.closed || c.out == null) return false;

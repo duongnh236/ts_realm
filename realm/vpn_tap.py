@@ -50,8 +50,12 @@ def _inject(frame: bytes) -> bool:
         return False
     try:
         return bool(jclass("com.fen.tsrealm.GameVpn").inject(frame))
-    except Exception:
+    except Exception as e:
+        _INJECT_ERR[0] = str(e)
         return False
+
+
+_INJECT_ERR = [""]
 
 
 from .legend_soul import SoulClient     # noqa: E402
@@ -79,7 +83,8 @@ class VpnClient(SoulClient):
         if not self.alive:
             raise ConnectionError("game chưa nối server (VPN)")
         if not _inject(LL.frame(op, sub, body)):
-            raise ConnectionError("không chèn được gói vào kết nối game")
+            raise ConnectionError("không chèn được gói vào kết nối game" + (" (%s)" % _INJECT_ERR[0] if _INJECT_ERR[0] else
+                                                                          " (VPN chưa nối game)"))
         self.sent_frames += 1
 
 
