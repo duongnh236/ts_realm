@@ -33,6 +33,21 @@ import time
 ATTACK = 10000          # Đấu Vật (đánh thường, 0 SP)
 DEFEND = 17001          # phòng thủ
 HP, SP, MAXHP, MAXSP = 25, 26, 205, 206
+def _category(sid):
+    try:
+        from .legend_rules import category
+        return category(sid)
+    except Exception:
+        s = skill(sid) or {}
+        return "power" if s.get("atk") else "support"
+
+
+def _short(u):
+    """Tên ngắn của đơn vị cho log lý do."""
+    n = getattr(u, "name", "") or ("NV" if getattr(u, "main", False) else "")
+    return (n[:12] if n else "ô %s" % (getattr(u, "pos", ""),))
+
+
 RULE_NAME = {"power": "Sức Mạnh", "effect": "Hiệu Ứng", "support": "Hỗ Trợ", "pick": "Skill chọn", "smart": "Tự động"}
 SEAL, VARY, FAINT, SPEC, STRONG = 221, 222, 223, 224, 225
 STATUS_ATTR = {SEAL: "seal", VARY: "vary", FAINT: "faint", SPEC: "spec", STRONG: "strong"}
@@ -731,39 +746,67 @@ class SmartAI:
             self.keep = min(cost) if cost else 0
             if me.sp < self.keep:              # SP đã không đủ hồi máu thì chừa cũng vô ích
                 self.keep = 0
+        th = ((rule or {}).get("hp") or 60) / 100.0
         if mode == "pick":
-            return self.pick(me, [x for x in (rule.get("skills") or []) if x in sks or x in (ATTACK, DEFEND)], units)
+            return self.pick(me, [x for x in (rule.get("skills") or []) if x in sks or x in (ATTACK, DEFEND)], units,
+                             hp=th)
+        # Sức Mạnh / Hiệu Ứng / Hỗ Trợ: skill đã chọn trong ô của rule (không chọn = mọi skill), bot chọn theo tình huống
+        sel = [x for x in (((rule or {}).get("sel") or {}).get(mode) or []) if x in sks]
+        pool = sel or sks
+        cat = _category
         if mode == "power":
-            return self._attack(me, sks, units)
+            return self._attack(me, [x for x in pool if cat(x) != "support"] if sel else pool, units)
         if mode == "effect":
-            got = self.control(me, [x for x in sks if self._eff(x)], units)
+            eff = [x for x in pool if cat(x) == "effect"] if sel else [x for x in sks if self._eff(x)]
+            got = self.control(me, eff, units)
             if got:
                 self.debuffed[got[1].pos] = self.turn
                 return got[0], got[1], "control"
-            got = self.weaken(me, sks, units)
+            got = self.weaken(me, eff, units)
             if got:
                 return got[0], got[1], "effect"
-            return self._attack(me, sks, units)
+            return self._attack(me, [x for x in pool if cat(x) == "power"] if sel else sks, units, plain=bool(sel))
         if mode == "support":
-            for name in ("revive", "heal", "cleanse"):
-                got = getattr(self, name)(me, sks, units)
-                if got:
-                    return got[0], got[1], name
-            got = self.support(me, sks, units)
+            got = self.revive(me, pool, units)
+            if got:
+                return got[0], got[1], "revive·" + _short(got[1])
+            old = (self.cfg["heal_hp"], self.cfg["heal_main_hp"], self.cfg["group_heal_hp"])
+            self.cfg["heal_hp"] = self.cfg["heal_main_hp"] = th
+            self.cfg["group_heal_hp"] = min(0.95, th + 0.1)
+            try:
+                got = self.heal(me, pool, units)
+            finally:
+                self.cfg["heal_hp"], self.cfg["heal_main_hp"], self.cfg["group_heal_hp"] = old
+            if got:
+                return got[0], got[1], "heal·%s %d%%" % (_short(got[1]), round(got[1].pct * 100))
+            got = self.cleanse(me, pool, units)
+            if got:
+                return got[0], got[1], "cleanse·" + _short(got[1])
+            got = self.support(me, pool, units)
             if got:
                 return got
-            return self._attack(me, sks, units)
+            # không ai cần hỗ trợ: làm việc khác (skill đánh đã chọn / đánh thường)
+            return self._attack(me, [x for x in pool if cat(x) != "support"] if sel else sks, units, plain=bool(sel))
         for name in ("revive", "heal", "cleanse", "dispel", "control", "buff"):
             got = getattr(self, name)(me, sks, units)
             if got:
                 return got[0], got[1], name
         return self._attack(me, sks, units)
 
-    def _attack(self, me, sks, units):
+    def _attack(self, me, sks, units, plain=False):
+        """Skill dame có lợi nhất lúc này (đông quái -> đánh lan, còn ít -> đòn đơn mạnh). ``plain``: không có skill
+        nào dùng được thì đánh thường con ít máu nhất thay vì phòng thủ."""
         got = self.damage(me, sks, units)
         if got:
             s = skill(got[0])
-            return got[0], got[1], "aoe" if s and s.get("n", 1) >= 3 else "dmg"
+            n = sum(1 for u in units if not u.ally and self.targetable(u))
+            if s and s.get("n", 1) >= 3:
+                hits = self._hit_value(s, me.el, units, got[1])[1]
+                return got[0], got[1], "aoe·trúng %d/%d con" % (hits, n)
+            return got[0], got[1], "dmg·còn %d con" % n if n <= self.cfg["finish_max_enemies"] else "dmg"
+        es = [u for u in units if not u.ally and self.targetable(u)]
+        if es and (plain or not sks):
+            return ATTACK, min(es, key=lambda u: u.pct), "dmg"
         return DEFEND, me, "def"
 
     @staticmethod
@@ -836,8 +879,9 @@ class SmartAI:
             self.buff_turn[(me.pos, best[1])] = self.turn
         return best[1], best[2], best[3]
 
-    def pick(self, me, sks, units):
-        """Skill chọn sẵn: skill đầu tiên (theo thứ tự) dùng được + đích hợp lý; không có thì đánh thường."""
+    def pick(self, me, sks, units, hp=0.6):
+        """Skill chọn sẵn: skill đầu tiên (theo thứ tự) dùng được + đích hợp lý; không có thì đánh thường.
+        Skill hồi máu chỉ dùng khi có người dưới ``hp`` (tỉ lệ máu)."""
         es = [u for u in units if not u.ally and u.alive and self.targetable(u)]
         allies = [u for u in units if u.ally and u.alive]
         for sid in sks:
@@ -849,9 +893,16 @@ class SmartAI:
                 if dead:
                     return sid, next((u for u in dead if u.main), dead[0]), "revive"
                 continue
-            if s.get("heal") or s.get("sprec"):
-                if allies:
-                    return sid, min(allies, key=lambda u: u.pct), "heal"
+            if s.get("heal"):
+                low = [u for u in allies if u.pct < hp]
+                if low:
+                    t = min(low, key=lambda u: u.pct)
+                    return sid, t, "heal·%s %d%%" % (_short(t), round(t.pct * 100))
+                continue
+            if s.get("sprec"):
+                low = [u for u in allies if u.maxsp and u.sp / float(u.maxsp) < 0.4]
+                if low:
+                    return sid, min(low, key=lambda u: u.sp / float(u.maxsp or 1)), "sp"
                 continue
             if s.get("cleanse") and not s.get("atk"):
                 got = self.cleanse(me, [sid], units)

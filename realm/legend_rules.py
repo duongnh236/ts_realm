@@ -114,12 +114,31 @@ def is_support(sid):
                 or s.get("sprec") or s.get("guard"))
 
 
+def category(sid):
+    """Ô rule của skill (theo cách người chơi chia):
+    support = có lợi cho phe mình (hồi HP / SP, khiên, kính, buff, giải, hồi sinh);
+    effect  = bất lợi cho địch mà không có dame chính (trói, khống chế, choáng, ngủ, hỗn loạn, mất lượt, làm yếu);
+    power   = skill dame, kể cả dame kèm thiêu đốt / độc / hiệu ứng phụ."""
+    s = AI.skill(sid) or {}
+    if is_revive(sid) or s.get("heal") or s.get("sprec") or s.get("shield") or s.get("guard") \
+            or ((s.get("buff") or s.get("cleanse")) and not s.get("atk")):
+        return "support"
+    if not s.get("atk"):
+        if s.get("hcc") or s.get("scc") or s.get("debuf") or s.get("taunt") or s.get("dispel"):
+            return "effect"
+        return "support" if s.get("buff") else "other"
+    if (s.get("hcc") or s.get("scc") or s.get("taunt")) and power(sid) < 0.9:   # khống chế, dame chỉ là phụ
+        return "effect"
+    return "power"
+
+
 def card(sid, tag=""):
     """Thông tin 1 skill cho app."""
     s = AI.skill(sid) or {}
     t = tags().get(int(sid), {})
     return {"id": int(sid), "name": AI.skill_name(sid), "sp": s.get("sp", 0), "n": s.get("n", 1), "el": s.get("el", 0),
             "role": role(sid), "power": round(power(sid), 2), "effect": is_effect(sid), "support": is_support(sid),
+            "cat": category(sid),
             "team": "team" in (t.get("k") or ()) or (is_support(sid) and s.get("n", 1) >= 3),
             "boss_immune": bool(t.get("boss")), "fx": t.get("fx", ""), "tag": tag}
 
@@ -343,7 +362,21 @@ def set_rules(tab, rules, client=None):
                 sks.append(int(x))
             except (TypeError, ValueError):
                 pass
-        clean[str(k)] = {"mode": mode, "skills": sks}
+        sel = {}
+        for m, lst in (v.get("sel") or {}).items() if isinstance(v.get("sel"), dict) else ():
+            ids = []
+            for x in lst or []:
+                try:
+                    ids.append(int(x))
+                except (TypeError, ValueError):
+                    pass
+            if m in MODES and ids:
+                sel[m] = ids
+        try:
+            hp = max(5, min(95, int(v.get("hp") or 60)))
+        except (TypeError, ValueError):
+            hp = 60
+        clean[str(k)] = {"mode": mode, "skills": sks, "sel": sel, "hp": hp}
     with _LOCK:
         _RULES[str(tab)] = clean
     if client is not None:

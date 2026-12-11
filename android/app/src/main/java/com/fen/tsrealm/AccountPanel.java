@@ -1582,10 +1582,10 @@ class AccountPanel extends LinearLayout {
     private static final int[] RULE_COLORS = {0xFF8FA3BF, 0xFFFF8A3D, 0xFFB98CFF, 0xFF4FD68B, 0xFF4C8DFF};
     private static final String[] RULE_HELP = {
             "Như cũ: hồi sinh → hồi máu → giải → khống chế → buff → đánh skill dame cao nhất.",
-            "Chỉ đánh: skill có hệ số dame cao nhất (× số con trúng, khắc hệ). Đánh vài trận bot đo dame thật để chọn chuẩn hơn.",
-            "Chuyên khống chế / làm yếu / đòn kèm hiệu ứng. Không khống chế lại con đang bị khống chế, hụt nhiều lần thì bỏ con đó.",
-            "Chuyên hồi sinh, hồi máu, giải, khiên / buff (không buff lại người đang có), hồi SP. Không ai cần thì đánh.",
-            "Chỉ dùng skill bạn chọn bên dưới, theo thứ tự ①②③. Không skill nào dùng được thì đánh thường."};
+            "Chỉ đánh. Chọn vài skill dame bên dưới: bot tự đổi theo tình huống (đông quái đánh lan, ít quái đòn đơn). Không chọn = dùng hết skill dame.",
+            "Gây hiệu ứng trước (không khống chế lại con đang dính, hụt nhiều lần thì bỏ con đó), xong thì đánh bằng skill dame đã chọn.",
+            "Lo cho phe mình: hồi sinh, hồi máu dưới ngưỡng, giải, khiên / buff chưa có. Không ai cần thì đánh bằng skill đã chọn.",
+            "Chỉ dùng skill bạn chọn bên dưới, theo thứ tự ①②③ (hồi máu chỉ khi có người dưới ngưỡng). Không skill nào dùng được thì đánh thường."};
     private LinearLayout ruleList;
     private TextView ruleState, ruleDeployLog, ruleSummary;
     private Button ruleLoad, ruleDeploy;
@@ -1907,88 +1907,180 @@ class AccountPanel extends LinearLayout {
         box.addView(help);
         // chip skill
         JSONArray sks = u.optJSONArray("skills");
-        JSONArray picked = rule.optJSONArray("skills");
-        if (picked == null) picked = new JSONArray();
-        java.util.List<Integer> order = new java.util.ArrayList<>();
-        for (int i = 0; i < picked.length(); i++) order.add(picked.optInt(i));
-        Flow fl = new Flow(c, gap);
-        double best = 0;
-        if (sks != null) for (int i = 0; i < sks.length(); i++) best = Math.max(best, sks.optJSONObject(i).optDouble("power"));
-        if (sks == null || sks.length() == 0) box.addView(Ui.text(c, "Chưa thấy skill (đăng nhập lại để server gửi danh sách)", 12, Ui.DIM));
-        else for (int i = 0; i < sks.length(); i++) {
-            final JSONObject s = sks.optJSONObject(i);
-            final int sid = s.optInt("id");
-            String role = s.optString("role");
-            int col = roleColor(role);
-            int pos = order.indexOf(sid);
-            boolean pickMode = "pick".equals(mode);
-            boolean hi;                                   // skill rule này sẽ ưu tiên
-            switch (mode) {
-                case "power": hi = s.optDouble("power") >= best && best > 0; break;
-                case "effect": hi = s.optBoolean("effect"); break;
-                case "support": hi = s.optBoolean("support"); break;
-                case "pick": hi = pos >= 0; break;
-                default: hi = false;
-            }
-            StringBuilder lb = new StringBuilder();
-            if (pickMode && pos >= 0) lb.append(pos < 9 ? new String(Character.toChars(0x2460 + pos)) : String.valueOf(pos + 1)).append(' ');
-            else if (hi) lb.append("★ ");
-            lb.append(s.optString("name"));
-            android.text.SpannableStringBuilder sp = new android.text.SpannableStringBuilder(lb);
-            ltkPaint(sp, 0, sp.length(), col, true);
-            String tag = s.optString("tag");
-            if (!tag.isEmpty()) {
-                int tc = "VK".equals(tag) ? LTK_VK : LTK_SOUL;
-                int a = sp.length();
-                sp.append("  ").append(tag);
-                ltkPaint(sp, a, sp.length(), tc, true);
-            }
-            int a = sp.length();
-            double pw = s.optDouble("power");
-            sp.append("\n").append(roleLabel(role)).append(" · ").append(String.valueOf(s.optInt("sp"))).append(" SP");
-            if (pw > 0) sp.append(" · ×").append(String.format(VI, "%.2f", pw));
-            if (s.optInt("n") > 1) sp.append(" · ").append(String.valueOf(s.optInt("n"))).append(" con");
-            if (s.optBoolean("effect") && !"cc".equals(role) && !"debuff".equals(role)) sp.append(" · ✦hiệu ứng");
-            if (s.optBoolean("team")) sp.append(" · cả đội");
-            if (s.optBoolean("boss_immune")) sp.append(" · Boss miễn");
-            ltkPaint(sp, a, sp.length(), 0xFF9AA0AA, false);
-            sp.setSpan(new android.text.style.RelativeSizeSpan(0.82f), a, sp.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            TextView ch = new TextView(c);
-            ch.setText(sp);
-            ch.setTextSize(13);
-            ch.setPadding(gap * 2, gap, gap * 2, gap);
-            android.graphics.drawable.GradientDrawable g = Ui.round(c, hi ? (col & 0x00FFFFFF) | 0x33000000 : Ui.FIELD, 10);
-            g.setStroke(Ui.dp(c, hi ? 2 : 1), hi ? col : Ui.LINE);
-            ch.setBackground(g);
-            ch.setAlpha(pickMode && pos < 0 ? 0.6f : 1f);
-            ch.setOnClickListener(v -> {
-                if (!"pick".equals(rule.optString("mode"))) {
-                    toast("Chọn rule 🎯 Skill chọn để tự chọn skill");
-                    return;
-                }
-                JSONArray cur = rule.optJSONArray("skills");
-                JSONArray nx = new JSONArray();
-                boolean had = false;
-                if (cur != null) for (int k = 0; k < cur.length(); k++) {
-                    if (cur.optInt(k) == sid) had = true;
-                    else nx.put(cur.optInt(k));
-                }
-                if (!had) nx.put(sid);
-                try { rule.put("skills", nx); } catch (Exception ignored) {}
-                pushRules();
-                renderRule();
-            });
-            ch.setOnLongClickListener(v -> {
-                String fx = s.optString("fx");
-                toast(s.optString("name") + ": " + (fx.isEmpty() ? roleLabel(role) + ", " + s.optInt("sp") + " SP" : fx));
-                return true;
-            });
-            fl.addView(ch);
+        if (sks == null || sks.length() == 0) {
+            box.addView(Ui.text(c, "Chưa thấy skill (đăng nhập lại để server gửi danh sách)", 12, Ui.DIM));
+            return box;
         }
-        box.addView(fl);
-        if ("pick".equals(mode) && order.isEmpty())
-            box.addView(Ui.text(c, "⚠ Chưa chọn skill nào: bấm chip để chọn (thứ tự bấm = thứ tự ưu tiên)", 12, Ui.WARN));
+        java.util.List<JSONObject> all = new java.util.ArrayList<>();
+        for (int i = 0; i < sks.length(); i++) if (sks.optJSONObject(i) != null) all.add(sks.optJSONObject(i));
+        if ("pick".equals(mode)) {
+            JSONArray picked = rule.optJSONArray("skills");
+            java.util.List<Integer> order = new java.util.ArrayList<>();
+            if (picked != null) for (int i = 0; i < picked.length(); i++) order.add(picked.optInt(i));
+            Flow fl = new Flow(c, gap);
+            for (JSONObject s : all) {
+                int pos = order.indexOf(s.optInt("id"));
+                String mark = pos < 0 ? null : pos < 9 ? new String(Character.toChars(0x2460 + pos)) : String.valueOf(pos + 1);
+                fl.addView(skillChip(c, s, mark, pos >= 0, pos < 0, v -> toggleSkill(rule, "skills", s.optInt("id"))));
+            }
+            box.addView(fl);
+            if (order.isEmpty())
+                box.addView(Ui.text(c, "⚠ Chưa chọn skill nào: bấm chip để chọn (thứ tự bấm = thứ tự ưu tiên)", 12, Ui.WARN));
+            box.addView(hpRow(c, rule));
+            return box;
+        }
+        if ("smart".equals(mode)) {                       // chỉ xem: bot tự lo hết
+            Flow fl = new Flow(c, gap);
+            for (JSONObject s : all) fl.addView(skillChip(c, s, null, false, false,
+                    v -> toast("Chọn rule 💥 / 🌀 / 💚 / 🎯 để tự chọn skill")));
+            box.addView(fl);
+            return box;
+        }
+        // Sức Mạnh / Hiệu Ứng / Hỗ Trợ: ô skill của rule (đúng nhóm) + skill đánh dùng khi rảnh
+        JSONObject selAll = rule.optJSONObject("sel");
+        JSONArray sel = selAll == null ? null : selAll.optJSONArray(mode);
+        java.util.Set<Integer> chosen = new java.util.HashSet<>();
+        if (sel != null) for (int i = 0; i < sel.length(); i++) chosen.add(sel.optInt(i));
+        String mainCat = mode;                          // power | effect | support
+        java.util.List<JSONObject> main = new java.util.ArrayList<>(), extra = new java.util.ArrayList<>();
+        for (JSONObject s : all) {
+            String cat = s.optString("cat");
+            if (cat.equals(mainCat)) main.add(s);
+            else if (!"power".equals(mode) && "power".equals(cat)) extra.add(s);
+        }
+        final String selKey = mode;
+        int ruleCol = RULE_COLORS[mi];
+        TextView h1 = Ui.text(c, ("power".equals(mode) ? "💥 Skill dame (kể cả đốt / độc)" : "effect".equals(mode)
+                ? "🌀 Skill khống chế / làm yếu" : "💚 Skill hỗ trợ phe mình") + (chosen.isEmpty() ? "  ·  chưa chọn = dùng hết" : "  ·  đã chọn " + chosen.size()), 12, ruleCol);
+        h1.setPadding(0, gap, 0, gap / 2);
+        box.addView(h1);
+        Flow f1 = new Flow(c, gap);
+        for (JSONObject s : main) {
+            boolean y = chosen.contains(s.optInt("id"));
+            f1.addView(skillChip(c, s, y ? "✓" : null, y, !chosen.isEmpty() && !y, v -> toggleSel(rule, selKey, s.optInt("id"))));
+        }
+        if (main.isEmpty()) f1.addView(Ui.text(c, "Đơn vị này không có skill thuộc nhóm này", 12, Ui.DIM));
+        box.addView(f1);
+        if (!extra.isEmpty()) {
+            TextView h2 = Ui.text(c, "effect".equals(mode) ? "💥 Đánh sau khi đã khống chế xong (tuỳ chọn)"
+                    : "💥 Không ai cần hỗ trợ thì đánh bằng (tuỳ chọn)", 12, 0xFFFF8A3D);
+            h2.setPadding(0, gap * 2, 0, gap / 2);
+            box.addView(h2);
+            Flow f2 = new Flow(c, gap);
+            for (JSONObject s : extra) {
+                boolean y = chosen.contains(s.optInt("id"));
+                f2.addView(skillChip(c, s, y ? "✓" : null, y, !y, v -> toggleSel(rule, selKey, s.optInt("id"))));
+            }
+            box.addView(f2);
+        }
+        String how;
+        switch (mode) {
+            case "power": how = "Mỗi lượt tính dame từng skill đã chọn × số con trúng: quái đông → đánh lan, còn ít → đòn đơn mạnh nhất."; break;
+            case "effect": how = "Khống chế / làm yếu con chưa bị dính trước; con nào cũng dính rồi thì dùng skill đánh đã chọn (không chọn = đánh thường)."; break;
+            default: how = "Hồi sinh → hồi máu khi có người dưới ngưỡng → giải khống chế → buff / khiên chưa có (đã có thì không buff lại) → rảnh thì đánh.";
+        }
+        TextView hw = Ui.text(c, how, 11, Ui.DIM);
+        hw.setPadding(0, gap, 0, 0);
+        box.addView(hw);
+        if ("support".equals(mode)) box.addView(hpRow(c, rule));
         return box;
+    }
+
+    /** Chip 1 skill: tên + VK / Hồn, vai · SP · hệ số. ``mark`` hiện trước tên (①, ✓). */
+    private TextView skillChip(Context c, JSONObject s, String mark, boolean hi, boolean dim, View.OnClickListener click) {
+        int gap = Ui.dp(c, 6);
+        String role = s.optString("role");
+        int col = roleColor(role);
+        StringBuilder lb = new StringBuilder();
+        if (mark != null) lb.append(mark).append(' ');
+        lb.append(s.optString("name"));
+        android.text.SpannableStringBuilder sp = new android.text.SpannableStringBuilder(lb);
+        ltkPaint(sp, 0, sp.length(), col, true);
+        String tag = s.optString("tag");
+        if (!tag.isEmpty()) {
+            int a = sp.length();
+            sp.append("  ").append(tag);
+            ltkPaint(sp, a, sp.length(), "VK".equals(tag) ? LTK_VK : LTK_SOUL, true);
+        }
+        int a = sp.length();
+        double pw = s.optDouble("power");
+        sp.append("\n").append(roleLabel(role)).append(" · ").append(String.valueOf(s.optInt("sp"))).append(" SP");
+        if (pw > 0) sp.append(" · ×").append(String.format(VI, "%.2f", pw));
+        if (s.optInt("n") > 1) sp.append(" · ").append(String.valueOf(s.optInt("n"))).append(" con");
+        if (s.optBoolean("effect") && "power".equals(s.optString("cat"))) sp.append(" · ✦kèm hiệu ứng");
+        if (s.optBoolean("team")) sp.append(" · cả đội");
+        if (s.optBoolean("boss_immune")) sp.append(" · Boss miễn");
+        ltkPaint(sp, a, sp.length(), 0xFF9AA0AA, false);
+        sp.setSpan(new android.text.style.RelativeSizeSpan(0.82f), a, sp.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        TextView ch = new TextView(c);
+        ch.setText(sp);
+        ch.setTextSize(13);
+        ch.setPadding(gap * 2, gap, gap * 2, gap);
+        android.graphics.drawable.GradientDrawable g = Ui.round(c, hi ? (col & 0x00FFFFFF) | 0x33000000 : Ui.FIELD, 10);
+        g.setStroke(Ui.dp(c, hi ? 2 : 1), hi ? col : Ui.LINE);
+        ch.setBackground(g);
+        ch.setAlpha(dim ? 0.6f : 1f);
+        ch.setOnClickListener(click);
+        ch.setOnLongClickListener(v -> {
+            String fx = s.optString("fx");
+            toast(s.optString("name") + ": " + (fx.isEmpty() ? roleLabel(role) + ", " + s.optInt("sp") + " SP" : fx));
+            return true;
+        });
+        return ch;
+    }
+
+    /** Bấm chip ở rule Skill chọn: thêm vào cuối / bỏ ra (thứ tự bấm = thứ tự ưu tiên). */
+    private void toggleSkill(JSONObject rule, String key, int sid) {
+        JSONArray cur = rule.optJSONArray(key);
+        JSONArray nx = new JSONArray();
+        boolean had = false;
+        if (cur != null) for (int k = 0; k < cur.length(); k++) {
+            if (cur.optInt(k) == sid) had = true;
+            else nx.put(cur.optInt(k));
+        }
+        if (!had) nx.put(sid);
+        try { rule.put(key, nx); } catch (Exception ignored) {}
+        pushRules();
+        renderRule();
+    }
+
+    /** Bấm chip ở ô của rule Sức Mạnh / Hiệu Ứng / Hỗ Trợ: rule.sel[mode]. */
+    private void toggleSel(JSONObject rule, String mode, int sid) {
+        try {
+            JSONObject sel = rule.optJSONObject("sel");
+            if (sel == null) { sel = new JSONObject(); rule.put("sel", sel); }
+            if (sel.optJSONArray(mode) == null) sel.put(mode, new JSONArray());
+            JSONObject tmp = new JSONObject().put("x", sel.optJSONArray(mode));
+            JSONArray cur = tmp.optJSONArray("x");
+            JSONArray nx = new JSONArray();
+            boolean had = false;
+            for (int k = 0; k < cur.length(); k++) {
+                if (cur.optInt(k) == sid) had = true;
+                else nx.put(cur.optInt(k));
+            }
+            if (!had) nx.put(sid);
+            sel.put(mode, nx);
+        } catch (Exception ignored) {}
+        pushRules();
+        renderRule();
+    }
+
+    /** Ngưỡng máu để hồi (rule Hỗ Trợ / Skill chọn). */
+    private View hpRow(Context c, JSONObject rule) {
+        LinearLayout r = Ui.row(c);
+        r.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        r.setPadding(0, Ui.dp(c, 8), 0, 0);
+        r.addView(Ui.text(c, "❤ Hồi máu khi có người dưới (%)", 13, Ui.TEXT), new LinearLayout.LayoutParams(0, -2, 1f));
+        EditText e = Ui.number(c, "60", String.valueOf(rule.optInt("hp", 60)));
+        r.addView(e, new LinearLayout.LayoutParams(Ui.dp(c, 64), -2));
+        onEdit(e, v -> {
+            try {
+                int x = Math.max(5, Math.min(95, Integer.parseInt(v)));
+                rule.put("hp", x);
+                pushRules();
+            } catch (Exception ignored) {}
+        });
+        return r;
     }
 
     // ---- tô màu nhật ký 2K
@@ -2054,11 +2146,14 @@ class AccountPanel extends LinearLayout {
             sb.append(who);
             ltkPaint(sb, a, sb.length(), "NV".equals(who) ? 0xFFFFC857 : 0xFF6FD3FF, true);
             sb.append(" → ");
-            int col = ltkWhyColor(m.group(4));
+            String why = m.group(4), whyCode = why, whyMore = "";
+            int dot = why.indexOf('·');
+            if (dot > 0) { whyCode = why.substring(0, dot); whyMore = " " + why.substring(dot + 1); }
+            int col = ltkWhyColor(whyCode);
             a = sb.length();
             ltkSkill(sb, m.group(3), col);
             a = sb.length();
-            sb.append(" ·").append(ltkWhyLabel(m.group(4))).append(' ');
+            sb.append(" ·").append(ltkWhyLabel(whyCode)).append(whyMore).append(' ');
             ltkPaint(sb, a, sb.length(), col, false);
             a = sb.length();
             sb.append("@").append(m.group(5).replace(" ", ""));
