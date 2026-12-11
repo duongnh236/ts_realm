@@ -89,8 +89,18 @@ def boss_start(tab, user, pw, opts_json="{}"):
             r.add("%s %s · %s · thua tối đa %s" % (B.MODES[mode]["icon"], B.MODES[mode]["name"],
                                                   "AUTO thông minh" if smart else "đánh thường",
                                                   max_losses or "∞"))
-            B.run(c, mode=mode, max_losses=max_losses, smart=smart, log=r.add, should_stop=r.stop.is_set,
-                  state=r.st)
+            if getattr(c, "vpn", False):            # game thật: nút thoát / nhận quà trên bảng cũ của game không
+                from . import vpn_tap                # được kéo nhân vật ra khỏi ải bot đang đánh
+                vpn_tap.block([0x0D04])
+                r.add("📡 Game thật: chặn lệnh rời phó bản của game trong lúc bot đánh — bảng kết quả trong game "
+                      "cứ đóng, không cần bấm nhận quà (bot nhận rồi)")
+            try:
+                B.run(c, mode=mode, max_losses=max_losses, smart=smart, log=r.add, should_stop=r.stop.is_set,
+                      state=r.st)
+            finally:
+                if getattr(c, "vpn", False):
+                    from . import vpn_tap
+                    vpn_tap.block([])
         except Exception as e:
             r.error = str(e)
             r.add("Lỗi: %s" % e)

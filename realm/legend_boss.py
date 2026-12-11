@@ -119,6 +119,9 @@ class Runner:
                 d._leave()
                 return {"code": None, "error": "đã dừng giữa chừng"}
             for i, (k, v) in enumerate(d.ev):
+                if k == "2f0a" and not d.battle:      # bị đưa ra khỏi ải trước khi có kết quả (vd bấm thoát trong game)
+                    del d.ev[i]
+                    return {"code": None, "retry": True, "error": "bị đưa ra khỏi ải trước khi xong (có ai bấm thoát?)"}
                 if k == "2f0c":
                     del d.ev[i]
                     time.sleep(1.0)
@@ -210,6 +213,10 @@ def run(client, mode="boss", ids=None, max_losses=3, smart=True, log=print, shou
                         row["done"] = row["max"]
                     log("⏭ %s: không vào được — %s" % (name, r["error"]))
                     continue
+                if r["code"] is None and r.get("retry") and not should_stop():
+                    log("↩️ %s: %s — vào lại" % (name, r["error"]))
+                    sleep(2.0)
+                    r = rn.fight(did, should_stop)
                 if r["code"] is None:
                     row["note"] = r["error"]
                     log("❌ %s: %s" % (name, r["error"]))

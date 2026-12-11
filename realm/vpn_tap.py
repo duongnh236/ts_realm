@@ -223,6 +223,8 @@ class Tap:
             self.conns[cid] = {"open": time.time(), "C": 0, "S": 0, "closed": None}
             self.c.alive = True
             self._line("🔌 game nối server (#%d) %s" % (cid, info))
+        elif kind == "drop":
+            self._line("🚫 chặn gói game %s-%s (bot đang đánh)" % (info[:2], info[2:]))
         elif kind == "close":
             c = self.conns.get(cid)
             if c is not None:
@@ -391,6 +393,15 @@ def vpn_new_file():
 def vpn_target():
     """Máy chủ game mặc định cho VPN (lấy theo bot)."""
     return json.dumps({"ok": True, "host": LL.HOST, "port": LL.PORT}, ensure_ascii=False)
+
+
+def block(codes):
+    """Không chuyển các gói game (op << 8 | sub) này lên server (GameVpn.block). Ngoài Android: bỏ qua."""
+    try:
+        from java import jarray, jclass, jint
+        jclass("com.fen.tsrealm.GameVpn").block(jarray(jint)([int(x) for x in codes]))
+    except Exception:
+        pass
 
 
 def _boss_busy():

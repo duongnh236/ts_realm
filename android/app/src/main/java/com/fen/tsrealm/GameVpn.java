@@ -64,6 +64,13 @@ public class GameVpn extends VpnService {
     private volatile Conn last;                     // kết nối game gần nhất (để chèn gói bot)
 
     /** Python (vpn_tap.VpnClient.send) gọi: chèn 1 gói đủ khung (đã XOR) vào kết nối game đang mở. */
+    /** Mã gói game (op << 8 | sub) không chuyển lên server — Python đặt khi bot đang đánh Ải / Boss trong game thật. */
+    static volatile int[] blocked = new int[0];
+
+    public static void block(int[] codes) {
+        blocked = codes == null ? new int[0] : codes.clone();
+    }
+
     public static boolean inject(byte[] frame) {   // public: Chaquopy chỉ gọi được thành phần public
         GameVpn v = self;
         Conn c = v == null ? null : v.last;
@@ -302,8 +309,7 @@ public class GameVpn extends VpnService {
                     rcvNxt = (rcvNxt + len) & 0xFFFFFFFFL;
                     wr.execute(() -> {
                         try {
-                            out.write(d);
-                            track(d);
+                            pass(d);
                             flushPending();
                             out.flush();
                         } catch (IOException e) {
@@ -323,24 +329,50 @@ public class GameVpn extends VpnService {
             }
         }
 
-        /** Theo dõi khung c0 91 + độ dài (u16, cả đầu) của luồng game, đã XOR 0xAD. */
-        private void track(byte[] d) {
+        /**
+         * Chuyển byte game -> server theo từng khung c0 91 + độ dài (u16, cả đầu; đã XOR 0xAD). Gom đủ 1 khung mới gửi,
+         * để bỏ được khung game bị chặn (blocked: vd C:0d-04 rời phó bản khi bot đang đánh Ải — nút "nhận quà" trên
+         * bảng kết quả cũ của game) và chèn gói bot đúng ranh giới. Lệch khung thì chuyển thẳng như cũ.
+         */
+        private final java.io.ByteArrayOutputStream cur = new java.io.ByteArrayOutputStream();
+
+        private void pass(byte[] d) throws IOException {
             int i = 0;
             while (i < d.length) {
+                if (desync) { out.write(d, i, d.length - i); return; }
                 if (frameLeft > 0) {
                     int k = Math.min(frameLeft, d.length - i);
+                    cur.write(d, i, k);
                     frameLeft -= k;
                     i += k;
+                    if (frameLeft == 0) endFrame();
                     continue;
                 }
-                hdr[hdrHave++] = (byte) (d[i++] ^ 0xAD);
+                hdr[hdrHave++] = (byte) (d[i] ^ 0xAD);
+                cur.write(d[i]);
+                i++;
                 if (hdrHave == 4) {
                     hdrHave = 0;
-                    if ((hdr[0] & 0xFF) != 0xC0 || (hdr[1] & 0xFF) != 0x91) { desync = true; continue; }
-                    desync = false;
+                    if ((hdr[0] & 0xFF) != 0xC0 || (hdr[1] & 0xFF) != 0x91) {
+                        desync = true;
+                        out.write(cur.toByteArray());
+                        cur.reset();
+                        continue;
+                    }
                     frameLeft = Math.max(0, ((hdr[2] & 0xFF) | (hdr[3] & 0xFF) << 8) - 4);
+                    if (frameLeft == 0) endFrame();
                 }
             }
+        }
+
+        private void endFrame() throws IOException {
+            byte[] f = cur.toByteArray();
+            cur.reset();
+            if (f.length >= 8) {
+                int code = ((f[6] ^ 0xAD) & 0xFF) << 8 | ((f[7] ^ 0xAD) & 0xFF);
+                for (int b : blocked) if (b == code) { tapEvent("drop", String.format("%04x", code)); return; }
+            }
+            out.write(f);
         }
 
         private boolean atBoundary() {
