@@ -202,6 +202,7 @@ def info(it):
             "fit": s.get("fit", 0), "fit_name": FIT.get(s.get("fit", 0), ""), "suit": s.get("suit", 0),
             "enh": it.get("enh", 0), "refine": it.get("refine", 0),
             "aff": [[ATTR.get(a, "#%d" % a), v] for a, v in it.get("aff") or []],
+            "base": [[ATTR[a], v] for a, v in s.get("a") or [] if a >= 200 and a in ATTR and v],
             "sig": sig(it), "desc": desc[:240], "equip": bool(s.get("fit"))}
 
 

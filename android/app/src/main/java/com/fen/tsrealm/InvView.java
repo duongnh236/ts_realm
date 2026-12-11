@@ -1,6 +1,5 @@
 package com.fen.tsrealm;
 
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
@@ -36,7 +35,7 @@ class InvView extends LinearLayout {
     private final String tab;
     private final SharedPreferences prefs;
     private final ViewGroup units, worn, bagBox, filters;
-    private final LinearLayout sets;
+    private final LinearLayout sets, sheet;
     private final TextView state, log;
     private JSONObject data;
     private String unit = "0";                       // "0" nhân vật, "1".."4" võ tướng
@@ -54,7 +53,7 @@ class InvView extends LinearLayout {
         int gap = Ui.dp(c, 6);
         LinearLayout card = Ui.card(c, "🎒 Rương · 👕 Tủ đồ");
         card.addView(Ui.text(c, "Chọn nhân vật / võ tướng, lưu bộ đồ đang mặc (đặt tên) rồi bấm Thay để mặc lại cả bộ. "
-                + "Bấm món trong túi để xem chỉ số, so với món đang mặc và mặc ngay. Thay đồ ngoài trận.", 12, Ui.DIM));
+                + "Bấm món để xem chỉ số (hiện ngay dưới hàng Đang mặc), so với món đang mặc và mặc ngay. Thay đồ ngoài trận.", 12, Ui.DIM));
         state = Ui.text(c, "Đang tải…", 12, Ui.DIM);
         state.setPadding(0, gap, 0, 0);
         card.addView(state);
@@ -64,6 +63,12 @@ class InvView extends LinearLayout {
         card.addView(label(c, "👕 Đang mặc"));
         worn = new Flow(c, gap);
         card.addView(worn);
+        sheet = new LinearLayout(c);
+        sheet.setOrientation(VERTICAL);
+        sheet.setVisibility(GONE);
+        LayoutParams slp = new LayoutParams(-1, -2);
+        slp.topMargin = gap * 2;
+        card.addView(sheet, slp);
         LinearLayout sh = Ui.row(c);
         sh.setGravity(Gravity.CENTER_VERTICAL);
         sh.setPadding(0, gap * 2, 0, 0);
@@ -381,22 +386,134 @@ class InvView extends LinearLayout {
         return sb.toString();
     }
 
+    // ---------- bảng nhỏ ngay trong mục (không dùng hộp thoại: trong bảng nổi 📋 hộp thoại bật ở app phía sau game)
+    private void sheet(String title, View body, String[] labels, int[] colors, Runnable[] acts) {
+        Context c = getContext();
+        int gap = Ui.dp(c, 6);
+        sheet.removeAllViews();
+        android.graphics.drawable.GradientDrawable g = Ui.round(c, 0xFF262B36, 12);
+        g.setStroke(Ui.dp(c, 1), Ui.ACCENT);
+        sheet.setBackground(g);
+        sheet.setPadding(gap * 2, gap * 2, gap * 2, gap * 2);
+        LinearLayout hr = Ui.row(c);
+        hr.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = Ui.text(c, title, 14, Ui.TEXT);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        hr.addView(t, new LayoutParams(0, -2, 1f));
+        TextView x = chip(c, "✕", Ui.DIM);
+        x.setOnClickListener(v -> closeSheet());
+        hr.addView(x);
+        sheet.addView(hr);
+        if (body != null) {
+            LayoutParams lp = new LayoutParams(-1, -2);
+            lp.topMargin = gap;
+            sheet.addView(body, lp);
+        }
+        if (labels != null && labels.length > 0) {
+            Flow br = new Flow(c, gap);
+            br.setPadding(0, gap * 2, 0, 0);
+            for (int i = 0; i < labels.length; i++) {
+                final Runnable a = acts[i];
+                TextView b = chip(c, labels[i], colors[i]);
+                b.setTextSize(13);
+                b.setOnClickListener(v -> { closeSheet(); if (a != null) a.run(); });
+                br.addView(b);
+            }
+            sheet.addView(br);
+        }
+        sheet.setVisibility(VISIBLE);
+        sheet.post(() -> sheet.requestRectangleOnScreen(new android.graphics.Rect(0, 0, sheet.getWidth(), sheet.getHeight()), false));
+    }
+
+    private void closeSheet() {
+        sheet.removeAllViews();
+        sheet.setVisibility(GONE);
+    }
+
+    private View statView(JSONObject it, String head) {
+        Context c = getContext();
+        LinearLayout v = new LinearLayout(c);
+        v.setOrientation(VERTICAL);
+        if (head != null) {
+            TextView h = Ui.text(c, head, 12, Ui.ACCENT);
+            h.setTypeface(Typeface.DEFAULT_BOLD);
+            h.setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 2));
+            v.addView(h);
+        }
+        int q = Math.max(0, Math.min(5, it.optInt("q")));
+        LinearLayout r = Ui.row(c);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        Bitmap bm = icons.get(it.optInt("id"));
+        if (bm != null) {
+            ImageView iv = new ImageView(c);
+            iv.setImageBitmap(bm);
+            LayoutParams lp = new LayoutParams(Ui.dp(c, 44), Ui.dp(c, 44));
+            lp.rightMargin = Ui.dp(c, 8);
+            r.addView(iv, lp);
+        }
+        LinearLayout col = new LinearLayout(c);
+        col.setOrientation(VERTICAL);
+        TextView n = Ui.text(c, it.optString("name"), 13, Q_COLOR[q]);
+        n.setTypeface(Typeface.DEFAULT_BOLD);
+        col.addView(n);
+        StringBuilder sb = new StringBuilder(it.optString("quality"));
+        if (it.optInt("lv") > 0) sb.append(" · Lv ").append(it.optInt("lv"));
+        sb.append(" · ").append(it.optString("fit_name"));
+        if (it.optInt("enh") > 0) sb.append(" · +").append(it.optInt("enh"));
+        if (it.optInt("refine") > 0) sb.append(" · tinh luyện ").append(it.optInt("refine"));
+        col.addView(Ui.text(c, sb.toString(), 11, Ui.DIM));
+        r.addView(col, new LayoutParams(0, -2, 1f));
+        v.addView(r);
+        JSONArray a = it.optJSONArray("base");
+        JSONArray f = it.optJSONArray("aff");
+        if ((a == null || a.length() == 0) && (f == null || f.length() == 0))
+            v.addView(Ui.text(c, "Không có chỉ số cộng thêm", 12, Ui.DIM));
+        addStats(c, v, a, Ui.TEXT, "");
+        addStats(c, v, f, 0xFF7FE0A0, "✦ ");
+        return v;
+    }
+
+    private static void addStats(Context c, LinearLayout v, JSONArray a, int color, String pre) {
+        if (a == null) return;
+        for (int i = 0; i < a.length(); i++) {
+            JSONArray p = a.optJSONArray(i);
+            LinearLayout r = Ui.row(c);
+            r.addView(Ui.text(c, pre + p.optString(0), 13, color), new LayoutParams(0, -2, 1f));
+            r.addView(Ui.text(c, (p.optInt(1) >= 0 ? "+" : "") + p.optInt(1), 13, color));
+            v.addView(r);
+        }
+    }
+
     private void detail(JSONObject it, boolean wornTile) {
         Context c = getContext();
-        StringBuilder sb = new StringBuilder(stats(it));
-        String desc = it.optString("desc");
-        if (!desc.isEmpty()) sb.append("\n\n").append(desc);
+        LinearLayout body = new LinearLayout(c);
+        body.setOrientation(VERTICAL);
+        body.addView(statView(it, null));
         JSONObject cur = wornOf(unit).optJSONObject(String.valueOf(it.optInt("fit")));
-        if (!wornTile && cur != null) {
-            sb.append("\n\n— Đang mặc (").append(unitName(unit)).append("): ").append(cur.optString("name")).append("\n")
-                    .append(stats(cur));
+        if (!wornTile && cur != null) body.addView(statView(cur, "Đang mặc (" + unitName(unit) + ")"));
+        String desc = it.optString("desc");
+        if (!desc.isEmpty()) {
+            TextView d = Ui.text(c, desc, 11, Ui.DIM);
+            d.setPadding(0, Ui.dp(c, 8), 0, 0);
+            body.addView(d);
         }
-        AlertDialog.Builder b = new AlertDialog.Builder(c).setTitle(it.optString("name")).setMessage(sb.toString())
-                .setNegativeButton("Đóng", null);
-        if (!wornTile) b.setPositiveButton("Mặc cho " + unitName(unit), (d, w) ->
-                Py.call(x -> { if (!x.optBoolean("ok")) toast(x.optString("error")); else toast("Đã gửi lệnh mặc"); poll(); },
-                        "inv_equip", tab, Integer.parseInt(unit), it.optInt("slot")));
-        b.show();
+        if (wornTile) { sheet(it.optString("fit_name") + " · " + unitName(unit), body, null, null, null); return; }
+        sheet("Món trong túi (ô " + it.optInt("slot") + ")", body, new String[]{"👕 Mặc cho " + unitName(unit)},
+                new int[]{Ui.OK}, new Runnable[]{() -> Py.call(x -> {
+                    if (!x.optBoolean("ok")) toast(x.optString("error"));
+                    else toast("Đã mặc " + it.optString("name"));
+                    poll();
+                }, "inv_equip", tab, Integer.parseInt(unit), it.optInt("slot"))});
+    }
+
+    private void askName(String title, String value, java.util.function.Consumer<String> done) {
+        Context c = getContext();
+        EditText e = Ui.field(c, "Tên bộ (vd Bộ dame, Bộ thủ)", false);
+        e.setText(value);
+        e.setSelectAllOnFocus(true);
+        sheet(title, e, new String[]{"💾 Lưu", "Huỷ"}, new int[]{Ui.OK, Ui.DIM},
+                new Runnable[]{() -> done.accept(e.getText().toString().trim()), null});
+        e.requestFocus();
     }
 
     // ---------- bộ đồ
@@ -404,63 +521,56 @@ class InvView extends LinearLayout {
         if (data == null) return;
         JSONObject eq = wornOf(unit);
         if (eq.length() == 0) { toast("Chưa thấy đồ đang mặc"); return; }
-        Context c = getContext();
-        EditText e = Ui.field(c, "Tên bộ (vd Bộ dame, Bộ thủ)", false);
         JSONArray cur = allSets().optJSONArray(setKey(unit));
-        e.setText("Bộ " + ((cur == null ? 0 : cur.length()) + 1));
-        new AlertDialog.Builder(c).setTitle("Lưu bộ đồ của " + unitName(unit)).setView(e)
-                .setPositiveButton("Lưu", (d, w) -> {
-                    try {
-                        JSONArray items = new JSONArray();
-                        for (int f = 1; f <= 6; f++) {
-                            JSONObject it = eq.optJSONObject(String.valueOf(f));
-                            if (it == null) continue;
-                            items.put(new JSONObject().put("fit", f).put("id", it.optInt("id")).put("sig", it.optString("sig"))
-                                    .put("name", it.optString("name")));
-                        }
-                        JSONObject all = allSets();
-                        JSONArray list = all.optJSONArray(setKey(unit));
-                        if (list == null) list = new JSONArray();
-                        String nm = e.getText().toString().trim();
-                        list.put(new JSONObject().put("name", nm.isEmpty() ? "Bộ " + (list.length() + 1) : nm).put("items", items));
-                        all.put(setKey(unit), list);
-                        prefs.edit().putString("inv_sets", all.toString()).apply();
-                    } catch (Exception ignored) {}
-                    shown = "";
-                    render();
-                }).setNegativeButton("Huỷ", null).show();
+        askName("Lưu bộ đồ của " + unitName(unit), "Bộ " + ((cur == null ? 0 : cur.length()) + 1), nm -> {
+            try {
+                JSONArray items = new JSONArray();
+                for (int f = 1; f <= 6; f++) {
+                    JSONObject it = eq.optJSONObject(String.valueOf(f));
+                    if (it == null) continue;
+                    items.put(new JSONObject().put("fit", f).put("id", it.optInt("id")).put("sig", it.optString("sig"))
+                            .put("name", it.optString("name")));
+                }
+                JSONObject all = allSets();
+                JSONArray list = all.optJSONArray(setKey(unit));
+                if (list == null) list = new JSONArray();
+                list.put(new JSONObject().put("name", nm.isEmpty() ? "Bộ " + (list.length() + 1) : nm).put("items", items));
+                all.put(setKey(unit), list);
+                prefs.edit().putString("inv_sets", all.toString()).apply();
+                toast("Đã lưu " + (nm.isEmpty() ? "bộ" : nm));
+            } catch (Exception ignored) {}
+            shown = "";
+            render();
+        });
     }
 
     private void renameSet(int idx) {
-        Context c = getContext();
         JSONObject all = allSets();
         JSONArray list = all.optJSONArray(setKey(unit));
         if (list == null || idx >= list.length()) return;
-        EditText e = Ui.field(c, "Tên bộ", false);
-        e.setText(list.optJSONObject(idx).optString("name"));
-        new AlertDialog.Builder(c).setTitle("Đổi tên bộ").setView(e).setPositiveButton("Lưu", (d, w) -> {
+        askName("Đổi tên bộ", list.optJSONObject(idx).optString("name"), nm -> {
             try {
-                list.optJSONObject(idx).put("name", e.getText().toString().trim());
+                list.optJSONObject(idx).put("name", nm);
                 all.put(setKey(unit), list);
                 prefs.edit().putString("inv_sets", all.toString()).apply();
             } catch (Exception ignored) {}
             shown = "";
             render();
-        }).setNegativeButton("Huỷ", null).show();
+        });
     }
 
     private void deleteSet(int idx) {
         JSONObject all = allSets();
         JSONArray list = all.optJSONArray(setKey(unit));
         if (list == null || idx >= list.length()) return;
-        new AlertDialog.Builder(getContext()).setTitle("Xoá bộ \"" + list.optJSONObject(idx).optString("name") + "\"?")
-                .setPositiveButton("Xoá", (d, w) -> {
+        sheet("Xoá bộ \"" + list.optJSONObject(idx).optString("name") + "\"?", null, new String[]{"🗑 Xoá", "Huỷ"},
+                new int[]{Ui.BAD, Ui.DIM}, new Runnable[]{() -> {
                     list.remove(idx);
                     try { all.put(setKey(unit), list); } catch (Exception ignored) {}
                     prefs.edit().putString("inv_sets", all.toString()).apply();
                     shown = "";
                     render();
-                }).setNegativeButton("Huỷ", null).show();
+                }, null});
     }
 
     private void applySet(JSONObject s) {
