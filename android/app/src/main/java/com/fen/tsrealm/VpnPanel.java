@@ -28,6 +28,7 @@ final class VpnPanel extends LinearLayout {
     private final Activity act;
     private final TextView state, who, battle, pets, log, file;
     private final Button toggle;
+    private Button float_;
     private final android.widget.CheckBox auto;
     private final android.widget.EditText autoDelay;
     private final TextView autoState;
@@ -85,6 +86,14 @@ final class VpnPanel extends LinearLayout {
         r.addView(game);
         r.addView(nf);
         card.addView(r);
+        LinearLayout r2 = Ui.row(c);
+        r2.setPadding(0, Ui.dp(c, 6), 0, 0);
+        float_ = Ui.button(c, "🫧  Bot nổi trên game", Ui.ACCENT);
+        float_.setOnClickListener(v -> onFloat());
+        r2.addView(float_);
+        card.addView(r2);
+        card.addView(Ui.text(c, "Đừng chuyển qua lại giữa app bot và game: game bị đưa xuống nền dễ rớt kết nối. "
+                + "Bật 🫧 rồi ở yên trong game — cửa sổ nổi có trận, AUTO, Boss · Ải và log.", 11, Ui.DIM));
         state = Ui.text(c, "", 13, Ui.TEXT);
         state.setPadding(0, Ui.dp(c, 8), 0, 0);
         card.addView(state);
@@ -207,16 +216,33 @@ final class VpnPanel extends LinearLayout {
         postDelayed(this::refreshButton, 800);
     }
 
+    private void onFloat() {
+        if (GameOverlay.shown()) { GameOverlay.hide(); refreshFloat(); return; }
+        if (!GameOverlay.allowed(act)) {
+            toast("Bật \"Hiển thị trên ứng dụng khác\" cho TS Realm rồi quay lại bấm 🫧");
+            GameOverlay.askPermission(act);
+            return;
+        }
+        GameOverlay.show(act);
+        refreshFloat();
+    }
+
+    private void refreshFloat() {
+        if (float_ != null) float_.setText(GameOverlay.shown() ? "🫧  Tắt bot nổi" : "🫧  Bot nổi trên game");
+    }
+
     private void openGame() {
         Intent i = act.getPackageManager().getLaunchIntentForPackage(GameVpn.GAME_PKG);
         if (i == null) { toast("Chưa cài app game TS Legend (" + GameVpn.GAME_PKG + ")"); return; }
         if (!GameVpn.running) toast("Nhớ bật VPN trước khi vào game để bot đọc được gói");
+        if (GameOverlay.allowed(act)) GameOverlay.show(act);      // vào game là có bot nổi luôn
         act.startActivity(i);
     }
 
     // ---------------------------------------------------------------- cập nhật (MainActivity gọi mỗi giây)
     void poll() {
         refreshButton();
+        refreshFloat();
         acc.poll();
         if (polling) return;
         polling = true;

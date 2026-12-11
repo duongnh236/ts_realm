@@ -182,8 +182,8 @@ class Tap:
 
     def _auto_turn(self, real):
         """S:34-01 tới lượt: AUTO bật thì đợi ``delay`` giây, game / người chơi chưa ra lệnh (C:32-01) thì bot ra."""
-        if not AUTO["on"] or not self.c.alive:
-            return
+        if not AUTO["on"] or not self.c.alive or _boss_busy():
+            return                                 # đang chạy Boss / Ải trên kết nối game: Fighter của Boss lo
         tid = self.turn_id
 
         def go():
@@ -386,6 +386,46 @@ def vpn_new_file():
 def vpn_target():
     """Máy chủ game mặc định cho VPN (lấy theo bot)."""
     return json.dumps({"ok": True, "host": LL.HOST, "port": LL.PORT}, ensure_ascii=False)
+
+
+def _boss_busy():
+    try:
+        from . import boss_api
+        return boss_api.busy(TAB)
+    except Exception:
+        return False
+
+
+def vpn_overlay():
+    """Bản tóm tắt cho cửa sổ nổi trên game (GameOverlay.java): trận, AUTO, Boss / Ải, vài dòng log."""
+    t = _TAP
+    out = {"running": t is not None, "connected": False, "char": "", "battle": None,
+           "auto": {"on": AUTO["on"], "turns": 0, "skipped": 0}, "boss": None, "lines": []}
+    if t is not None:
+        st = t.status()
+        out["connected"], out["char"] = st["connected"], st["char"]
+        out["auto"] = st["auto"]
+        b = st.get("battle")
+        if b and b.get("on"):
+            mine = [u for u in b.get("units") or () if u.get("side") == "mine"]
+            foes = [u for u in b.get("units") or () if u.get("side") == "foe" and (u.get("hp") or 0) > 0]
+            out["battle"] = {"turns": b.get("turns", 0), "foes": len(foes),
+                             "mine": [[u.get("name") or "?", u.get("hp") or 0, u.get("maxhp") or 0,
+                                       u.get("sp") or 0, u.get("maxsp") or 0] for u in sorted(mine, key=lambda u: not u.get("main"))[:5]]}
+        out["lines"] = [x for x in st["lines"] if not any(k in x for k in ("⬆ ", "⬇ ", "🤖 "))][-4:]
+    try:
+        from . import boss_api
+        r = boss_api._RUNS.get(TAB)
+        if r is not None:
+            bs = r.st or {}
+            out["boss"] = {"running": r.running, "title": bs.get("title", ""), "state": bs.get("state", ""),
+                           "fights": bs.get("fights", 0), "wins": bs.get("wins", 0), "losses": bs.get("losses", 0),
+                           "max_losses": bs.get("max_losses", 0)}
+            if r.running or not out["lines"]:
+                out["lines"] = list(r.lines[-4:])
+    except Exception:
+        pass
+    return json.dumps(out, ensure_ascii=False)
 
 
 def vpn_auto(on="false", delay=""):

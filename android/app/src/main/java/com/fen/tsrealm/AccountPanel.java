@@ -189,7 +189,7 @@ class AccountPanel extends LinearLayout {
         if (lgOut != null) lgOut.setVisibility(GONE);
         if (lgSkip != null) lgSkip.setVisibility(GONE);
         for (int i = 0; i < secChips.length; i++)
-            if (i != SEC_LOHK && i != SEC_SOUL && i != SEC_RULE) secChips[i].setVisibility(GONE);
+            if (i != SEC_LOHK && i != SEC_SOUL && i != SEC_RULE && i != SEC_BOSS) secChips[i].setVisibility(GONE);
         setLegendIn(true);
         showSection(SEC_LOHK);
     }

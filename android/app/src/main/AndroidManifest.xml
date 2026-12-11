@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- nút ⟳ Cập nhật: tải APK từ GitHub Release rồi mở trình cài đặt -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- chế độ 📡 Game thật: cửa sổ bot nổi trên game (GameOverlay), người dùng tự bật trong cài đặt -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- 🎮 Mở game: tìm app TS Legend chính thức để mở / để VPN chỉ bắt app đó -->
     <queries>
         <package android:name="mycard.chinesegamer.tsm" />
