@@ -345,6 +345,8 @@ def soul_skills(nid, souls):
     """Skill hồn (Soul.AppendSoulSkills): hồn đang gắn cho võ tướng ``nid`` (rSoul.equipId = mã võ tướng) -> tối đa
     4 skill. ``souls``: dict sn -> hồn của legend_soul (S:120-008)."""
     out = []
+    if not nid:                          # equip 0 = hồn chưa gắn cho ai
+        return out
     for so in list((souls or {}).values()):
         if so.get("equip") == nid:
             out += [k["id"] for k in so.get("skills", ()) if k.get("id")]

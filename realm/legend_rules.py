@@ -143,9 +143,14 @@ def track(c, pkt):
     if op == 0x0F and sub == 0x08 and b:
         r["pets"] = {p["slot"]: p for p in AI.parse_pets(b)}
     elif op == 0x0F and sub == 0x01 and len(b) >= 11 and struct.unpack_from("<q", b)[0] == me:
+        # chưa có mẫu gói này trong capture: chỉ nhận khi mã võ tướng hợp lệ (gói cập nhật chỉ số cùng mã 0f-01 từng
+        # ghi đè ô thành "Võ tướng 0" và gom hết hồn chưa gắn của túi vào đó); cùng con thì giữ thông tin cũ (cấp skill,
+        # vũ khí) để không mất skill
         slot, nid = b[8], struct.unpack_from("<H", b, 9)[0]
-        old = r["gone"].pop(nid, None) or {}
-        r["pets"][slot] = {"slot": slot, "npc": nid, "lv": old.get("lv", 0), "name": old.get("name", "")}
+        cur = r["pets"].get(slot)
+        if nid and AI.npc_info(nid) and not (cur and cur.get("npc") == nid):
+            old = r["gone"].pop(nid, None) or {}
+            r["pets"][slot] = dict(old, slot=slot, npc=nid)
     elif op == 0x0F and sub == 0x02 and len(b) >= 9 and struct.unpack_from("<q", b)[0] == me:
         p = r["pets"].pop(b[8], None)
         if p:
@@ -195,7 +200,7 @@ def unit_skills(c, nid=None):
     if w and AI.skill(w) and w not in have:
         out.append((w, "VK"))
         have.add(w)
-    for k in AI.soul_skills(nid, getattr(c, "souls", None)):
+    for k in AI.soul_skills(nid, getattr(c, "souls", None)) if nid else ():
         if AI.skill(k) and k not in have:
             out.append((k, "Hồn"))
             have.add(k)
@@ -209,6 +214,8 @@ def roster(c):
           "skills": [card(s, t) for s, t in unit_skills(c, None)]}
     pets = []
     for slot, p in sorted(r["pets"].items()):
+        if not p.get("npc"):
+            continue
         d = AI.npc_info(p["npc"])
         line = r.get("lineup") or []
         pets.append({"key": "c%d" % slot, "slot": slot, "npc": p["npc"], "lv": p.get("lv", 0),
@@ -217,7 +224,7 @@ def roster(c):
                      "order": line.index(p["npc"]) if p["npc"] in line else -1,
                      "skills": [card(s, t) for s, t in unit_skills(c, p["npc"])]})
     cart = []
-    for slot, p in sorted(r["cart"].items(), key=lambda kv: -kv[1].get("lv", 0)):
+    for slot, p in sorted(((k, v) for k, v in r["cart"].items() if v.get("npc")), key=lambda kv: -kv[1].get("lv", 0)):
         d = AI.npc_info(p["npc"])
         cart.append({"key": "x%d" % slot, "slot": slot, "npc": p["npc"], "lv": p.get("lv", 0),
                      "name": _npc_name(p["npc"], p.get("name", "")), "el": d[0] if d else 0,
