@@ -232,7 +232,7 @@ class TeamRun:
             self.evts += 1
             self.last_pkt = time.time()
             from .legend_walk import bot_next
-            if bot_next(self.c, b):                       # kiểu 3 = vào trận, không bấm tiếp; VPN: game tự bấm phần còn lại
+            if bot_next(self.c, b, self.log):                       # kiểu 3 = vào trận, không bấm tiếp; VPN: game tự bấm phần còn lại
                 self.c.send(0x14, 0x06)
         elif op == 0x14 and sub == 0x08:
             self.busy = False

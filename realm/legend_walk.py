@@ -59,14 +59,59 @@ def arrive(c, p, timeout=6.0, near=36, sleep=time.sleep, log=None):
     return q is not None and math.dist(q, p) <= near * 2
 
 
-def bot_next(c, b):
+def tap_ready():
+    try:
+        from java import jclass
+        return bool(jclass("com.fen.tsrealm.TapService").ready())
+    except Exception:
+        return False
+
+
+def _tap(fx, fy):
+    try:
+        from java import jclass
+        return bool(jclass("com.fen.tsrealm.TapService").tap(float(fx), float(fy)))
+    except Exception:
+        return False
+
+
+TAP_AT = (0.30, 0.45)          # vùng giữa-trái màn hình (ngoài bảng nổi bên phải); hộp thoại phủ mặt nạ cả màn hình
+
+
+def _tap_talk(c, log=None):
+    """Đọc hộp thoại như người (0,6–1,6s) rồi chạm thật; game tự gửi C:014-006. Không thấy game gửi trong ~2,5s thì
+    chạm lại 1 lần, vẫn không thì bot tự gửi (log báo)."""
+    time.sleep(random.uniform(0.6, 1.6))
+    for attempt in range(2):
+        t0 = time.time()
+        if not _tap(*TAP_AT):
+            break
+        while time.time() - t0 < 2.5:
+            if getattr(c, "_game_next", 0) >= t0:
+                return
+            time.sleep(0.05)
+        time.sleep(random.uniform(0.3, 0.7))
+    try:
+        c.send(0x14, 0x06)
+    except Exception:
+        pass
+    if log and not getattr(c, "_tap_warned", False):
+        c._tap_warned = True
+        log("⚠️ Chạm hộp thoại không ăn — bot tự đi tiếp (xem lại chỗ chạm / Trợ năng)")
+
+
+def bot_next(c, b, log=None):
     """Bot có phải tự bấm tiếp (C:014-006) sự kiện S:014-001..006 thân ``b`` không. Bot: mọi kiểu trừ trận (3).
-    VPN: game tự bấm tiếp các kiểu không cần người (EventManager.NextEvent) -> bot chỉ bấm khung thoại (1) / tương tác
-    (6) mà GameVpn đã giấu khỏi game; bấm trùng thì server lệch bước, game còn treo hộp thoại."""
+    VPN: game tự bấm tiếp các kiểu không cần người (EventManager.NextEvent). Khung thoại (1): có Trợ năng thì game hiện
+    hộp thoại và bot CHẠM OK thật (game tự gửi), không thì GameVpn giấu và bot tự gửi; tương tác (6) luôn giấu + bot gửi."""
     kind = b[4] if len(b) > 4 else -1
     if kind == 3:
         return False
     if is_vpn(c):
+        if kind == 1 and tap_ready():
+            import threading
+            threading.Thread(target=_tap_talk, args=(c, log), daemon=True, name="tap-talk").start()
+            return False
         return kind in (1, 6)
     return True
 

@@ -92,7 +92,18 @@ final class VpnPanel extends LinearLayout {
         float_ = Ui.button(c, "🫧  Bot nổi trên game", Ui.ACCENT);
         float_.setOnClickListener(v -> onFloat());
         r2.addView(float_);
+        tapBtn = Ui.button(c, "👆  Trợ năng", Ui.OFF);
+        tapBtn.setOnClickListener(v -> {
+            if (TapService.ready()) toast("Đã bật Trợ năng: bot chạm OK hộp thoại game như ngón tay");
+            else {
+                toast("Mở Trợ năng › TS Realm · bấm hộp thoại game › Bật");
+                TapService.openSettings(act);
+            }
+        });
+        r2.addView(tapBtn);
         card.addView(r2);
+        card.addView(Ui.text(c, "👆 Trợ năng (tuỳ chọn, fen tự bật 1 lần): hộp thoại nói chuyện của game vẫn hiện, bot chạm OK "
+                + "như người thật (game tự gửi gói). Chưa bật thì bot giấu hộp thoại và tự đi tiếp.", 11, Ui.DIM));
         buildPkg(c, card);
         card.addView(Ui.text(c, "Đừng chuyển qua lại giữa app bot và game: game bị đưa xuống nền dễ rớt kết nối. "
                 + "Bật 🫧 rồi ở yên trong game — cửa sổ nổi có trận, AUTO, Boss · Ải và log.", 11, Ui.DIM));
@@ -229,8 +240,11 @@ final class VpnPanel extends LinearLayout {
         refreshFloat();
     }
 
+    private Button tapBtn;
+
     private void refreshFloat() {
         if (float_ != null) float_.setText(GameOverlay.shown() ? "🫧  Tắt bot nổi" : "🫧  Bot nổi trên game");
+        if (tapBtn != null) tapBtn.setText(TapService.ready() ? "👆  Trợ năng: bật" : "👆  Bật Trợ năng");
     }
 
     // ---------------------------------------------------------------- chọn app game (bản chính thức / bản clone)

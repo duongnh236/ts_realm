@@ -50,6 +50,19 @@
         </service>
         <!-- Chế độ 📡 Game thật: VPN chỉ bắt app game TS Legend tới server game, đọc gói (GameVpn.java) -->
         <service
+            android:name=".TapService"
+            android:exported="false"
+            android:label="TS Realm · bấm hộp thoại game"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/tap_service" />
+        </service>
+
+        <service
             android:name=".GameVpn"
             android:exported="false"
             android:permission="android.permission.BIND_VPN_SERVICE">

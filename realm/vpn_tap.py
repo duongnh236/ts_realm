@@ -274,6 +274,8 @@ class Tap:
                 self.c.pos = struct.unpack_from("<HH", pkt, 10)   # game tự đi: giữ vị trí cho bot (Boss thế giới)
             except Exception:
                 pass
+        if d == "C" and not bot and (op, sub) == (0x14, 0x06):
+            self.c._game_next = time.time()          # game tự bấm "đi tiếp" (vd sau khi bot chạm OK hộp thoại)
         if d == "C" and not bot and (op, sub) == (0x32, 0x01):
             self.user_acted = True                 # người chơi / auto của game đã ra lệnh lượt này
         if d == "S" and (op, sub) == (0x34, 0x01):

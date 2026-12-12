@@ -441,7 +441,8 @@ public class GameVpn extends VpnService {
             int op = (all[i + 6] ^ 0xAD) & 0xFF, sub = (all[i + 7] ^ 0xAD) & 0xFF;
             if (op != 0x14 || sub < 1 || sub > 6) return false;
             int kind = (all[i + 9 + 4] ^ 0xAD) & 0xFF;                // kiểu kết quả sự kiện
-            return kind == 1 || kind == 6;
+            // khung thoại (1): có Trợ năng thì để game hiện, bot chạm OK thật (TapService); chưa bật thì giấu, bot tự đi tiếp
+            return kind == 6 || (kind == 1 && !TapService.ready());
         }
 
         private void fromServer(byte[] d) throws InterruptedException {

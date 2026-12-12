@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">TS Realm</string>
+    <string name="tap_service_desc">TS Realm chạm nút OK của hộp thoại nói chuyện trong game TS Legend (chế độ 📡 VPN) như ngón tay, khi bot đang tự chạy Phó bản / Boss / Tháp / 2K. Không đọc nội dung màn hình.</string>
 </resources>
