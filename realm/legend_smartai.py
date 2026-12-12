@@ -683,6 +683,8 @@ class SmartAI:
             return None
         best = bt = bv = None
         for sid in sks:
+            if sid in (ATTACK, DEFEND):          # Đấu Vật không đua với skill: chỉ dùng khi không còn skill dame nào
+                continue
             s = skill(sid)
             if not (s and s.get("atk") and self.can_pay(me, sid)):
                 continue
@@ -720,16 +722,26 @@ class SmartAI:
         return best, bt
 
     def pw(self, me, sid):
-        """Dame / mục tiêu của skill so với đánh thường: số đo thật trong trận (nếu đủ) hơn số wiki."""
+        """Dame / mục tiêu của skill (chỉ để XẾP các skill với nhau): số đo thật trong trận (nếu đủ) hơn số wiki.
+        Hệ số wiki tính theo đòn vật lý; skill phép ăn theo Int nên số wiki thấp quá -> sàn theo SP / số mục tiêu;
+        skill không có hệ số (0) ước theo SP thay vì coi như vô dụng."""
         if self.learned is not None:
             r = self.learned(me, sid)
             if r is not None:
                 return max(0.05, r)
+        s = skill(sid) or {}
         try:
             from .legend_rules import power
-            return max(0.05, power(sid))
+            p = power(sid)
         except Exception:
-            return 1.0
+            p = 1.0
+        n = max(1, s.get("n", 1))
+        est = min(3.0, 0.8 + s.get("sp", 0) / 60.0) / (1.0 if n == 1 else (1.6 if n < 5 else 2.2))
+        if p <= 0:
+            return max(0.05, est)
+        if not s.get("phys"):
+            p = max(p, est)
+        return max(0.05, p)
 
     def decide(self, me, sks, units, rule=None):
         """-> (skill, đơn vị đích, lý do). Không có địch nào -> (DEFEND, me, "def").
@@ -797,6 +809,17 @@ class SmartAI:
         """Skill dame có lợi nhất lúc này (đông quái -> đánh lan, còn ít -> đòn đơn mạnh). ``plain``: không có skill
         nào dùng được thì đánh thường con ít máu nhất thay vì phòng thủ."""
         got = self.damage(me, sks, units)
+        if got and got[0] == ATTACK:
+            es = [u for u in units if not u.ally and self.targetable(u)]
+            dm = [x for x in sks if x not in (ATTACK, DEFEND) and (skill(x) or {}).get("atk")]
+            if not dm:
+                why = "không có skill dame"
+            elif not any(self.can_pay(me, x) for x in dm):
+                need = min((skill(x) or {}).get("sp", 0) for x in dm)
+                why = "thiếu SP %d/%d" % (me.sp, need) + (" (chừa %d hồi máu)" % self.keep if self.keep else "")
+            else:
+                why = "skill dame không dùng được (khống chế đơn)"
+            return ATTACK, got[1], why
         if got:
             s = skill(got[0])
             n = sum(1 for u in units if not u.ally and self.targetable(u))
@@ -805,7 +828,7 @@ class SmartAI:
                 return got[0], got[1], "aoe·trúng %d/%d con" % (hits, n)
             return got[0], got[1], "dmg·còn %d con" % n if n <= self.cfg["finish_max_enemies"] else "dmg"
         es = [u for u in units if not u.ally and self.targetable(u)]
-        if es and (plain or not sks):
+        if es:
             return ATTACK, min(es, key=lambda u: u.pct), "dmg"
         return DEFEND, me, "def"
 
@@ -1126,6 +1149,14 @@ class Fighter:
     def _actions(self, acts):
         for sc, sr, sk, targets in acts:
             att = self.units.get((sc, sr))
+            if att is not None and att.mine and sk != self.sent.get(att.pos) and targets and \
+                    all((dc, dr) == (sc, sr) for dc, dr, _r, _a in targets):
+                # nhịp hiệu ứng đầu lượt (Chú Hồn / độc / Bạch Đế… tự trừ máu trên chính ô đó, area 0xFA): không phải
+                # hành động của đơn vị -> chỉ cập nhật chỉ số, KHÔNG coi là server đổi skill (trước bị cấm oan cả skill)
+                for dc, dr, _res, attrs in targets:
+                    for k, v in attrs:
+                        self._set(self.units.get((dc, dr)), k, v)
+                continue
             sp_seen = False
             for dc, dr, _res, attrs in targets:
                 u = self.units.get((dc, dr))
@@ -1143,11 +1174,13 @@ class Fighter:
             s = skill(sk)
             if s and not sp_seen and sk not in (ATTACK, DEFEND):
                 att.sp = max(0, att.sp - s.get("sp", 0))
-            if want and want not in (ATTACK, DEFEND) and sk != want:
+            if want and want not in (ATTACK, DEFEND) and sk != want and sk in (ATTACK, DEFEND):
+                # server thay bằng Đấu Vật / phòng thủ = không cho dùng skill (chưa học, thiếu SP thật…); bị đổi sang
+                # skill khác (hỗn loạn, phản bội, combo) không tính
                 key = (att.npc or "nv", want)
                 self.refused[key] = self.refused.get(key, 0) + 1
                 self.refused_now.add(key)
-                if self.refused[key] >= 2:
+                if self.refused[key] >= 3:
                     self.banned.add(key)
                 self._say("⚠️ %s gửi %s nhưng server dùng %s -> lần sau tránh skill này"
                           % (self._who(att), skill_name(want), skill_name(sk)))
