@@ -371,7 +371,8 @@ class LegendTower:
     def move_to(self, x, y):
         x, y = int(x), int(y)
         d = direction(self.pos, (x, y)) if self.pos else 4
-        self.lc.send(0x06, 0x01, struct.pack("<BHH", d, x, y))
+        from .legend_walk import step
+        step(self.lc, d, x, y)                    # VPN: nhân vật trong game tự đi tới điểm này
         self.pos = (x, y)
 
     def in_combat(self, idle_secs=1.5):

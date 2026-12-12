@@ -3,7 +3,6 @@ package com.fen.tsrealm;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
 import android.view.Gravity;
 import android.view.View;
@@ -145,30 +144,43 @@ class InvView extends LinearLayout {
         return b == null ? 0 : b.length();
     }
 
+    private static final java.util.concurrent.ExecutorService ICON_EXEC = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private boolean iconAsking, renderQueued;
+
+    /** Hỏi Python số hình của các món chưa có, rồi giải .tsg trong offline_core.pak bằng Java (TsgIcon) ở luồng nền. */
     private void loadIcons() {
-        if (data == null) return;
+        if (data == null || iconAsking) return;
         JSONArray ids = new JSONArray();
         JSONArray bag = data.optJSONArray("bag");
         if (bag != null) for (int i = 0; i < bag.length(); i++) {
-            JSONObject it = bag.optJSONObject(i);
-            if (it.optBoolean("equip") && !iconPath.containsKey(it.optInt("id"))) ids.put(it.optInt("id"));
+            int id = bag.optJSONObject(i).optInt("id");
+            if (!iconPath.containsKey(id)) ids.put(id);
         }
         for (JSONObject eq : allWorn()) if (!iconPath.containsKey(eq.optInt("id"))) ids.put(eq.optInt("id"));
         if (ids.length() == 0) return;
+        iconAsking = true;
         Py.call(x -> {
+            iconAsking = false;
+            String pak = x.optString("pak");
             JSONObject ic = x.optJSONObject("icons");
-            boolean got = false;
-            if (ic != null) for (java.util.Iterator<String> k = ic.keys(); k.hasNext(); ) {
+            for (int i = 0; i < ids.length(); i++) iconPath.put(ids.optInt(i), "");   // không có hình: khỏi hỏi lại
+            if (pak.isEmpty() || ic == null) return;
+            for (java.util.Iterator<String> k = ic.keys(); k.hasNext(); ) {
                 String id = k.next();
-                String p = ic.optString(id);
-                iconPath.put(Integer.parseInt(id), p);
-                Bitmap bm = BitmapFactory.decodeFile(p);
-                if (bm != null) { icons.put(Integer.parseInt(id), bm); got = true; }
+                final int iid = Integer.parseInt(id), no = ic.optInt(id);
+                iconPath.put(iid, String.valueOf(no));
+                ICON_EXEC.execute(() -> {
+                    Bitmap bm = TsgIcon.load(pak, no);
+                    if (bm == null) return;
+                    post(() -> {
+                        icons.put(iid, bm);
+                        if (!renderQueued) {                     // gom nhiều hình xong mới vẽ lại 1 lần
+                            renderQueued = true;
+                            postDelayed(() -> { renderQueued = false; shown = ""; render(); }, 250);
+                        }
+                    });
+                });
             }
-            if (!x.optBoolean("pak", true)) {           // máy không có offline_core.pak: không có hình, khỏi hỏi lại
-                for (int i = 0; i < ids.length(); i++) iconPath.put(ids.optInt(i), "");
-            }
-            if (got) render();
         }, "inv_icons", tab, ids.toString());
     }
 
@@ -456,20 +468,61 @@ class InvView extends LinearLayout {
         TextView n = Ui.text(c, it.optString("name"), 13, Q_COLOR[q]);
         n.setTypeface(Typeface.DEFAULT_BOLD);
         col.addView(n);
+        JSONArray main = it.optJSONArray("main");
         StringBuilder sb = new StringBuilder(it.optString("quality"));
-        if (it.optInt("lv") > 0) sb.append(" · Lv ").append(it.optInt("lv"));
+        if (main != null) sb.append(" · Thần Trang +").append(it.optInt("myth"));
         sb.append(" · ").append(it.optString("fit_name"));
         if (it.optInt("enh") > 0) sb.append(" · +").append(it.optInt("enh"));
         if (it.optInt("refine") > 0) sb.append(" · tinh luyện ").append(it.optInt("refine"));
         col.addView(Ui.text(c, sb.toString(), 11, Ui.DIM));
         r.addView(col, new LayoutParams(0, -2, 1f));
         v.addView(r);
+        if (it.optInt("lv") > 0) {                                   // như game: "Yêu cầu : 180"
+            TextView lv = Ui.text(c, "Yêu cầu cấp: " + it.optInt("lv"), 12, Ui.DIM);
+            lv.setPadding(0, Ui.dp(c, 4), 0, 0);
+            v.addView(lv);
+        }
+        if (main != null) {                                          // chỉ số chính Thần Trang: +x (MAX: y)
+            LinearLayout mr = Ui.row(c);
+            TextView ml = Ui.text(c, main.optString(0), 13, 0xFFFFFFFF);
+            ml.setTypeface(Typeface.DEFAULT_BOLD);
+            mr.addView(ml, new LayoutParams(0, -2, 1f));
+            TextView mv = Ui.text(c, "+" + main.optInt(1) + "  (MAX: " + main.optInt(2) + ")", 13, 0xFFFFFFFF);
+            mv.setTypeface(Typeface.DEFAULT_BOLD);
+            mr.addView(mv);
+            v.addView(mr);
+        }
         JSONArray a = it.optJSONArray("base");
         JSONArray f = it.optJSONArray("aff");
-        if ((a == null || a.length() == 0) && (f == null || f.length() == 0))
+        if (main == null && (a == null || a.length() == 0) && (f == null || f.length() == 0))
             v.addView(Ui.text(c, "Không có chỉ số cộng thêm", 12, Ui.DIM));
         addStats(c, v, a, Ui.TEXT, "");
         addStats(c, v, f, 0xFF7FE0A0, "✦ ");
+        JSONObject suit = it.optJSONObject("suit_set");
+        if (suit != null) {                                          // đồ bộ: số món đang mặc của bộ, dòng đủ món sáng lên
+            int have = 0;
+            JSONObject eq = wornOf(unit);
+            for (java.util.Iterator<String> k = eq.keys(); k.hasNext(); ) {
+                JSONObject w = eq.optJSONObject(k.next());
+                JSONObject ws = w == null ? null : w.optJSONObject("suit_set");
+                if (ws != null && ws.optInt("id") == suit.optInt("id")) have++;
+            }
+            TextView sh = Ui.text(c, "[" + suit.optString("name") + "] đồ bộ (" + have + "/" + suit.optInt("max") + ")"
+                    + " · " + unitName(unit), 12, 0xFFFFC857);
+            sh.setTypeface(Typeface.DEFAULT_BOLD);
+            sh.setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 2));
+            v.addView(sh);
+            JSONArray sa = suit.optJSONArray("attrs");
+            if (sa != null) for (int i = 0; i < sa.length(); i++) {
+                JSONArray p = sa.optJSONArray(i);
+                boolean on = have >= p.optInt(0);
+                LinearLayout sr = Ui.row(c);
+                sr.addView(Ui.text(c, (on ? "✓ " : "   ") + p.optInt(0) + " cái: " + p.optString(1), 12,
+                        on ? 0xFF7FE0A0 : 0xFF6B717C), new LayoutParams(0, -2, 1f));
+                sr.addView(Ui.text(c, "+" + p.optInt(2), 12, on ? 0xFF7FE0A0 : 0xFF6B717C));
+                v.addView(sr);
+            }
+        }
         return v;
     }
 
@@ -479,7 +532,8 @@ class InvView extends LinearLayout {
             JSONArray p = a.optJSONArray(i);
             LinearLayout r = Ui.row(c);
             r.addView(Ui.text(c, pre + p.optString(0), 13, color), new LayoutParams(0, -2, 1f));
-            r.addView(Ui.text(c, (p.optInt(1) >= 0 ? "+" : "") + p.optInt(1), 13, color));
+            int x = p.optInt(2);
+            r.addView(Ui.text(c, (p.optInt(1) >= 0 ? "+" : "") + p.optInt(1) + (x > 0 ? " (+" + x + ")" : ""), 13, color));
             v.addView(r);
         }
     }

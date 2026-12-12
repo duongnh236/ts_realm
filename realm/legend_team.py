@@ -79,7 +79,9 @@ class Scene:
                     self._door_at[(bx, by)] = d["id"]
 
     def free(self, b):
-        return 1 <= b[0] <= self.w and 1 <= b[1] <= self.h and self.grid[b[1] - 1][b[0] - 1] == "0"
+        # '1' = vật cản; '0' và '2' đều đi được ('2' = vùng riêng, vd sân boss Nghiêm Bạch Hổ PB 17 — trước coi là
+        # vật cản nên bước cuối "không tìm được đường tới NPC 41" rồi bỏ PB khi chưa hết ải)
+        return 1 <= b[0] <= self.w and 1 <= b[1] <= self.h and self.grid[b[1] - 1][b[0] - 1] != "1"
 
     def door_at(self, b):
         return self._door_at.get(b)
@@ -229,7 +231,8 @@ class TeamRun:
             self.busy = True
             self.evts += 1
             self.last_pkt = time.time()
-            if not (len(b) > 4 and b[4] == 3):           # kiểu 3 = vào trận, không bấm tiếp
+            from .legend_walk import bot_next
+            if bot_next(self.c, b):                       # kiểu 3 = vào trận, không bấm tiếp; VPN: game tự bấm phần còn lại
                 self.c.send(0x14, 0x06)
         elif op == 0x14 and sub == 0x08:
             self.busy = False
@@ -262,6 +265,8 @@ class TeamRun:
             time.sleep(0.1)
 
     def _walk(self, cells, should_stop):
+        from . import legend_walk as W
+        last = None
         for p in waypoints(cells, self.pos):
             if should_stop() or not self.c.alive:
                 return False
@@ -269,15 +274,24 @@ class TeamRun:
                 self._wait_battle(should_stop)
                 return False
             dr = direction(self.pos, p)
-            self.c.send(0x06, 0x01, struct.pack("<BHH", dr, p[0], p[1]))
+            W.step(self.c, dr, p[0], p[1])      # VPN: nhân vật trong game tự đi (thấy trên màn hình)
             self.moves.append(p)
             self.pos = p
-            self.sleep(self.step_delay)
+            last = p
+            self.sleep(W.pace(self.step_delay) if self.sleep is time.sleep else self.step_delay)
+        if last is not None and W.is_vpn(self.c):
+            W.arrive(self.c, last, log=self.log)
+            q = getattr(self.c, "pos", None)
+            if q is not None:
+                self.pos = tuple(q)
         return True
 
     def _door(self, did, should_stop):
         w0, e0 = self.warps, self.ends
-        self._send_trigger(0x14, 0x08, struct.pack("<H", did))
+        from .legend_walk import is_vpn
+        # VPN: game đi vào cửa thì tự gửi C:014-008 (MeetDoor) như người -> đợi chút, chưa thấy gì mới tự gửi
+        if not (is_vpn(self.c) and self._wait(lambda: self.warps > w0 or self.busy or self.ends > e0, 2.0)):
+            self._send_trigger(0x14, 0x08, struct.pack("<H", did))
         ok = self._wait(lambda: self.warps > w0 or (self.ends > e0 and not self.busy), 8)
         self._settle(should_stop)
         return ok and self.warps > w0
@@ -321,7 +335,7 @@ class TeamRun:
                 return False
         return goal(blk(self.pos))
 
-    def run(self, did, should_stop=lambda: False, timeout=900):
+    def run(self, did, should_stop=lambda: False, timeout=1800):
         """Tạo phòng 1 mình -> bắt đầu -> làm theo bước nhiệm vụ tới khi server báo hết PB -> rời.
         -> {"code", "rewards", "error", "turns"}"""
         info = data()["dungeons"].get(str(did))

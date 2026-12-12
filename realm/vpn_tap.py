@@ -409,6 +409,15 @@ def block(codes):
         pass
 
 
+def hide_talk(on):
+    """GameVpn giấu khung thoại / bảng tương tác của sự kiện khỏi game trong lúc bot tự chạy sự kiện."""
+    try:
+        from java import jclass
+        jclass("com.fen.tsrealm.GameVpn").hideTalk(bool(on))
+    except Exception:
+        pass
+
+
 class guard:
     """with guard(c, [mã...], say): khi ``c`` là kết nối game thật (VPN) thì chặn các gói game đó trong lúc bot chạy."""
 
@@ -419,6 +428,7 @@ class guard:
     def __enter__(self):
         if self.on:
             block(self.codes)
+            hide_talk(True)
             if self.say and self.why:
                 self.say("📡 Game thật: " + self.why)
         return self
@@ -426,6 +436,7 @@ class guard:
     def __exit__(self, *a):
         if self.on:
             block([])
+            hide_talk(False)
         return False
 
 

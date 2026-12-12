@@ -71,8 +71,8 @@ def _extra(b):
     if len(b) < EXTRA:
         return out
     for i in range(4):
-        a, v = struct.unpack_from("<BI", b, 1 + 5 * i)
-        if a in ATTR and v:
+        a, v = struct.unpack_from("<BH", b, 1 + 5 * i)          # thuộc tính, giá trị (u16) [+ extra u16]
+        if a in ATTR and (v or struct.unpack_from("<H", b, 4 + 5 * i)[0]):
             out.append((a, v))
     return out
 
@@ -80,7 +80,37 @@ def _extra(b):
 def thing(raw, extra=b""):
     iid, qty = struct.unpack_from("<HI", raw)
     return {"id": iid, "qty": qty, "enh": raw[18], "refine": raw[30] if len(raw) > 30 else 0,
-            "stone": (raw[16], raw[17]), "element": raw[7], "aff": _extra(extra)}
+            "stone": (raw[16], raw[17]), "element": raw[7], "aff": _extra(extra),
+            "myth": extra[0] if len(extra) >= EXTRA else 0,           # cấp Thần Trang (+N)
+            "aff_x": _extra_bonus(extra)}
+
+
+def _extra_bonus(b):
+    """Phần cộng thêm (extra, u16) của từng dòng phụ Thần Trang (client: tên + giá trị + "+" + extra)."""
+    out = []
+    if len(b) < EXTRA:
+        return out
+    for i in range(4):
+        a, v, x = struct.unpack_from("<BHH", b, 1 + 5 * i)
+        if a in ATTR and (v or x):
+            out.append(x)
+    return out
+
+
+def gear():
+    """realm/legend_gear.json: bộ đồ (Suit_C.dat), chỉ số chính Thần Trang (SacredEquipPrimary), tên chỉ số (TextData)."""
+    if "gear" not in _DATA:
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "legend_gear.json"), encoding="utf-8") as f:
+                _DATA["gear"] = json.load(f)
+        except (OSError, ValueError):
+            _DATA["gear"] = {"suits": {}, "primary": {}, "attr_names": {}}
+    return _DATA["gear"]
+
+
+def attr_name(a):
+    n = (gear().get("attr_names") or {}).get(str(a))
+    return (n or ATTR.get(a) or "#%d" % a).rstrip(" :：")
 
 
 def parse_bag(b):
@@ -197,12 +227,26 @@ def track(c, pkt):
 def info(it):
     s = stats(it["id"])
     desc = (_json("items_desc.json").get(hex(it["id"])) or "")
+    g = gear()
+    main = None
+    if s.get("kind") == 90 and s.get("a"):                    # Thần Trang: chỉ số chính theo cấp (MAX = cấp 15)
+        pr = (g.get("primary") or {}).get(str(s["a"][0][0]))
+        if pr:
+            lv = max(0, min(15, it.get("myth", 0)))
+            main = [attr_name(pr["att"]), pr["lv"][lv], pr["lv"][15]]
+    suit = None
+    sd = (g.get("suits") or {}).get(str(s.get("suit", 0))) if s.get("suit") else None
+    if sd:
+        suit = {"id": s["suit"], "name": sd["name"], "max": sd["max"],
+                "attrs": [[n, attr_name(a), v] for n, a, v in sd["attrs"]]}
+    xs = it.get("aff_x") or []
     return {"id": it["id"], "slot": it.get("slot"), "qty": it.get("qty", 1), "name": L.item_name(it["id"]),
             "lv": s.get("lv", 0), "q": s.get("q", 0), "quality": QUALITY.get(s.get("q", 0), ""),
             "fit": s.get("fit", 0), "fit_name": FIT.get(s.get("fit", 0), ""), "suit": s.get("suit", 0),
             "enh": it.get("enh", 0), "refine": it.get("refine", 0),
-            "aff": [[ATTR.get(a, "#%d" % a), v] for a, v in it.get("aff") or []],
-            "base": [[ATTR[a], v] for a, v in s.get("a") or [] if a >= 200 and a in ATTR and v],
+            "aff": [[attr_name(a), v, xs[i] if i < len(xs) else 0] for i, (a, v) in enumerate(it.get("aff") or [])],
+            "base": [] if main else [[attr_name(a), v] for a, v in s.get("a") or [] if a >= 200 and a in ATTR and v],
+            "main": main, "myth": it.get("myth", 0), "suit_set": suit, "kind": s.get("kind", 0),
             "sig": sig(it), "desc": desc[:240], "equip": bool(s.get("fit"))}
 
 

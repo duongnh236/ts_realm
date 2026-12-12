@@ -169,7 +169,8 @@ def run(client, pet=0, rules=None, max_fights=0, goal=0, smart=True, log=print, 
         return p is not None and math.hypot(p[0] - NPC_POS[0], p[1] - NPC_POS[1]) < 260
 
     def walk():
-        """Bot: đi bộ tới NPC như người (bước ~90, 0,4s). VPN: người chơi tự đi, bot đợi."""
+        """Đi bộ tới NPC như người (bước ~90, 0,4s). VPN: bot cho nhân vật trong game tự đi (legend_walk)."""
+        from . import legend_walk as W
         if getattr(client, "scene", None) not in (None, CITY):
             if vpn:
                 log("🚶 Fen đưa nhân vật về thành chính, tới NPC Boss Thế Giới — bot đợi (tối đa 2 phút)")
@@ -179,13 +180,16 @@ def run(client, pet=0, rules=None, max_fights=0, goal=0, smart=True, log=print, 
                 return False
         if vpn:
             end = time.time() + 120
-            if not near() and getattr(client, "pos", None) is not None:
-                log("🚶 Fen cho nhân vật đi tới NPC Boss Thế Giới — bot đợi tới gần (tối đa 2 phút)")
-            while time.time() < end and client.alive and not should_stop():
-                if getattr(client, "scene", None) in (None, CITY) and (near() or getattr(client, "pos", None) is None):
-                    return True
+            while getattr(client, "scene", None) not in (None, CITY) and time.time() < end and client.alive \
+                    and not should_stop():
                 sleep(0.5)
-            return near()
+            if getattr(client, "pos", None) is None:
+                log("🚶 Chưa biết vị trí nhân vật — fen bấm đi 1 bước trong game để bot thấy (đợi tối đa 1 phút)")
+                end = time.time() + 60
+                while getattr(client, "pos", None) is None and time.time() < end and not should_stop():
+                    sleep(0.5)
+                if getattr(client, "pos", None) is None:
+                    return True
         p = getattr(client, "pos", None)
         if p is None or near():
             return True
@@ -202,9 +206,12 @@ def run(client, pet=0, rules=None, max_fights=0, goal=0, smart=True, log=print, 
                 break
             step = min(dist, random.uniform(80, 95))
             nx, ny = int(p[0] + dx / dist * step), int(p[1] + dy / dist * step)
-            client.send(0x06, 0x01, struct.pack("<BHH", _dir(p, (nx, ny)), nx, ny))
-            client.pos = (nx, ny)
-            sleep(random.uniform(0.38, 0.46))
+            W.step(client, _dir(p, (nx, ny)), nx, ny)       # VPN: nhân vật trong game tự đi (thấy trên màn hình)
+            if not vpn or getattr(client, "_walk_fallback", False):
+                client.pos = (nx, ny)
+            else:
+                W.arrive(client, (nx, ny), timeout=2.5, near=40, sleep=sleep, log=log)
+            sleep(random.uniform(0.38, 0.46) if not vpn else 0.05)
         sleep(random.uniform(1.0, 2.5))
         return True
 

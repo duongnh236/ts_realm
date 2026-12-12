@@ -198,7 +198,9 @@ class Dungeon:
         elif op == 0x34 and sub == 0x01:
             self._act()
         elif op == 0x14 and sub == 0x01:
-            self.step += 1
+            from .legend_walk import bot_next
+            if bot_next(self.c, bytes(pkt[9:])) or not getattr(self.c, "vpn", False):
+                self.step += 1
 
     def _act(self):
         if self.ai is not None:

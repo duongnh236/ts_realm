@@ -16,9 +16,6 @@ from . import legend_session as sess
 
 _LOG = {}
 _BUSY = {}
-_ICON_Q = []
-_ICON_LOCK = threading.Lock()
-_ICON_THREAD = {"t": None}
 
 
 def _j(o):
@@ -44,48 +41,17 @@ def inv_state(tab):
     return _j(snap)
 
 
-def _icon_worker():
-    while True:
-        with _ICON_LOCK:
-            if not _ICON_Q:
-                _ICON_THREAD["t"] = None
-                return
-            iid = _ICON_Q.pop(0)
-        try:
-            I.icon(iid)
-        except Exception:
-            pass
-
-
 def inv_icons(tab, ids_json="[]"):
+    """-> {"ok", "pak": đường dẫn offline_core.pak, "icons": {mã món: số hình}} — app tự giải hình (Java, nhanh)."""
     try:
         ids = [int(x) for x in json.loads(ids_json or "[]")]
     except (ValueError, TypeError):
         ids = []
-    out, todo = {}, []
-    import os
-    for iid in ids:
-        z = I._pak()
-        if not z:
-            return _j({"ok": True, "icons": {}, "pak": False})
-        ic = I._icon_map().get(iid)
-        if not ic:
-            continue
-        p = os.path.join(I._ICON["dir"], "%d.png" % ic)
-        if os.path.exists(p):
-            out[str(iid)] = p
-        else:
-            todo.append(iid)
-    if todo:
-        with _ICON_LOCK:
-            for iid in todo:
-                if iid not in _ICON_Q:
-                    _ICON_Q.append(iid)
-            if _ICON_THREAD["t"] is None:
-                t = threading.Thread(target=_icon_worker, daemon=True, name="item-icons")
-                _ICON_THREAD["t"] = t
-                t.start()
-    return _j({"ok": True, "icons": out, "pak": True, "pending": len(todo)})
+    z = I._pak()
+    if not z:
+        return _j({"ok": True, "icons": {}, "pak": ""})
+    m = I._icon_map()
+    return _j({"ok": True, "pak": z.filename, "icons": {str(i): m[i] for i in ids if m.get(i)}})
 
 
 def inv_equip(tab, unit, bag_slot):

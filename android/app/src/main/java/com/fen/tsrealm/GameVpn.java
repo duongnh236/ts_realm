@@ -77,6 +77,24 @@ public class GameVpn extends VpnService {
         blocked = codes == null ? new int[0] : codes.clone();
     }
 
+    /** Bot đang tự chạy sự kiện NPC (PB đội, Tháp, Boss TG…): giấu khung thoại / bảng tương tác của sự kiện khỏi game
+     *  (S:014-001..006 kiểu 1 nói chuyện, 6 tương tác) — bot tự bấm tiếp; game khỏi kẹt hộp thoại sau khi vào map. */
+    static volatile boolean hideTalk;
+
+    public static void hideTalk(boolean on) {
+        hideTalk = on;
+    }
+
+    /** Python gọi: chèn 1 khung server -> game (vd S:006-001 cho chính nhân vật đi bộ tới 1 điểm: game tự tìm đường,
+     *  tự đi và tự gửi C:006-001 như người bấm). */
+    public static boolean injectToGame(byte[] frame) {
+        GameVpn v = self;
+        Conn c = v == null ? null : v.last;
+        if (c == null || c.closed) return false;
+        c.injectDown(frame);
+        return true;
+    }
+
     public static boolean inject(byte[] frame) {   // public: Chaquopy chỉ gọi được thành phần public
         GameVpn v = self;
         Conn c = v == null ? null : v.last;
@@ -412,6 +430,88 @@ public class GameVpn extends VpnService {
             } catch (Exception ignored) {}
         }
 
+        // ---- chiều server -> game: chia theo khung để chèn khung của bot đúng ranh giới / giấu khung thoại
+        private final Object dsLock = new Object();
+        private byte[] dsPart = new byte[0];
+        private boolean dsDesync;
+        private final ArrayDeque<byte[]> dsPending = new ArrayDeque<>();
+
+        private boolean hiddenTalk(byte[] all, int i, int len) {
+            if (!hideTalk || len < 14) return false;
+            int op = (all[i + 6] ^ 0xAD) & 0xFF, sub = (all[i + 7] ^ 0xAD) & 0xFF;
+            if (op != 0x14 || sub < 1 || sub > 6) return false;
+            int kind = (all[i + 9 + 4] ^ 0xAD) & 0xFF;                // kiểu kết quả sự kiện
+            return kind == 1 || kind == 6;
+        }
+
+        private void fromServer(byte[] d) throws InterruptedException {
+            byte[] outb;
+            synchronized (dsLock) {
+                if (dsDesync) outb = d;
+                else {
+                    byte[] all = new byte[dsPart.length + d.length];
+                    System.arraycopy(dsPart, 0, all, 0, dsPart.length);
+                    System.arraycopy(d, 0, all, dsPart.length, d.length);
+                    java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream(all.length + 64);
+                    int i = 0;
+                    while (all.length - i >= 4) {
+                        int h0 = (all[i] ^ 0xAD) & 0xFF, h1 = (all[i + 1] ^ 0xAD) & 0xFF;
+                        int len = ((all[i + 2] ^ 0xAD) & 0xFF) | (((all[i + 3] ^ 0xAD) & 0xFF) << 8);
+                        if (h0 != 0xC0 || h1 != 0x91 || len < 4) { dsDesync = true; break; }
+                        if (all.length - i < len) break;
+                        if (hiddenTalk(all, i, len)) tapEvent("hide", "thoại sự kiện");
+                        else o.write(all, i, len);
+                        i += len;
+                    }
+                    if (dsDesync) {
+                        o.write(all, i, all.length - i);
+                        dsPart = new byte[0];
+                    } else {
+                        dsPart = java.util.Arrays.copyOfRange(all, i, all.length);
+                        if (dsPart.length == 0) while (!dsPending.isEmpty()) {
+                            byte[] f = dsPending.pollFirst();
+                            o.write(f, 0, f.length);
+                        }
+                    }
+                    outb = o.toByteArray();
+                }
+            }
+            if (outb.length > 0) toGame(outb);
+        }
+
+        void injectDown(byte[] frame) {
+            byte[] f = frame.clone();
+            boolean now;
+            synchronized (dsLock) {
+                now = !dsDesync && dsPart.length == 0;
+                if (!now && !dsDesync) dsPending.addLast(f);
+            }
+            if (now) {
+                new Thread(() -> { try { toGame(f); } catch (InterruptedException ignored) {} }, "vpn-down").start();
+            }
+        }
+
+        /** Gửi byte cho game (tôn trọng cửa sổ, cắt theo MSS). */
+        private void toGame(byte[] d) throws InterruptedException {
+            synchronized (unacked) {
+                for (int off = 0; off < d.length; ) {
+                    int n = Math.min(mss, d.length - off);
+                    long wait0 = System.currentTimeMillis();
+                    while (!closed && ((sndNxt - sndUna) & 0xFFFFFFFFL) + n > Math.max(peerWin, mss)
+                            && System.currentTimeMillis() - wait0 < 15000) {
+                        unacked.wait(200);
+                    }
+                    byte[] seg = java.util.Arrays.copyOfRange(d, off, off + n);
+                    long seq = sndNxt;
+                    sent.put(seq, seg);
+                    unacked.addLast(new long[]{seq, n, System.currentTimeMillis()});
+                    sndNxt = (sndNxt + n) & 0xFFFFFFFFL;
+                    writeTun(build(cip, cport, seq, rcvNxt, 0x18, seg, 0, n, false));
+                    off += n;
+                }
+            }
+        }
+
         private void onAck(long ack) {
             synchronized (unacked) {
                 long d = (ack - sndUna) & 0xFFFFFFFFL;
@@ -442,18 +542,7 @@ public class GameVpn extends VpnService {
                     byte[] d = new byte[n];
                     System.arraycopy(b, 0, d, 0, n);
                     tapFeed("S", d);
-                    synchronized (unacked) {                       // tôn trọng cửa sổ của game
-                        long wait0 = System.currentTimeMillis();
-                        while (!closed && ((sndNxt - sndUna) & 0xFFFFFFFFL) + n > Math.max(peerWin, mss)
-                                && System.currentTimeMillis() - wait0 < 15000) {
-                            unacked.wait(200);
-                        }
-                        long seq = sndNxt;
-                        sent.put(seq, d);
-                        unacked.addLast(new long[]{seq, n, System.currentTimeMillis()});
-                        sndNxt = (sndNxt + n) & 0xFFFFFFFFL;
-                        writeTun(build(cip, cport, seq, rcvNxt, 0x18, d, 0, n, false));
-                    }
+                    fromServer(d);
                 }
             } catch (Exception e) {
                 if (!closed) tapEvent("close", "server: " + e.getMessage());
