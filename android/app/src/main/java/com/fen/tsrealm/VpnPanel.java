@@ -118,7 +118,7 @@ final class VpnPanel extends LinearLayout {
         ca.addView(Ui.text(c, "Tới lượt thì đợi vài giây: nếu fen / auto của game chưa ra lệnh thì bot ra lệnh cho nhân vật "
                 + "+ võ tướng theo rule ở 🎰 › ⚔ Đội hình & Rule. Fen bấm trước thì bot nhường lượt đó. Nên TẮT auto của game.",
                 12, Ui.DIM));
-        auto = Ui.check(c, "Bật AUTO thông minh trong game thật", false);
+        auto = Ui.check(c, "Bật AUTO thông minh trong game thật (cùng công tắc ở ⚔ Đội hình & Rule)", tools.smartOn());
         ca.addView(auto);
         LinearLayout dr = Ui.row(c);
         dr.addView(Ui.text(c, "Đợi người chơi (giây)", 13, Ui.TEXT), new LayoutParams(0, -2, 1f));
@@ -154,6 +154,7 @@ final class VpnPanel extends LinearLayout {
         body.addView(c5);
 
         page(false);
+        Py.call(x -> {}, "vpn_auto", String.valueOf(auto.isChecked()), autoDelay.getText().toString().trim());  // nhớ công tắc
         Py.call(x -> {
             host = x.optString("host", host);
             port = x.optInt("port", port);
@@ -187,6 +188,7 @@ final class VpnPanel extends LinearLayout {
     private void pushAuto() {
         String d = autoDelay.getText().toString().trim();
         act.getSharedPreferences("vpn", Context.MODE_PRIVATE).edit().putString("auto_delay", d).apply();
+        acc.setSmart(auto.isChecked(), false);
         Py.call(x -> toast(x.optBoolean("on") ? "🧠 AUTO bật · đợi " + x.optDouble("delay") + " giây" : "AUTO tắt"),
                 "vpn_auto", String.valueOf(auto.isChecked()), d);
     }
@@ -369,6 +371,7 @@ final class VpnPanel extends LinearLayout {
                 syncing = true;
                 auto.setChecked(au.optBoolean("on"));
                 syncing = false;
+                acc.setSmart(au.optBoolean("on"), false);   // đổi ở nút 🧠 cửa sổ nổi: lưu lại cho lần sau
             }
             autoState.setText((au.optBoolean("on") ? "● Đang bật" : "○ Tắt") + "  ·  bot đã đánh " + au.optInt("turns")
                     + " lượt, nhường " + au.optInt("skipped") + " lượt  ·  " + x.optInt("bot_frames") + " gói bot đã gửi");

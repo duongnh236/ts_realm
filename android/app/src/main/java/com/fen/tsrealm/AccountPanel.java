@@ -1042,13 +1042,12 @@ class AccountPanel extends LinearLayout {
         pbBuy = Ui.check(c, "Hết lượt thì mua thêm lượt tới khi hết lượt mua", prefs.getBoolean("pb_buy", true));
         pbGold = Ui.number(c, "0 = không giới hạn", prefs.getString("pb_gold", "0"));
         pbMaxBuys = Ui.number(c, "0 = tới khi server báo hết", prefs.getString("pb_max_buys", "0"));
-        pbSmart = Ui.check(c, "AUTO thông minh khi vào đánh (skill, hồi máu, giải trạng thái…)", prefs.getBoolean("pb_smart", false));
+        pbSmart = Ui.check(c, "AUTO thông minh khi vào đánh (skill, hồi máu, giải trạng thái…)", smartOn());
         pbSmart.setOnCheckedChangeListener((b, on) -> {
             prefs.edit().putBoolean("pb_smart", on).apply();
             if (pbRunning) liveSet("smart", on);
         });
         card.addView(pbSweep);
-        card.addView(pbSmart);
         card.addView(pbBuy);
         LinearLayout bo = indent(c);
         bo.addView(pairFields(c, "Vàng tối đa để mua lượt", pbGold, "Số lượt mua tối đa / PB", pbMaxBuys));
@@ -1192,14 +1191,13 @@ class AccountPanel extends LinearLayout {
         ltkBots = Ui.check(c, "Mời cả các tab TS Legend khác đang đăng nhập", prefs.getBoolean("ltk_bots", true));
         ltkAuto = Ui.check(c, "Đủ người thì tự chạy", prefs.getBoolean("ltk_auto", true));
         ltkSmart = Ui.check(c, "🧠 AUTO thông minh (skill theo tình huống: khống chế, AoE, kết liễu, giải trạng thái, "
-                + "hồi máu / hồi sinh, khiên, buff; tính SP; lỗi thì đánh thường)", prefs.getBoolean("ltk_smart", true));
+                + "hồi máu / hồi sinh, khiên, buff; tính SP; lỗi thì đánh thường)", smartOn());
         ltkSmart.setOnCheckedChangeListener((b, on) -> {
             prefs.edit().putBoolean("ltk_smart", on).apply();
             if (ltkRunning) liveSet("smart", on);
         });
         card.addView(ltkBots);
         card.addView(ltkAuto);
-        card.addView(ltkSmart);
         card.addView(label(c, "Thứ tự mời vào đội (vào trước đứng trước, được ra nhiều võ tướng hơn)"));
         android.widget.RadioGroup og = new android.widget.RadioGroup(c);
         android.widget.RadioButton nf = radio(c, og, "Người ngoài trước (ô 1 → 4), rồi tab bot");
@@ -1381,8 +1379,7 @@ class AccountPanel extends LinearLayout {
             if (bossModeWorld.isChecked() && ruleRoster == null) pollRule();
         });
         bossSmart = Ui.check(c, "🧠 AUTO thông minh (skill vũ khí / hồn, khống chế, hồi máu, hồi sinh…; tắt thì đánh thường)",
-                prefs.getBoolean("boss_smart", true));
-        card.addView(bossSmart);
+                smartOn());
         bossSmart.setOnCheckedChangeListener((b, on) -> {
             prefs.edit().putBoolean("boss_smart", on).apply();
             if (bossRunning) liveSet("smart", on);
@@ -1705,6 +1702,29 @@ class AccountPanel extends LinearLayout {
         }, "lg_live_set", tab, o.toString());
     }
 
+    private CheckBox lgSmart;
+    private boolean smartSyncing;
+
+    /** Công tắc 🧠 AUTO thông minh chung (⚔ Đội hình & Rule) cho mọi chức năng của tab; mặc định theo ô Boss cũ. */
+    boolean smartOn() {
+        return prefs.getBoolean("lg_smart", prefs.getBoolean("boss_smart", true));
+    }
+
+    /** Lưu công tắc chung + các ô cũ (ô ẩn, các chức năng vẫn đọc) — đang chạy thì áp dụng ngay (liveSet). */
+    void setSmart(boolean on, boolean pushVpn) {
+        prefs.edit().putBoolean("lg_smart", on).putBoolean("pb_smart", on).putBoolean("ltk_smart", on)
+                .putBoolean("boss_smart", on).apply();
+        for (CheckBox b : new CheckBox[]{pbSmart, ltkSmart, bossSmart})
+            if (b != null && b.isChecked() != on) b.setChecked(on);
+        if (lgSmart != null && lgSmart.isChecked() != on) {
+            smartSyncing = true;
+            lgSmart.setChecked(on);
+            smartSyncing = false;
+        }
+        if (pushVpn && "VPN".equals(tab))                // chạy tay trong game thật: AUTO đánh hộ theo rule
+            Py.call(x -> {}, "vpn_auto", String.valueOf(on), "");
+    }
+
     /** Lưu rule (theo tab) + gửi cho Python để AUTO thông minh dùng ngay, cả trận đang chạy. */
     private void pushRules() {
         prefs.edit().putString("lg_rules", rules().toString()).apply();
@@ -1713,6 +1733,16 @@ class AccountPanel extends LinearLayout {
 
     private void buildRule(Context c, LinearLayout sec) {
         LinearLayout card = Ui.card(c, "⚔ Đội hình & Rule · AUTO thông minh");
+        lgSmart = Ui.check(c, "🧠 AUTO thông minh — 1 công tắc cho mọi chức năng (Phó bản, 2K, Boss · Ải · Tháp, Boss TG…)"
+                + ("VPN".equals(tab) ? " và cả lúc fen tự đánh tay trong game (bot đợi ~1 giây, fen bấm trước thì bot nhường)" : "")
+                + ". Tắt = đánh thường.", smartOn());
+        lgSmart.setTypeface(Typeface.DEFAULT_BOLD);
+        lgSmart.setOnCheckedChangeListener((b, on) -> {
+            if (smartSyncing) return;
+            setSmart(on, true);
+            toast(on ? "🧠 AUTO thông minh: bật" : "AUTO thông minh: tắt (đánh thường)");
+        });
+        card.addView(lgSmart);
         card.addView(Ui.text(c, "Bấm ⚔ / 💤 trên võ tướng để cho ra trận / nghỉ (tối đa 4) — gửi lên game ngay, cả lúc bot đang "
                 + "chạy: ngoài trận đổi liền, trong trận gọi thêm ngay còn cho nghỉ thì đợi hết trận. Rule + skill chọn cho "
                 + "nhân vật và từng võ tướng cũng ăn ngay ở 2K, Boss · Ải, Phó bản khi bật AUTO thông minh.", 12, Ui.DIM));
