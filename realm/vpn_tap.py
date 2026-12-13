@@ -491,3 +491,41 @@ def vpn_auto(on="false", delay=""):
     except ValueError:
         pass
     return json.dumps({"ok": True, "on": AUTO["on"], "delay": AUTO["delay"]}, ensure_ascii=False)
+
+
+def legend_export(tab="VPN", folder=""):
+    """Gom nhật ký TS Legend của tab (Phó bản, Boss · Ải · Tháp · Boss TG, 2K, 📡 VPN) thành 1 file text + danh sách
+    file pcap legend_vpn_*.pcap mới nhất (``folder`` = thư mục captures của GameVpn) để app chép ra Download/TSRealm.
+    -> {"ok", "log": đường dẫn, "name", "pcaps": [{"path", "name"}]}"""
+    import glob
+    tab = str(tab)
+    out = []
+    for mod, title in (("pb_api", "Phó bản"), ("boss_api", "Boss · Ải · Tháp · Boss TG"), ("ltk_api", "2K")):
+        try:
+            m = __import__("realm." + mod, fromlist=["_RUNS"])
+            runs = dict(m._RUNS) if tab == "all" else {tab: m._RUNS.get(tab)}
+        except Exception as e:
+            out.append("===== %s: lỗi đọc %s" % (title, e))
+            continue
+        for k, r in sorted(runs.items(), key=lambda kv: str(kv[0])):
+            lines = list(getattr(r, "lines", None) or [])
+            if lines or tab != "all":
+                out.append("===== %s (tab %s) — %d dòng" % (title, k, len(lines)))
+                out += lines
+    t = _TAP
+    if t is not None and getattr(t, "lines", None):
+        out.append("===== 📡 VPN — %d dòng" % len(t.lines))
+        out += list(t.lines)
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    name = "tslegend_%s_%s.log" % (tab, stamp)
+    base = str(folder) or (os.path.dirname(t.pcap.path) if t is not None and t.pcap is not None else ".")
+    try:
+        os.makedirs(base, exist_ok=True)
+        path = os.path.join(base, name)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(out) + "\n")
+    except OSError as e:
+        return json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)
+    pcaps = sorted(glob.glob(os.path.join(base, "legend_vpn_*.pcap")), key=os.path.getmtime)[-3:]
+    return json.dumps({"ok": True, "log": path, "name": name,
+                       "pcaps": [{"path": p, "name": os.path.basename(p)} for p in pcaps]}, ensure_ascii=False)

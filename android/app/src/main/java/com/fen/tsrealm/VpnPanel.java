@@ -87,6 +87,11 @@ final class VpnPanel extends LinearLayout {
         r.addView(game);
         r.addView(nf);
         card.addView(r);
+        Button exp = Ui.button(c, "📤  Xuất log + pcap TS Legend ra Download/TSRealm", Ui.FIELD);
+        exp.setOnClickListener(v -> exportLegend());
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(-1, -2);
+        elp.topMargin = Ui.dp(c, 6);
+        card.addView(exp, elp);
         LinearLayout r2 = Ui.row(c);
         r2.setPadding(0, Ui.dp(c, 6), 0, 0);
         float_ = Ui.button(c, "🫧  Bot nổi trên game", Ui.ACCENT);
@@ -183,6 +188,26 @@ final class VpnPanel extends LinearLayout {
             t.setBackground(Ui.round(getContext(), on ? Ui.ACCENT : Ui.FIELD, 16));
             t.setTextColor(on ? 0xFFFFFFFF : Ui.DIM);
         }
+    }
+
+    /** Nhật ký TS Legend (Phó bản / Boss / 2K / 📡) + 3 file legend_vpn_*.pcap mới nhất -> Download/TSRealm để gửi. */
+    private void exportLegend() {
+        java.io.File dir = act.getExternalFilesDir("captures");
+        if (dir == null) dir = new java.io.File(act.getFilesDir(), "captures");
+        Py.call(x -> {
+            if (!x.optBoolean("ok")) { toast("Không xuất được: " + x.optString("error")); return; }
+            new Thread(() -> {
+                StringBuilder sb = new StringBuilder(acc.saveToDownloads(x.optString("log"), x.optString("name")));
+                JSONArray ps = x.optJSONArray("pcaps");
+                int n = 0;
+                if (ps != null) for (int i = 0; i < ps.length(); i++) {
+                    JSONObject p = ps.optJSONObject(i);
+                    if (acc.saveToDownloads(p.optString("path"), p.optString("name")).startsWith("Đã lưu")) n++;
+                }
+                sb.append(" + ").append(n).append(" file pcap");
+                post(() -> Toast.makeText(getContext(), sb.toString(), Toast.LENGTH_LONG).show());
+            }, "legend-export").start();
+        }, "legend_export", "all", dir.getAbsolutePath());
     }
 
     private void pushAuto() {
