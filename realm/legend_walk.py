@@ -39,7 +39,7 @@ def step(c, d, x, y):
     c.send(0x06, 0x01, struct.pack("<BHH", d & 0xFF, x, y))
 
 
-def arrive(c, p, timeout=6.0, near=36, sleep=time.sleep, log=None):
+def arrive(c, p, timeout=6.0, near=36, sleep=time.sleep, log=None, warped=None):
     """VPN: đợi nhân vật trong game đi tới gần ``p`` (vị trí lấy từ C:006-001 game tự gửi). Bot: không đợi.
     Game không đi (gói S:006-001 không ăn) thì từ đó về sau bot tự gửi C:006-001 như cũ."""
     if not is_vpn(c) or getattr(c, "_walk_fallback", False):
@@ -50,9 +50,12 @@ def arrive(c, p, timeout=6.0, near=36, sleep=time.sleep, log=None):
         q = getattr(c, "pos", None)
         if q is not None and math.dist(q, p) <= near:
             return True
+        if warped is not None and warped():
+            return True
         sleep(0.1)
     q = getattr(c, "pos", None)
-    if q == start and start is not None and math.dist(start, p) > near:
+    if (warped is None or not warped()) and q == start and start is not None and math.dist(start, p) > near \
+            and not getattr(c, "_talk_open", False):
         c._walk_fallback = True
         if log:
             log("⚠️ Game không tự đi theo bot — bot gửi bước đi trực tiếp như trước")

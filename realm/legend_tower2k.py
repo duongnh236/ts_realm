@@ -369,7 +369,15 @@ class LegendTower:
 
     # ---- hàm kiểu GameClient
     def move_to(self, x, y):
+        """Như GameClient.move_to của TS Realm: trong trận / vừa hết trận thì KHÔNG đi và không cộng vị trí (lệnh đi
+        bị trận nuốt mà bot vẫn tưởng đã tới -> bước sau cắt thẳng từ chỗ sai, trông như đi xuyên tường)."""
         x, y = int(x), int(y)
+        if self.fighter.battle or self.in_combat(idle_secs=1.0):
+            self._wait_combat_clear(idle=1.0, cap=300.0)
+            from .legend_walk import is_vpn
+            q = getattr(self.lc, "pos", None) if is_vpn(self.lc) else None   # VPN: vị trí game tự gửi
+            if q:
+                self.pos = tuple(q)
         d = direction(self.pos, (x, y)) if self.pos else 4
         from .legend_walk import step
         step(self.lc, d, x, y)                    # VPN: nhân vật trong game tự đi tới điểm này
@@ -456,6 +464,40 @@ class LegendTower:
                 last = time.time()
             time.sleep(0.1)
         return False
+
+    def finish_last_floor(self, steps, beaten):
+        """Tầng cuối (Phượng Hoàng): đánh xong boss thì mở thoại với boss (C:020-008 [idx điểm boss]) để hiện Nam Đẩu +
+        Bắc Đẩu Tinh Quân (nhận quà) -> xong, đứng tại chỗ (không nhờ NPC / phù về thành như TS Realm).
+        Bấm hết thoại; trang hỏi lựa chọn thì không trả lời (lựa chọn ở tầng cuối là "về thành")."""
+        fights = [st for st in steps if st.get("act") == "fight"]
+        boss = fights[-1] if fights else None
+        if boss is None:
+            return False
+        path = boss.get("path") or []
+        if path and (self.pos is None or math.dist(self.pos, tuple(path[-1])) > 60):
+            tk.walk(self, path[-1:], self._stop_ev())
+        for attempt in range(3):
+            prev = self._last_dialog_evt
+            self.send(0x14, b"\x08\x00" + struct.pack("<H", int(boss["idx"])))
+            t0 = time.time()
+            while self.running and time.time() - t0 < 4.0 and self._last_dialog_evt <= prev \
+                    and not self.fighter.battle:
+                time.sleep(0.1)
+            if self._last_dialog_evt > prev or self.fighter.battle:
+                self._gate_choice_pending = False
+                self._adv_dialog_until_idle(min_n=2, gap=0.6, idle=2.0, max_wait=30.0)
+                self.log("[%s] 2K: đã mở thoại boss tầng cuối -> Nam / Bắc Đẩu Tinh Quân hiện ra, đứng tại chỗ"
+                         % self._label)
+                return True
+            time.sleep(1.0 if tk.STEP_GAP else 0)
+        self.log("[%s] 2K: tầng cuối — boss idx %s không mở thoại (3 lần)" % (self._label, boss["idx"]))
+        return False
+
+    def _stop_ev(self):
+        ev = threading.Event()
+        if not self.running:
+            ev.set()
+        return ev
 
     def _enter_gate(self, x, y, idx, timeout=25.0, expected_map=None):
         return self._gate(x, y, idx, expected_map, timeout)
@@ -680,14 +722,8 @@ def run_leader(t, stop, st, go, opts, bots=(), say=print):
     t.climb = tk.Climb(t, stop, heal_party=None, max_fails=st["max_fails"], status=st, say=say)
     done, why = t.climb.run()
     if done:
-        time.sleep(2.0 if tk.STEP_GAP else 0)
-        for c in [b for b in bots if b.running] + [t]:
-            try:
-                c.leave_party()
-                time.sleep(0.5 if tk.STEP_GAP else 0)
-            except OSError:
-                pass
-        say("[%s] 2K: xong lượt -> đã về thành và giải tán tổ đội" % t._label)
+        say("[%s] 2K: xong lượt — đứng tại tầng cuối với Nam / Bắc Đẩu Tinh Quân (nhận quà), giữ nguyên tổ đội"
+            % t._label)
     return done, why
 
 

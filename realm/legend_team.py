@@ -100,6 +100,11 @@ class Scene:
         s0 = blk(start)
         if goal(s0):
             return []
+        if not self.free(s0):                           # vị trí lệch vào ô vật cản (làm tròn / vừa dịch chuyển): ô trống gần nhất
+            near = [(abs(dx) + abs(dy), (s0[0] + dx, s0[1] + dy)) for dx in range(-3, 4) for dy in range(-3, 4)]
+            near = [b for _, b in sorted(near) if self.free(b)]
+            if near:
+                s0 = near[0]
         dist, prev = {s0: 0.0}, {}
         q = [(0.0, s0)]
         seen = 0
@@ -267,6 +272,7 @@ class TeamRun:
     def _walk(self, cells, should_stop):
         from . import legend_walk as W
         last = None
+        self._walk_w0 = w0 = self.warps
         for p in waypoints(cells, self.pos):
             if should_stop() or not self.c.alive:
                 return False
@@ -280,15 +286,23 @@ class TeamRun:
             last = p
             self.sleep(W.pace(self.step_delay) if self.sleep is time.sleep else self.step_delay)
         if last is not None and W.is_vpn(self.c):
-            W.arrive(self.c, last, log=self.log)
-            q = getattr(self.c, "pos", None)
-            if q is not None:
-                self.pos = tuple(q)
+            # game tự đi; đi vào ô cửa thì game tự gửi C:014-008 và server dịch chuyển ngay (S:007-000 đã đặt
+            # self.pos ở bên kia cửa) -> KHÔNG đợi tới ô cửa cũ, KHÔNG lấy lại vị trí cũ của game (trước bị ghi đè ->
+            # tìm đường từ chỗ sai -> "không tìm được đường" / gửi cửa lần nữa bị kéo ngược lại)
+            if self.warps == w0:
+                W.arrive(self.c, last, log=self.log, warped=lambda: self.warps != w0)
+            if self.warps == w0:
+                q = getattr(self.c, "pos", None)
+                if q is not None:
+                    self.pos = tuple(q)
         return True
 
     def _door(self, did, should_stop):
-        w0, e0 = self.warps, self.ends
         from .legend_walk import is_vpn
+        if is_vpn(self.c) and self.warps > getattr(self, "_walk_w0", self.warps):
+            self._settle(should_stop)                   # game đã tự vào cửa lúc đi tới: xong, khỏi gửi lần nữa
+            return True
+        w0, e0 = self.warps, self.ends
         # VPN: game đi vào cửa thì tự gửi C:014-008 (MeetDoor) như người -> đợi chút, chưa thấy gì mới tự gửi
         if not (is_vpn(self.c) and self._wait(lambda: self.warps > w0 or self.busy or self.ends > e0, 2.0)):
             self._send_trigger(0x14, 0x08, struct.pack("<H", did))
@@ -312,14 +326,27 @@ class TeamRun:
             time.sleep(0.05)
         return False
 
-    def go(self, sc, goal, should_stop, tries=4):
-        """Đi tới ô thoả ``goal`` (qua cửa dịch chuyển nếu cần)."""
+    def go(self, sc, goal, should_stop, tries=4, warp_done=False):
+        """Đi tới ô thoả ``goal`` (qua cửa dịch chuyển nếu cần). ``warp_done``: đích là ô cửa dịch chuyển -> game
+        (VPN) tự bước vào và bị dịch chuyển đi coi như đã tới (khỏi quay lại cửa rồi bị kéo ngược)."""
+        w_start = self.warps
         for _ in range(tries):
+            if warp_done and self.warps > w_start:
+                return True
             if goal(blk(self.pos)):
                 return True
             route = sc.path(self.pos, goal)
             if route is None:
-                return False
+                # vị trí bot nhớ có thể đã sai (vừa qua cửa / game tự đi): hỏi lại server (C:007-001 -> S:007-000)
+                w0 = self.warps
+                self.c.send(0x07, 0x01)
+                self._wait(lambda: self.warps > w0, 2.0)
+                q = getattr(self.c, "pos", None)
+                if self.warps == w0 and q is not None:
+                    self.pos = tuple(q)
+                route = sc.path(self.pos, goal)
+                if route is None:
+                    return False
             done = True
             for kind, arg in route:
                 if kind == "walk":
@@ -431,8 +458,14 @@ class TeamRun:
                 self.log("  ⚠️ cửa %d không có trong bản đồ" % did)
                 return
             inside = lambda b: sc.door_at(b) == did
-            if not inside(blk(self.pos)) and not self.go(sc, inside, should_stop):
-                self.log("  ⚠️ không tìm được đường tới cửa %d" % did)
+            v0, e0, w0 = self.evts, self.ends, self.warps
+            if not inside(blk(self.pos)) and not self.go(sc, inside, should_stop, warp_done=True):
+                self.log("  ⚠️ không tìm được đường tới cửa %d (đang ở %s)" % (did, self.pos))
+                return
+            from .legend_walk import is_vpn
+            if is_vpn(self.c) and self._wait(lambda: self.evts > v0 or self.ends > e0 or self.warps > w0
+                                             or self.busy or self.d.battle, 2.0):
+                self._settle(should_stop)               # game đi vào vùng thì tự kích hoạt: không gửi trùng
                 return
             e0 = self.ends
             self._send_trigger(0x14, 0x08, struct.pack("<H", did))

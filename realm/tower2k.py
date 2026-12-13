@@ -822,6 +822,10 @@ class Climb:
                     break
                 c._team_dungeon_until = time.time() + 3600
                 res = self._do_floor(f)
+                if res == "final":
+                    why = "xong"
+                    self._stay = True
+                    break
                 if res != "next":
                     why = res
                     break
@@ -837,9 +841,11 @@ class Climb:
             if not c.running:
                 why = "mất kết nối"
         done = why == "xong"
+        fin = "đã mở Nam / Bắc Đẩu Tinh Quân, đứng tại chỗ" if getattr(self, "_stay", False) \
+            else "đã về %s" % scene_name(EXIT_MAP)
         self._set(phase="done" if done else "stopped", why=why,
-                  state=("✅ Xong 2K, đã về %s" % scene_name(EXIT_MAP)) if done else ("Dừng: %s" % why))
-        self.say("2K: %s" % (("XONG — đã về %s" % scene_name(EXIT_MAP)) if done else ("dừng — %s" % why)))
+                  state=("✅ Xong 2K, %s" % fin) if done else ("Dừng: %s" % why))
+        self.say("2K: %s" % (("XONG — %s" % fin) if done else ("dừng — %s" % why)))
         return done, why
 
     def _do_floor(self, f):
@@ -943,6 +949,14 @@ class Climb:
                 i, last_won = 0, None
                 time.sleep(OPEN_GAP if STEP_GAP else 0)
                 continue
+            fin = getattr(c, "finish_last_floor", None)
+            if to == EXIT_MAP and fin is not None:
+                # TS Legend: tầng cuối không nhờ NPC đưa về thành — mở thoại boss cho hiện Nam / Bắc Đẩu Tinh
+                # Quân (nhận quà) rồi đứng tại chỗ
+                self._set(state="Mở thoại boss tầng cuối (Nam / Bắc Đẩu Tinh Quân)")
+                ok = fin(steps, beaten)
+                self._floor_done(scene, t0, won)
+                return "final" if ok else "đánh xong boss tầng cuối nhưng không mở được thoại boss"
             self._set(state="Lên tầng sau" if to != EXIT_MAP else "Về %s" % scene_name(EXIT_MAP))
             walk(c, (step.get("path") or [])[cut.pop(i, 0):], self.stop)
             if c.current_map != scene:
