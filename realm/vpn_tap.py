@@ -276,8 +276,10 @@ class Tap:
                 pass
         if d == "C" and not bot and (op, sub) == (0x14, 0x06):
             self.c._game_next = time.time()          # game tự bấm "đi tiếp" (vd sau khi bot chạm OK hộp thoại)
-        if d == "C" and not bot and (op, sub) == (0x32, 0x01):
-            self.user_acted = True                 # người chơi / auto của game đã ra lệnh lượt này
+        if d == "C" and (op, sub) == (0x32, 0x01):
+            # người chơi / auto của game / bot PB · 2K · Boss đã ra lệnh lượt này -> AUTO 📡 không ra lệnh lần 2
+            # (pcap 14/12: PB ra lệnh ngay đầu lượt, 1,2 giây sau AUTO 📡 gửi thêm 1 bộ lệnh -> buff trùng)
+            self.user_acted = True
         if d == "S" and (op, sub) == (0x34, 0x01):
             self.turn_id += 1
             self.user_acted = False

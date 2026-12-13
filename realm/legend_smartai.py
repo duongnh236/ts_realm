@@ -485,6 +485,7 @@ class SmartAI:
         self.keep = 0                  # SP chừa cho hồi máu / hồi sinh của đơn vị đang tính
         self.turn = 0
         self.cc_fail, self.last_cc, self.buff_turn = {}, {}, {}
+        self.buffed = {}               # (ô đích, skill) -> lượt đã buff; (None, skill) = buff cả đội
 
     # ---- đánh giá
     def threat(self, u):
@@ -627,20 +628,25 @@ class SmartAI:
         key = me.pos
         if key in self.buff_turn and self.turn - self.buff_turn[key] < 3:
             return None
-        sh = self._pick(sks, lambda s, i: s.get("shield") and self.can_pay(me, i) and (3 if s.get("n", 1) >= 3 else 1))
+        sh = self._pick(sks, lambda s, i: s.get("shield") and self.can_pay(me, i)
+                        and not (s.get("n", 1) >= 3 and self._fresh(None, i)) and (3 if s.get("n", 1) >= 3 else 1))
         if sh:
             s = skill(sh)
             tgt = me
             if s.get("n", 1) < 3:
                 for u in units:
-                    if u.ally and u.alive and u.vary == 0 and (u.main or u.pct < tgt.pct):
+                    if u.ally and u.alive and u.vary == 0 and not self._fresh(u.pos, sh) \
+                            and (u.main or u.pct < tgt.pct or self._fresh(tgt.pos, sh)):
                         tgt = u
-            if tgt.vary == 0 or s.get("n", 1) >= 3:
+            if (tgt.vary == 0 and not self._fresh(tgt.pos, sh)) or s.get("n", 1) >= 3:
                 self.buff_turn[key] = self.turn
+                self._mark_buff(sh, tgt)
                 return sh, tgt
-        bf = self._pick(sks, lambda s, i: s.get("buff") and not s.get("shield") and self.can_pay(me, i) and s.get("n", 1))
+        bf = self._pick(sks, lambda s, i: s.get("buff") and not s.get("shield") and self.can_pay(me, i)
+                        and not self._fresh(None if s.get("n", 1) >= 3 else me.pos, i) and s.get("n", 1))
         if bf and me.strong == 0:
             self.buff_turn[key] = self.turn
+            self._mark_buff(bf, me)
             return bf, me
 
     def control(self, me, sks, units):
@@ -886,7 +892,10 @@ class SmartAI:
             key = (me.pos, sid)
             if key in self.buff_turn and self.turn - self.buff_turn[key] < 3:
                 continue
-            free = [u for u in allies if (u.vary == 0 if s.get("shield") or s.get("guard") else u.strong == 0)]
+            if s.get("n", 1) >= 3 and self._fresh(None, sid):
+                continue                            # cả đội vừa được buff skill này (đơn vị khác của mình)
+            free = [u for u in allies if (u.vary == 0 if s.get("shield") or s.get("guard") else u.strong == 0)
+                    and not self._fresh(u.pos, sid)]
             if not free:
                 continue
             if s.get("n", 1) >= 3:
@@ -900,7 +909,17 @@ class SmartAI:
             return None
         if best[3] == "buff":
             self.buff_turn[(me.pos, best[1])] = self.turn
+            self._mark_buff(best[1], best[2])
         return best[1], best[2], best[3]
+
+    def _fresh(self, pos, sid):
+        """Đích (hoặc cả đội khi pos None) vừa được buff skill ``sid`` trong 3 lượt gần đây (kể cả lượt này)."""
+        t = self.buffed.get((pos, sid))
+        return t is not None and self.turn - t < 3
+
+    def _mark_buff(self, sid, tgt):
+        s = skill(sid) or {}
+        self.buffed[(None if s.get("n", 1) >= 3 else tgt.pos, sid)] = self.turn
 
     def pick(self, me, sks, units, hp=0.6):
         """Skill chọn sẵn: skill đầu tiên (theo thứ tự) dùng được + đích hợp lý; không có thì đánh thường.
