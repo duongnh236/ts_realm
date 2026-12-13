@@ -81,6 +81,24 @@ public class GameVpn extends VpnService {
      *  (S:014-001..006 kiểu 1 nói chuyện, 6 tương tác) — bot tự bấm tiếp; game khỏi kẹt hộp thoại sau khi vào map. */
     static volatile boolean hideTalk;
 
+    /** Trả lời của server cho lệnh BOT tự gửi (vd C:054-001 hỏi giá mua lượt PB): game nhận được sẽ bật hộp xác nhận
+     *  (Đồng ý / Huỷ) nằm treo trên màn hình dù bot đã mua xong -> nuốt 1 khung trả lời (op << 8 | sub) trong ``ms``. */
+    private static final java.util.concurrent.ConcurrentHashMap<Integer, Long> swallow =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    public static void swallowReply(int code, int ms) {
+        swallow.put(code, System.currentTimeMillis() + ms);
+    }
+
+    private static boolean swallowed(byte[] all, int i, int len) {
+        if (swallow.isEmpty() || len < 8) return false;
+        int code = (((all[i + 6] ^ 0xAD) & 0xFF) << 8) | ((all[i + 7] ^ 0xAD) & 0xFF);
+        Long dl = swallow.get(code);
+        if (dl == null) return false;
+        swallow.remove(code);
+        return System.currentTimeMillis() <= dl;
+    }
+
     public static void hideTalk(boolean on) {
         hideTalk = on;
     }
@@ -461,6 +479,7 @@ public class GameVpn extends VpnService {
                         if (h0 != 0xC0 || h1 != 0x91 || len < 4) { dsDesync = true; break; }
                         if (all.length - i < len) break;
                         if (hiddenTalk(all, i, len)) tapEvent("hide", "thoại sự kiện");
+                        else if (swallowed(all, i, len)) tapEvent("hide", "hộp xác nhận (bot tự làm)");
                         else o.write(all, i, len);
                         i += len;
                     }

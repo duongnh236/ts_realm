@@ -82,6 +82,8 @@ class VpnClient(SoulClient):
     def send(self, op, sub, body=b""):
         if not self.alive:
             raise ConnectionError("game chưa nối server (VPN)")
+        if (op, sub) in SWALLOW_REPLY:
+            swallow_reply(SWALLOW_REPLY[(op, sub)])
         if not _inject(LL.frame(op, sub, body)):
             raise ConnectionError("không chèn được gói vào kết nối game" + (" (%s)" % _INJECT_ERR[0] if _INJECT_ERR[0] else
                                                                           " (VPN chưa nối game)"))
@@ -402,6 +404,19 @@ def vpn_new_file():
 def vpn_target():
     """Máy chủ game mặc định cho VPN (lấy theo bot)."""
     return json.dumps({"ok": True, "host": LL.HOST, "port": LL.PORT}, ensure_ascii=False)
+
+
+# lệnh bot tự gửi -> khung trả lời của server không chuyển xuống game (game sẽ bật hộp xác nhận treo trên màn hình;
+# fen 14/12: mua lượt PB hiện hộp "Đồng ý / Huỷ" không tắt). Bot vẫn đọc khung đó bình thường.
+SWALLOW_REPLY = {(0x54, 0x01): 0x5401, (0x54, 0x02): 0x5402}
+
+
+def swallow_reply(code, secs=8.0):
+    try:
+        from java import jclass
+        jclass("com.fen.tsrealm.GameVpn").swallowReply(int(code), int(secs * 1000))
+    except Exception:
+        pass
 
 
 def block(codes):
