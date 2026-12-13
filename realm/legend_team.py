@@ -29,7 +29,7 @@ import struct
 import time
 
 CELL = 20
-TALK_RANGE = (60, 40, 25)          # bán kính đứng nói NPC, thu nhỏ dần nếu server chê xa
+TALK_RANGE = (40, 25, 15)          # bán kính đứng nói NPC, thu nhỏ dần nếu server chê xa
 _DATA = None
 
 
@@ -194,8 +194,13 @@ class TeamRun:
         self.log = log
         self.step_delay = step_delay
         self.sleep = sleep
-        self.scene_id, self.pos = None, None
-        self.missions, self.npcpos = {}, {}
+        self.scene_id = getattr(self.c, "scene", None)
+        q = getattr(self.c, "pos", None)
+        self.pos = tuple(q) if q else None
+        # bước nhiệm vụ giữ trên kết nối: bấm Dừng (đứng tại chỗ trong PB) rồi Bắt đầu lại thì chạy tiếp được
+        if not isinstance(getattr(self.c, "_lg_missions", None), dict):
+            self.c._lg_missions = {}
+        self.missions, self.npcpos = self.c._lg_missions, {}
         self.busy, self.ends, self.evts, self.warps = False, 0, 0, 0
         self.last_pkt = time.time()
         self.moves = []                         # (x, y) đã gửi, cho test / nhật ký
@@ -227,7 +232,7 @@ class TeamRun:
             self.missions.pop(struct.unpack_from("<H", b)[0], None)
         elif op == 0x18 and sub == 0x06 and len(b) >= 4:
             n = struct.unpack_from("<i", b)[0]
-            self.missions = {}
+            self.missions.clear()
             for i in range(n):
                 if len(b) >= 4 + 4 * i + 4:
                     _, m, st = struct.unpack_from("<BHB", b, 4 + 4 * i)
@@ -372,6 +377,11 @@ class TeamRun:
         d = self.d
         d.ev.clear()
         d.turns, d.battle = 0, False
+        if self.scene_id == info["scene"]:
+            # đang đứng trong PB này (lần trước bấm Dừng): không tạo phòng mới, chạy tiếp từ bước hiện tại
+            self.log("  ▶️ đang ở trong %s -> chạy tiếp từ bước %s" % (info.get("name", did),
+                                                                   self.missions.get(mf) or "?"))
+            return self._steps(did, info, mf, should_stop, timeout)
         self.missions.pop(mf, None)
         self._send_trigger(0x2F, 0x02, struct.pack("<HB", did, 0))
         r = d._take("2f02", 8)
@@ -386,6 +396,10 @@ class TeamRun:
         if not self._wait(lambda: self.warps > w0 and self.scene_id == info["scene"], 25):
             d._leave()
             return {"code": None, "error": "bắt đầu phòng xong nhưng không vào được map PB"}
+        return self._steps(did, info, mf, should_stop, timeout)
+
+    def _steps(self, did, info, mf, should_stop, timeout):
+        d = self.d
         self.c.send(0x0C, 0x01)
         self.c.send(0x07, 0x01)
         self.sleep(0.8)
@@ -397,8 +411,8 @@ class TeamRun:
             if got is not None:
                 return got
             if should_stop():
-                d._leave()
-                return {"code": None, "error": "đã dừng giữa chừng"}
+                # Dừng = đứng tại chỗ trong PB (không rời); bấm Bắt đầu lại thì chạy tiếp
+                return {"code": None, "stopped": True, "error": "đã dừng — đứng tại chỗ trong PB, bấm Bắt đầu để chạy tiếp"}
             if not self._settle(should_stop, timeout=5):
                 continue
             got = self._end()
@@ -467,7 +481,10 @@ class TeamRun:
             tgt = self.npcpos.get(nid) or (tuple(npc["pos"]) if npc else tuple(s["pos"]))
             rad = TALK_RANGE[min(n - 1, len(TALK_RANGE) - 1)]
             near = lambda b: math.dist(center(b), tgt) <= rad
-            if math.dist(self.pos, tgt) > rad + 30 and not self.go(sc, near, should_stop):
+            # capture PB 17 14/12: đứng cách NPC 35 50px, bán kính lần 2/3 là 40/25 nhưng "rad + 30" làm bot không
+            # bước lại gần -> 3 lần đều bị từ chối, đi thử 13 NPC khác mất 50 giây; tới 22px thì nói được ngay
+            slack = 30 if n == 1 else 0
+            if math.dist(self.pos, tgt) > rad + slack and not self.go(sc, near, should_stop):
                 self.log("  ⚠️ không tìm được đường tới NPC %d (%s)" % (nid, tgt))
                 return
             e0 = self.ends

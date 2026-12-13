@@ -323,8 +323,19 @@ def run(client, ids=None, mode="sweep", buy=True, max_gold=None, max_buys=None, 
     d = Dungeon(client, log=log)
     from .legend_smartai import Fighter          # luôn có: bật / tắt AUTO thông minh lúc đang chạy (client.live_smart)
     d.ai = Fighter(client, smart=smart, log=lambda m: log("  🧠 " + m) if d.ai.smart else None)
+    order = list(ids or ids_for("all"))
     try:
-        for did in (ids or ids_for("all")):
+        from . import legend_team as LT
+        cur = getattr(client, "scene", None)
+        here = next((x for x in order if DUNGEONS.get(x, {}).get("team") and LT.known(x)
+                     and (LT.data()["dungeons"].get(str(x)) or {}).get("scene") == cur), None)
+        if here is not None:                    # đang đứng trong PB đội (lần trước bấm Dừng) -> làm PB đó trước
+            order.remove(here)
+            order.insert(0, here)
+    except Exception:
+        here = None
+    try:
+        for did in order:
             if should_stop():
                 break
             row = st["dungeons"].setdefault(did, {"name": dname(did), "swept": 0, "fought": 0, "bought": 0,
@@ -342,6 +353,9 @@ def run(client, ids=None, mode="sweep", buy=True, max_gold=None, max_buys=None, 
                                                       _fmt(res.get("rewards"))))
                     sleep(0.8)
                     continue
+                if code == "stopped":
+                    log("  ⏸ %s: %s" % (dname(did), res.get("error")))
+                    break
                 if code in SKIP_DUNGEON:
                     row["note"] = RESULT.get(code, "")
                     log("  ⏭ %s: %s -> bỏ qua" % (dname(did), RESULT.get(code)))
@@ -386,9 +400,18 @@ def run(client, ids=None, mode="sweep", buy=True, max_gold=None, max_buys=None, 
             d.ai.detach()
 
 
+def _in_team_pb(d, did):
+    try:
+        from . import legend_team as LT
+        sc = (LT.data()["dungeons"].get(str(did)) or {}).get("scene")
+        return sc is not None and getattr(d.c, "scene", None) == sc
+    except Exception:
+        return False
+
+
 def _one_run(d, did, mode, log, should_stop):
     """1 lượt: quét được thì quét, không thì đánh. -> (mã, dict)."""
-    if mode != "fight":
+    if mode != "fight" and not _in_team_pb(d, did):
         r = d.sweep(did)
         if r is None:
             return None, {"error": "server không trả lời khi quét"}
@@ -413,6 +436,8 @@ def _one_run(d, did, mode, log, should_stop):
             r = tr.run(did, should_stop)
         finally:
             tr.detach()
+        if r.get("stopped"):
+            return "stopped", r
         if r.get("code") is None and r.get("error"):
             return "nofight", r
         return r.get("code"), r

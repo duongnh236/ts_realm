@@ -952,11 +952,13 @@ class AccountPanel extends LinearLayout {
             acts.add(() -> doTopup(fng, "gold", String.valueOf(price)));
         }
         if (labels.isEmpty()) { toast("Không có Xu Đỏ trong túi và không đủ vàng"); return; }
-        new android.app.AlertDialog.Builder(getContext())
+        android.app.AlertDialog ad = new android.app.AlertDialog.Builder(getContext())
                 .setTitle("Nạp xu đỏ (lò có " + Math.max(0, lkXuNow) + "/" + lkXuMax + ")")
                 .setItems(labels.toArray(new String[0]), (d, w) -> acts.get(w).run())
                 .setNegativeButton("Huỷ", null)
-                .show();
+                .create();
+        overlayIfFloating(ad);
+        ad.show();
     }
 
     private void doTopup(int n, String source, String maxPrice) {
@@ -3041,10 +3043,29 @@ class AccountPanel extends LinearLayout {
         close.setOnClickListener(v -> d.dismiss());
     }
 
+    /** Đang nằm trong bảng nổi 📋 trên game (cửa sổ overlay) thì hộp thoại thường bật ở app phía sau game, người dùng
+     *  không thấy (vd chọn skill / hồn giữ lại khi Lật hồn): cho hộp thoại thành cửa sổ overlay để nổi lên trên game. */
+    boolean inOverlay() {
+        View r = getRootView();
+        android.view.ViewGroup.LayoutParams lp = r == null ? null : r.getLayoutParams();
+        if (!(lp instanceof android.view.WindowManager.LayoutParams)) return false;
+        int t = ((android.view.WindowManager.LayoutParams) lp).type;
+        return t == (android.os.Build.VERSION.SDK_INT >= 26 ? android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : android.view.WindowManager.LayoutParams.TYPE_PHONE);
+    }
+
+    void overlayIfFloating(android.app.Dialog d) {
+        if (!inOverlay() || d.getWindow() == null) return;
+        d.getWindow().setType(android.os.Build.VERSION.SDK_INT >= 26
+                ? android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : android.view.WindowManager.LayoutParams.TYPE_PHONE);
+    }
+
     private android.app.Dialog popup(View content) {
         android.app.Dialog d = new android.app.Dialog(getContext());
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         d.setContentView(content);
+        overlayIfFloating(d);
         d.show();
         if (d.getWindow() != null) {
             d.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));

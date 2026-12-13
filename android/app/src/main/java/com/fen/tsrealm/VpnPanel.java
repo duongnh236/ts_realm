@@ -100,7 +100,22 @@ final class VpnPanel extends LinearLayout {
         tapBtn = Ui.button(c, "👆  Trợ năng", Ui.OFF);
         tapBtn.setOnClickListener(v -> {
             if (TapService.ready()) toast("Đã bật Trợ năng: bot chạm OK hộp thoại game như ngón tay");
-            else {
+            else if (android.os.Build.VERSION.SDK_INT >= 33) {
+                // Android 13+: app cài từ APK bị "cài đặt hạn chế" -> công tắc Trợ năng của TS Realm bị khoá (mờ),
+                // phải cho phép ở Thông tin ứng dụng › ⋮ trước (máy 14/12: dịch vụ chưa bật, ACCESS_RESTRICTED_SETTINGS bị chặn)
+                new android.app.AlertDialog.Builder(act)
+                        .setTitle("Bật Trợ năng cho TS Realm")
+                        .setMessage("1. Mở Thông tin ứng dụng › bấm ⋮ góc trên phải › \"Cho phép cài đặt bị hạn chế\" "
+                                + "(không có dòng này thì bỏ qua).\n2. Mở Trợ năng › Ứng dụng đã tải xuống › TS Realm · bấm "
+                                + "hộp thoại game › Bật.\n\nCông tắc ở bước 2 bị mờ / báo \"cài đặt bị hạn chế\" là chưa làm bước 1.")
+                        .setPositiveButton("Trợ năng", (d, w) -> TapService.openSettings(act))
+                        .setNeutralButton("Thông tin ứng dụng", (d, w) -> act.startActivity(
+                                new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        android.net.Uri.parse("package:" + act.getPackageName()))
+                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)))
+                        .setNegativeButton("Huỷ", null)
+                        .show();
+            } else {
                 toast("Mở Trợ năng › TS Realm · bấm hộp thoại game › Bật");
                 TapService.openSettings(act);
             }
