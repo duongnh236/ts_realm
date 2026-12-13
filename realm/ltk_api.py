@@ -36,8 +36,11 @@ class _Run:
         self.error = ""
 
     def add(self, msg):
+        line = time.strftime("%H:%M:%S ") + str(msg)
+        from . import legend_log
+        legend_log.write("2K", line)
         with _LOCK:
-            self.lines.append(time.strftime("%H:%M:%S ") + str(msg))
+            self.lines.append(line)
             if len(self.lines) > MAX_LINES:
                 drop = len(self.lines) - MAX_LINES
                 del self.lines[:drop]

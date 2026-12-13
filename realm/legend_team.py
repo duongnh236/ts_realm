@@ -415,7 +415,7 @@ class TeamRun:
                 d._leave()
                 return {"code": None, "error": "bước nhiệm vụ %d không có trong dữ liệu" % step}
             n = tries[step] = tries.get(step, 0) + 1
-            if n > 6:
+            if n > 6 + (len(self._near_npcs(sc, s)) if s.get("ek") == 1 else 0):
                 d._leave()
                 return {"code": None, "error": "kẹt ở bước %d (%s %d): %s" % (
                     step, "NPC" if s["ek"] == 1 else "cửa", s["ei"], s.get("desc", "")[:60])}
@@ -439,9 +439,30 @@ class TeamRun:
                         "error": "" if v["code"] == 0 else "kết thúc với mã %s" % v["code"]}
         return None
 
+    def _near_npcs(self, sc, s):
+        """NPC khác quanh NPC của bước (cùng nhóm quân, <= 350px), gần trước."""
+        nid = s["ei"]
+        npc = sc.npcs.get(nid)
+        tgt = self.npcpos.get(nid) or (tuple(npc["pos"]) if npc else tuple(s["pos"]))
+        out = []
+        for k, v in sc.npcs.items():
+            p = self.npcpos.get(k) or tuple(v["pos"])
+            if k != nid and math.dist(p, tgt) <= 350:
+                out.append((math.dist(p, tgt), k))
+        return [k for _, k in sorted(out)]
+
     def _do(self, sc, s, n, should_stop):
         if s["ek"] == 1:
             nid = s["ei"]
+            # capture PB 17 12/12: bước 8 (NPC 35 Tôn Sách, 2410,1520) server trả S:020-008 00 cả 6 lần trong 2 giây
+            # -> bot rời PB. Giờ: bị từ chối 3 lần thì đợi lâu hơn và thử lần lượt NPC cùng nhóm quanh đó
+            # (Tôn Sách đi theo / quân Lưu Do), rồi mới coi là kẹt.
+            if n > 3:
+                alt = self._near_npcs(sc, s)
+                if n - 4 < len(alt):
+                    nid = alt[n - 4]
+                    self.log("  NPC %d không phản hồi -> thử NPC %d gần đó" % (s["ei"], nid))
+                self.sleep(2.0)
             npc = sc.npcs.get(nid)
             tgt = self.npcpos.get(nid) or (tuple(npc["pos"]) if npc else tuple(s["pos"]))
             rad = TALK_RANGE[min(n - 1, len(TALK_RANGE) - 1)]

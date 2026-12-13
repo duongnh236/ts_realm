@@ -531,9 +531,14 @@ def walk(client, path, stop):
     """Đi lại đường người chơi đã đi: điểm cách đều ~``STEP_LEN``, chờ đúng thời gian nhân vật
     đi hết đoạn (tốc độ đo từ capture ~330 đơn vị/giây) rồi gửi điểm kế -> đi liền, không khựng."""
     cur = getattr(client, "pos", None)
+    m0 = getattr(client, "current_map", None)
     for px, py in resample(cur, path):
         if not _active(client, stop):
             return False
+        if m0 is not None and getattr(client, "current_map", None) != m0:
+            # đã sang tầng khác giữa đường (đi vào cổng): KHÔNG gửi tiếp điểm của tầng cũ — server dịch nhân vật
+            # tới toạ độ đó trên tầng mới, xuyên tường (capture 2K Legend 12/12: (170,1610) -> (770,230), 1505px)
+            return True
         if getattr(client.state, "in_battle", False):
             client._wait_combat_clear(idle=3.0, cap=300.0)
             cur = getattr(client, "pos", None) or cur

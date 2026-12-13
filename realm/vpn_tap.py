@@ -512,6 +512,14 @@ def legend_export(tab="VPN", folder=""):
             if lines or tab != "all":
                 out.append("===== %s (tab %s) — %d dòng" % (title, k, len(lines)))
                 out += lines
+    try:
+        from . import legend_log
+        saved = legend_log.read_all()
+        if saved:
+            out.append("===== Nhật ký đã lưu (cả các lần chạy trước khi tắt app)")
+            out += saved.rstrip("\n").split("\n")
+    except Exception:
+        pass
     t = _TAP
     if t is not None and getattr(t, "lines", None):
         out.append("===== 📡 VPN — %d dòng" % len(t.lines))
@@ -527,5 +535,21 @@ def legend_export(tab="VPN", folder=""):
     except OSError as e:
         return json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)
     pcaps = sorted(glob.glob(os.path.join(base, "legend_vpn_*.pcap")), key=os.path.getmtime)[-3:]
-    return json.dumps({"ok": True, "log": path, "name": name,
-                       "pcaps": [{"path": p, "name": os.path.basename(p)} for p in pcaps]}, ensure_ascii=False)
+    # 1 file duy nhất để gửi: zip gồm nhật ký + 3 pcap mới nhất
+    import zipfile
+    zname = "tslegend_export_%s.zip" % stamp
+    zpath = os.path.join(base, zname)
+    try:
+        with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(path, name)
+            for p in pcaps:
+                z.write(p, os.path.basename(p))
+        os.remove(path)
+    except OSError as e:
+        return json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)
+    for old in sorted(glob.glob(os.path.join(base, "tslegend_export_*.zip")))[:-1]:
+        try:
+            os.remove(old)                      # bản cũ đã chép ra Download rồi
+        except OSError:
+            pass
+    return json.dumps({"ok": True, "path": zpath, "name": zname, "pcaps": len(pcaps)}, ensure_ascii=False)

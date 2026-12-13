@@ -466,31 +466,49 @@ class LegendTower:
         return False
 
     def finish_last_floor(self, steps, beaten):
-        """Tầng cuối (Phượng Hoàng): đánh xong boss thì mở thoại với boss (C:020-008 [idx điểm boss]) để hiện Nam Đẩu +
-        Bắc Đẩu Tinh Quân (nhận quà) -> xong, đứng tại chỗ (không nhờ NPC / phù về thành như TS Realm).
-        Bấm hết thoại; trang hỏi lựa chọn thì không trả lời (lựa chọn ở tầng cuối là "về thành")."""
-        fights = [st for st in steps if st.get("act") == "fight"]
-        boss = fights[-1] if fights else None
-        if boss is None:
+        """Tầng cuối (Phượng Hoàng): đánh xong boss thì mở thoại với boss để hiện Nam Đẩu + Bắc Đẩu Tinh Quân
+        (nhận quà) -> xong, đứng tại chỗ (không chọn "về thành" như TS Realm).
+        Capture 2K 13/12 09:40 (tầng 12959): sau trận boss, bot TS Realm đi tới boss, gửi 032-002 + C:020-001 [idx 2]
+        -> server mở bảng lựa chọn (S:020-001 loại 6) -> bot chọn mã 30 (C:020-009 1e) = về Cửa Thành 12061.
+        Giờ: vẫn mở thoại boss như thế nhưng KHÔNG trả lời bảng lựa chọn bằng mã 30; bảng được để hiện trong game
+        (VPN) để fen bấm dòng gọi Nam / Bắc Đẩu Tinh Quân, bot đứng tại chỗ."""
+        npc = next((st for st in steps if st.get("act") == "npc"), None)
+        if npc is None:
             return False
-        path = boss.get("path") or []
+        path = npc.get("path") or []
         if path and (self.pos is None or math.dist(self.pos, tuple(path[-1])) > 60):
-            tk.walk(self, path[-1:], self._stop_ev())
+            tk.walk(self, path, self._stop_ev())
+        if self.fighter.battle or self.in_combat(idle_secs=1.5):
+            self._wait_combat_clear(idle=3.0, cap=300.0)
+        try:
+            from . import vpn_tap
+            vpn_tap.hide_talk(False)            # cho bảng lựa chọn của boss hiện trong game
+        except Exception:
+            pass
         for attempt in range(3):
             prev = self._last_dialog_evt
-            self.send(0x14, b"\x08\x00" + struct.pack("<H", int(boss["idx"])))
+            self._gate_choice_pending = False
+            self.send(0x20, b"\x02\x00\x08")
+            time.sleep(0.3)
+            self.send(0x14, b"\x01\x00" + struct.pack("<H", int(npc["npc"])))
             t0 = time.time()
-            while self.running and time.time() - t0 < 4.0 and self._last_dialog_evt <= prev \
-                    and not self.fighter.battle:
+            while self.running and time.time() - t0 < 5.0 and self._last_dialog_evt <= prev \
+                    and not self._gate_choice_pending:
                 time.sleep(0.1)
-            if self._last_dialog_evt > prev or self.fighter.battle:
-                self._gate_choice_pending = False
-                self._adv_dialog_until_idle(min_n=2, gap=0.6, idle=2.0, max_wait=30.0)
-                self.log("[%s] 2K: đã mở thoại boss tầng cuối -> Nam / Bắc Đẩu Tinh Quân hiện ra, đứng tại chỗ"
-                         % self._label)
+            if self._last_dialog_evt > prev or self._gate_choice_pending:
+                # bấm qua các trang thoại thường; tới bảng lựa chọn thì dừng, không chọn "về thành"
+                t1 = time.time()
+                while self.running and not self._gate_choice_pending and time.time() - t1 < 15.0:
+                    if getattr(self, "event_dang_mo", False):
+                        self.send(0x14, b"\x06\x00")
+                        time.sleep(0.7)
+                    else:
+                        time.sleep(0.2)
+                self.log("[%s] 2K: đã mở thoại boss tầng cuối (idx %s) — bảng lựa chọn để hiện trong game, "
+                         "không chọn về thành; đứng tại chỗ" % (self._label, npc["npc"]))
                 return True
-            time.sleep(1.0 if tk.STEP_GAP else 0)
-        self.log("[%s] 2K: tầng cuối — boss idx %s không mở thoại (3 lần)" % (self._label, boss["idx"]))
+            time.sleep(1.5)
+        self.log("[%s] 2K: tầng cuối — boss idx %s không mở thoại (3 lần)" % (self._label, npc["npc"]))
         return False
 
     def _stop_ev(self):

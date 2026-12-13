@@ -4766,7 +4766,7 @@ class AccountPanel extends LinearLayout {
                 ContentResolver cr = getContext().getContentResolver();
                 ContentValues v = new ContentValues();
                 v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
-                v.put(MediaStore.MediaColumns.MIME_TYPE, name.endsWith(".pcap") ? "application/octet-stream" : "text/plain");
+                v.put(MediaStore.MediaColumns.MIME_TYPE, name.endsWith(".zip") ? "application/zip" : name.endsWith(".pcap") ? "application/octet-stream" : "text/plain");
                 v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/TSRealm");
                 Uri uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
                 if (uri == null) return "Không tạo được file trong Download";

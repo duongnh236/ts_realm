@@ -87,7 +87,7 @@ final class VpnPanel extends LinearLayout {
         r.addView(game);
         r.addView(nf);
         card.addView(r);
-        Button exp = Ui.button(c, "📤  Xuất log + pcap TS Legend ra Download/TSRealm", Ui.FIELD);
+        Button exp = Ui.button(c, "📤  Xuất log TS Legend (1 file .zip) ra Download/TSRealm", Ui.FIELD);
         exp.setOnClickListener(v -> exportLegend());
         LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(-1, -2);
         elp.topMargin = Ui.dp(c, 6);
@@ -197,15 +197,9 @@ final class VpnPanel extends LinearLayout {
         Py.call(x -> {
             if (!x.optBoolean("ok")) { toast("Không xuất được: " + x.optString("error")); return; }
             new Thread(() -> {
-                StringBuilder sb = new StringBuilder(acc.saveToDownloads(x.optString("log"), x.optString("name")));
-                JSONArray ps = x.optJSONArray("pcaps");
-                int n = 0;
-                if (ps != null) for (int i = 0; i < ps.length(); i++) {
-                    JSONObject p = ps.optJSONObject(i);
-                    if (acc.saveToDownloads(p.optString("path"), p.optString("name")).startsWith("Đã lưu")) n++;
-                }
-                sb.append(" + ").append(n).append(" file pcap");
-                post(() -> Toast.makeText(getContext(), sb.toString(), Toast.LENGTH_LONG).show());
+                String m = acc.saveToDownloads(x.optString("path"), x.optString("name"))
+                        + " (nhật ký + " + x.optInt("pcaps") + " pcap)";
+                post(() -> Toast.makeText(getContext(), m, Toast.LENGTH_LONG).show());
             }, "legend-export").start();
         }, "legend_export", "all", dir.getAbsolutePath());
     }
