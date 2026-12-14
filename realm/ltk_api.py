@@ -81,6 +81,12 @@ def _busy_other(tab):
             return "Boss / Ải truyền thuyết"
     except Exception:
         pass
+    try:
+        from . import party_api
+        if party_api.busy(tab):
+            return "Tổ đội"
+    except Exception:
+        pass
     return None
 
 

@@ -1,6 +1,6 @@
 """Cầu nối app cho Boss / Ải truyền thuyết TS Legend (realm/legend_boss.py), dùng chung kết nối TS Legend của tab.
 
-    boss_start(tab, user, pw, opts) -> {"ok"}  opts: {mode: "boss"|"legend", max_losses: n (0 = không giới hạn),
+    boss_start(tab, user, pw, opts) -> {"ok"}  opts: {mode: "boss"|"legend"|"tower"|"world"|"bcdb"|"loidai"|"tamgioi", max_losses: n (0 = không giới hạn),
                                                      smart: bool (AUTO thông minh, mặc định bật)}
     boss_stop(tab)                  -> {"ok"}
     boss_status(tab, since)         -> {"running", "next", "lines", "boss": {mode, title, state, fights, wins, losses,
@@ -40,6 +40,14 @@ class _Run:
                 self.base += drop
 
 
+# Sự kiện theo lệnh chat (realm/legend_events.py): mode -> (icon, tên, hàm chạy, gói game chặn khi VPN, chữ báo)
+EVENTS = {
+    "bcdb": ("📅", "Bách Chiến Đặc Biệt", "run_bachchien", [0x0202], "chat"),
+    "loidai": ("🥊", "Lôi Đài 40 tầng", "run_loidai", [0x2002, 0x1401, 0x0202], "bấm NPC và chat"),
+    "tamgioi": ("⛩", "Vượt Tam Giới", "run_tamgioi", [0x0202], "chat"),
+}
+
+
 def _j(o):
     return json.dumps(o, ensure_ascii=False)
 
@@ -73,7 +81,7 @@ def boss_start(tab, user, pw, opts_json="{}"):
     except ValueError:
         o = {}
     mode = str(o.get("mode"))
-    mode = mode if mode in ("legend", "tower", "world") else "boss"
+    mode = mode if mode in ("legend", "tower", "world") + tuple(EVENTS) else "boss"
     try:
         max_losses = max(0, int(str(o.get("max_losses", 3)).strip() or 0))
     except ValueError:
@@ -81,7 +89,8 @@ def boss_start(tab, user, pw, opts_json="{}"):
     smart = o.get("smart", True) is not False
     r = _Run()
     r.running = True
-    r.st = {"mode": mode, "title": {"tower": "Tháp Luân Hồi", "world": "Boss thế giới"}.get(mode) or B.MODES[mode]["name"],
+    r.st = {"mode": mode, "title": ({"tower": "Tháp Luân Hồi", "world": "Boss thế giới"}.get(mode)
+                                    or (EVENTS[mode][1] if mode in EVENTS else B.MODES[mode]["name"])),
             "state": "Đang kết nối", "fights": 0, "wins": 0,
             "losses": 0, "max_losses": max_losses, "stages": {}, "items": []}
     _RUNS[tab] = r
@@ -91,13 +100,21 @@ def boss_start(tab, user, pw, opts_json="{}"):
             c = sess.alive(tab)
             if c is None:
                 c = sess.connect(tab, user, pw, log=r.add)
-            if mode not in ("tower", "world"):
+            if mode in EVENTS:
+                r.add("%s %s · %s · thua tối đa %s" % (EVENTS[mode][0], EVENTS[mode][1],
+                                                      "AUTO thông minh" if smart else "đánh thường",
+                                                      max_losses or "∞"))
+            elif mode not in ("tower", "world"):
                 r.add("%s %s · %s · thua tối đa %s" % (B.MODES[mode]["icon"], B.MODES[mode]["name"],
                                                       "AUTO thông minh" if smart else "đánh thường",
                                                       max_losses or "∞"))
             if getattr(c, "vpn", False):            # game thật: nút thoát / nhận quà trên bảng cũ của game không
                 from . import vpn_tap                # được kéo nhân vật ra khỏi ải bot đang đánh
-                if mode == "world":
+                if mode in EVENTS:
+                    vpn_tap.block(EVENTS[mode][3])
+                    r.add("📡 Game thật: trong lúc bot chạy %s, %s của game bị chặn (để không vào trận 2 lần) — "
+                          "dừng bot là bình thường lại" % (EVENTS[mode][1], EVENTS[mode][4]))
+                elif mode == "world":
                     vpn_tap.block([0x2002, 0x1401, 0x0202])
                     r.add("📡 Game thật: trong lúc bot đánh Boss thế giới, bấm NPC và chat của game bị chặn (để không "
                           "vào trận 2 lần) — đi lại bình thường")
@@ -110,7 +127,11 @@ def boss_start(tab, user, pw, opts_json="{}"):
                     r.add("📡 Game thật: chặn lệnh rời phó bản của game trong lúc bot đánh — bảng kết quả trong game "
                           "cứ đóng, không cần bấm nhận quà (bot nhận rồi)")
             try:
-                if mode == "world":
+                if mode in EVENTS:
+                    from . import legend_events as E
+                    getattr(E, EVENTS[mode][2])(c, max_losses=max_losses, smart=smart, log=r.add,
+                                                should_stop=r.stop.is_set, state=r.st)
+                elif mode == "world":
                     from . import legend_worldboss as WB
                     wr = o.get("wb_rules") or {}
                     if isinstance(wr, str):

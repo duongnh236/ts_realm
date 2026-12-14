@@ -1,0 +1,749 @@
+"""TS Legend: sự kiện theo lệnh chat — 📅 Bách Chiến Đặc Biệt (PB tuần đặc biệt, 40 ải), 🥊 Lôi Đài 40 tầng (40 NPC),
+⛩ Vượt Tam Giới (20 cửa).
+
+Giao thức lấy từ capture VPN 14/12/2026 08:54–11:52 (legend_vpn_20261214_085422.pcap, cổng 6613). Lệnh chat gửi
+C:02-02 như client (``legend_luanhoi.chat_cmd``). Chữ server S:02-0a = ``u8 kiểu, u8, L(chuỗi mẫu), u8 n, n × {u8 0,
+L(đoạn)}``: mẫu có ``%s`` thì ghép các đoạn vào (chữ dài bị chia đoạn ~250 byte). Bảng / hộp thoại có cấu trúc bắt đầu
+bằng ``\\x01`` + mã: ``M`` = hộp thoại có nút (``\\x1e`` ngăn nút, ``\\x1f`` ngăn chữ nút / lệnh chat của nút),
+``N`` = trạng thái Bách Chiến Đặc Biệt.
+
+📅 Bách Chiến Đặc Biệt (đi theo tổ đội lập ở ngoài, đội trưởng ra lệnh):
+  * Xem: ``/ร้อยศึกพิเศษ ข้อมูล`` -> S:02-0a ``\\x01N<ải kế>\\x1f<tổng 40>\\x1f2,3,4,5\\x1f<các ải đã qua 1,2,…>``.
+    Ải kế > 40 = đã qua đủ tuần này (1 tuần 1 lần).
+  * Đánh: ``/ร้อยศึกพิเศษ เริ่ม <ải>`` -> S:0b-fa vào trận ngay. Hết trận: S:0b-00 rồi S:02-0a ``N`` mới (thắng thì ải
+    kế tăng) + hộp thoại "Đã qua ải N! Đánh tiếp ải N+1?" (nút = lệnh "เริ่ม N+1" / "Nghỉ đã"). Mốc 5/10/…/40 có thư
+    thưởng (S:53-01). Capture: 40 ải liền, không thua lần nào (chưa thấy gói khi thua -> thua = ải kế không tăng).
+
+🥊 Lôi Đài 40 tầng (người chơi gọi là 40 NPC):
+  * Tới đài: C:4d-03 ``u16 4`` (hoạt động 4) -> S:07-00 / S:0c-00 sang map 10991 (990, 330) -> C:0c-01, C:07-01.
+  * NPC: C:20-02 ``08`` + C:14-01 ``u16 5`` -> S:14-08 ``00`` + hộp thoại "Khiêu chiến Lôi Đài 40 Tầng · Tầng tiếp: x/40
+    · Đã thắng y tầng", nút Tự đánh ``/ท้าเวที ออโต้`` / Đánh từng lượt ``/ท้าเวที รอบ`` / Đóng ``/ท้าเวที ปิด``.
+  * Tự đánh: server tự mở trận từng tầng (S:0b-fa), mình vẫn ra lệnh mỗi lượt. Thắng: S:02-0a kiểu 3 "ชนะชั้นที่ N!"
+    rồi 5 giây sau tầng kế. Thua / sự kiện đóng / rời đài thì server ngừng tự đánh (chưa thấy gói thua trong capture).
+  * Đủ 40 tầng: "ผ่านท้าประลองครบ 40 ชั้นแล้ว!" + hộp thoại "Đã qua đủ 40 tầng!" -> ``/ท้าเวที ปิด``.
+
+⛩ Vượt Tam Giới (20 cửa, thưởng lần đầu mỗi tuần):
+  * Vào: C:4d-03 ``09 01`` -> sảnh map 61201 (1150, 780). Đi tới cửa (666, 451) -> C:14-08 ``u16 2`` -> map 61202.
+  * Mỗi cửa k là 1 map (61201 + k), tới nơi đứng ở điểm cố định; đi ~100–300 px vào vùng người canh cửa ->
+    C:14-08 ``u16 1`` -> S:14-08 ``00`` + hộp thoại "Truyền Thuyết <tên>, người canh cửa k … (đã thắng n)", nút Thách
+    đấu ``/สามภพ สู้`` / Mượn anh hồn ``/สามภพ วิญญาณ`` / Phần thưởng ``/สามภพ รางวัล`` / Về thành ``/สามภพ ออก``.
+  * Thách đấu -> S:0b-fa. Thắng -> server đưa sang map cửa kế (cửa 20 thắng thì đứng yên). Đội đi theo đội trưởng.
+  * Người chơi có lúc đứng 1–2 phút giữa các cửa (bận việc): bot không chờ, làm bước kế ngay (lệch 1–3 giây như người).
+
+Đi bộ: bot tự đăng nhập thì gửi C:06-01 theo đường đã ghi; VPN (game thật) thì cho nhân vật trong game tự đi
+(legend_walk.step) và game tự gửi C:14-08 khi bước vào cửa / vùng; không thấy thì bot tự gửi.
+"""
+from __future__ import annotations
+
+import random
+import re
+import struct
+import time
+
+from . import legend_pb as P
+from .legend_luanhoi import chat_cmd
+
+# ---------------------------------------------------------------- dữ liệu
+BC_TOTAL = 40
+BC_INFO = "/ร้อยศึกพิเศษ ข้อมูล"
+BC_START = "/ร้อยศึกพิเศษ เริ่ม %d"
+
+LD_ACT = 4                        # C:4d-03 u16: hoạt động Lôi Đài
+LD_SCENE = 10991
+LD_NPC = 5
+LD_TOTAL = 40
+LD_AUTO = "/ท้าเวที ออโต้"
+LD_CLOSE = "/ท้าเวที ปิด"
+
+TG_ACT = b"\x09\x01"              # C:4d-03 thân y như client
+TG_LOBBY = 61201
+TG_TOTAL = 20
+TG_FIGHT = "/สามภพ สู้"
+# map -> (sự kiện C:14-08, đường đi từ điểm tới nơi tới chỗ client gửi sự kiện) — capture 14/12 10:55–11:47
+TG_ROUTES = {
+    61201: (2, [(1150, 780), (1070, 728), (1002, 672), (917, 639), (830, 613), (746, 576), (675, 519), (637, 480),
+                (609, 488), (670, 451), (666, 451)]),
+    61202: (1, [(50, 870), (145, 869)]),
+    61203: (1, [(610, 810), (701, 785), (788, 756), (868, 712)]),
+    61204: (1, [(1330, 810), (1420, 836)]),
+    61205: (1, [(1910, 810), (1995, 769), (2078, 730)]),
+    61206: (1, [(2530, 790), (2610, 778)]),
+    61207: (1, [(50, 890), (142, 886)]),
+    61208: (1, [(650, 710), (744, 710), (836, 710)]),
+    61209: (1, [(1290, 750), (1372, 796)]),
+    61210: (1, [(1910, 770), (2000, 740)]),
+    61211: (1, [(2510, 690), (2550, 670), (2550, 764), (2550, 856), (2613, 895), (2704, 893), (2796, 891),
+                (2884, 873), (2955, 822)]),
+    61212: (1, [(50, 890), (139, 857)]),
+    61213: (1, [(610, 770), (699, 738), (786, 711)]),
+    61214: (1, [(1310, 770), (1398, 804)]),
+    61215: (1, [(1890, 770), (1982, 748), (2069, 722)]),
+    61216: (1, [(2510, 690), (2564, 766), (2615, 831), (2705, 834)]),
+    61217: (1, [(50, 890), (141, 868)]),
+    61218: (1, [(690, 750), (781, 725)]),
+    61219: (1, [(1290, 810), (1384, 802)]),
+    61220: (1, [(1770, 950), (1856, 989), (1936, 1032), (1999, 1094)]),
+    61221: (1, [(2330, 790), (2387, 863), (2464, 898), (2541, 928), (2590, 950), (2550, 930), (2589, 998)]),
+}
+TG_GUARDS = ["Trương Giác", "Lưu Bị", "Lữ Bố", "Điêu Thuyền", "Đổng Trác", "Thái Sử Từ", "Tôn Sách", "Điển Vi",
+             "Hạ Hầu Đôn", "Quan Vũ", "Trương Phi", "Triệu Vân", "Chu Du", "Mã Siêu", "Tào Tháo", "Trương Liêu",
+             "Hoàng Trung", "Lữ Mông", "Tư Mã Ý", "Gia Cát Lượng"]
+
+# S:02-0a không phải câu trả lời cho mình: tin toàn server (kiểu 4/5), bảng có cấu trúc khác
+_NOISE_CODES = ("kH", "bb", "J", "AL")
+
+
+def tg_gate(scene):
+    """Map -> số cửa 1..20 (sảnh 61201 = 0), ngoài Tam Giới = None."""
+    if scene is None or not (TG_LOBBY <= scene <= TG_LOBBY + TG_TOTAL):
+        return None
+    return scene - TG_LOBBY
+
+
+# ---------------------------------------------------------------- giải gói
+def parse_msg(pkt):
+    """S:02-0a -> (kiểu, chữ đầy đủ) hoặc None. Ghép các đoạn ``%s`` (chữ dài bị chia đoạn ~250 byte)."""
+    if len(pkt) < 12 or pkt[6] != 0x02 or pkt[7] != 0x0A:
+        return None
+    b = bytes(pkt[9:])
+    n = b[2]
+    fmt = b[3:3 + n]
+    o = 3 + n
+    args = []
+    if o < len(b):
+        k = b[o]
+        o += 1
+        for _ in range(k):
+            if o + 2 > len(b):
+                break
+            ln = b[o + 1]
+            args.append(b[o + 2:o + 2 + ln])
+            o += 2 + ln
+    out = fmt
+    for a in args:
+        i = out.find(b"%s")
+        out = out + a if i < 0 else out[:i] + a + out[i + 2:]
+    return b[0], out.decode("utf-8", "replace").replace("\ufeff", "")
+
+
+def parse_bc(text):
+    """``\\x01N<kế>\\x1f<tổng>\\x1f<…>\\x1f<đã qua>`` -> (ải kế, tổng, {ải đã qua}) hoặc None."""
+    m = re.match(r"\x01N(\d+)\x1f(\d+)\x1f[^\x1f]*\x1f?([\d,]*)", text or "")
+    if not m:
+        return None
+    done = {int(x) for x in m.group(3).split(",") if x.strip().isdigit()}
+    return int(m.group(1)), int(m.group(2)), done
+
+
+def menu_buttons(text):
+    """Hộp thoại ``\\x01M…`` -> (chữ, [(nhãn, lệnh)])."""
+    if not text or not text.startswith("\x01M"):
+        return None
+    parts = text[2:].split("\x1e")
+    btns = []
+    for p in parts[1:]:
+        lab, _, cmd = p.partition("\x1f")
+        btns.append((lab.strip(), cmd.strip()))
+    return parts[0], btns
+
+
+def _human(a, b):
+    return random.uniform(a, b)
+
+
+# ---------------------------------------------------------------- theo dõi gói
+class _Watch:
+    def __init__(self, c):
+        self.c = c
+        self.msgs = []                  # (giờ, kiểu, chữ)
+        self.warps = 0
+        self.act = None                 # S:4d-03 u8 kết quả
+        c.listeners.append(self._on)
+
+    def detach(self):
+        try:
+            self.c.listeners.remove(self._on)
+        except ValueError:
+            pass
+
+    def _on(self, pkt):
+        op, sub = pkt[6], pkt[7]
+        if op == 0x02 and sub == 0x0A:
+            r = parse_msg(pkt)
+            if r is not None:
+                self.msgs.append((time.time(), r[0], r[1]))
+                del self.msgs[:-80]
+        elif op == 0x07 and sub == 0x00 and len(pkt) >= 23:
+            if struct.unpack_from("<q", pkt, 9)[0] == getattr(self.c, "player_id", None):
+                self.warps += 1
+        elif op == 0x4D and sub == 0x03 and len(pkt) >= 10:
+            self.act = pkt[9]
+
+    def find(self, since, pred):
+        for t, k, s in reversed(list(self.msgs)):
+            if t >= since and pred(k, s):
+                return s
+        return None
+
+    def wait_msg(self, since, pred, timeout):
+        end = time.time() + timeout
+        while time.time() < end and self.c.alive:
+            s = self.find(since, pred)
+            if s is not None:
+                return s
+            time.sleep(0.05)
+        return self.find(since, pred)
+
+    def reply(self, since):
+        """Câu server trả mình (bỏ tin toàn server / bảng khác) kể từ ``since`` — để báo lý do khi lệnh không ăn."""
+        def ok(k, s):
+            if k in (4, 5):
+                return False
+            if s.startswith("\x01"):
+                return s[1:3] not in _NOISE_CODES and s[1:2] not in ("J",)
+            return bool(s.strip())
+        s = self.find(since, ok)
+        if s and s.startswith("\x01M"):
+            s = s[2:].split("\x1e")[0]
+        return (s or "").replace("\n", " · ").strip("\x01 ")
+
+
+class _Ctx:
+    """Phần dùng chung: đánh trận (legend_pb.Dungeon + AUTO thông minh), đi bộ, đổi map, ghi trạng thái cho app."""
+
+    def __init__(self, client, st, smart, log, should_stop, sleep):
+        from .legend_smartai import Fighter
+        self.c = client
+        self.st = st
+        self.log = log
+        self.stop = should_stop
+        self.sleep = sleep
+        self.vpn = bool(getattr(client, "vpn", False))
+        self.d = P.Dungeon(client, log=log)
+        f = self.fighter = self.d.ai = Fighter(client, smart=smart, log=lambda m: log("  🧠 " + m) if f.smart else None)
+        self.w = _Watch(client)
+
+        class _Rn:                                  # boss_api đọc st["_runner"].fighter / .d
+            pass
+        rn = _Rn()
+        rn.fighter, rn.d = self.fighter, self.d
+        st["_runner"] = rn
+
+    def detach(self):
+        self.w.detach()
+        self.d.detach()
+        self.fighter.detach()
+        self.st.pop("_runner", None)
+
+    def say(self, cmd):
+        self.c.send(0x02, 0x02, chat_cmd(cmd))
+
+    @property
+    def battle(self):
+        return bool(self.d.battle or self.fighter.battle)
+
+    def wait_start(self, n0, timeout=8.0):
+        """Đợi vào trận (S:0b-fa) sau mốc ``n0`` = fighter.battles lúc gửi lệnh."""
+        end = time.time() + timeout
+        while time.time() < end and self.c.alive:
+            if self.battle or self.fighter.battles > n0:
+                return True
+            time.sleep(0.05)
+        return self.battle or self.fighter.battles > n0
+
+    def wait_end(self, timeout=900.0):
+        """Đợi hết trận. Bấm Dừng thì vẫn đánh nốt trận đang dở (bỏ giữa chừng = thua)."""
+        end = time.time() + timeout
+        while time.time() < end and self.c.alive:
+            if not self.battle:
+                return True
+            time.sleep(0.1)
+        return not self.battle
+
+    def wait_scene(self, cond, timeout):
+        end = time.time() + timeout
+        while time.time() < end and self.c.alive:
+            if cond(getattr(self.c, "scene", None)):
+                return True
+            time.sleep(0.1)
+        return cond(getattr(self.c, "scene", None))
+
+    def after_map(self):
+        """Đổi map xong: client báo C:0c-01 + C:07-01 (VPN: game tự gửi)."""
+        if not self.vpn:
+            self.sleep(_human(0.8, 1.5))
+            self.c.send(0x0C, 0x01)
+            self.c.send(0x07, 0x01)
+
+    def activity(self, body, want, label, timeout=12.0):
+        """Chọn hoạt động (C:4d-03) rồi đợi sang map ``want(scene)``. -> "" hoặc lý do lỗi."""
+        t0 = time.time()
+        self.w.act = None
+        self.c.send(0x4D, 0x03, body)
+        end = time.time() + timeout
+        while time.time() < end and self.c.alive and not self.stop():
+            if want(getattr(self.c, "scene", None)):
+                self.after_map()
+                return ""
+            if self.w.act not in (None, 0):
+                break
+            time.sleep(0.1)
+        if want(getattr(self.c, "scene", None)):
+            self.after_map()
+            return ""
+        why = self.w.reply(t0)
+        if self.w.act not in (None, 0):
+            return "server từ chối %s (mã %d)%s" % (label, self.w.act, (" — " + why[:120]) if why else
+                                                    " — chưa tới giờ sự kiện / đang trong phó bản?")
+        return "chưa sang được %s (đang ở map %s)%s" % (label, getattr(self.c, "scene", "?"),
+                                                       (" — server: " + why[:120]) if why else "")
+
+    def walk(self, pts, warped=None):
+        """Đi theo đường đã ghi tới điểm cuối. Bot: bước ~85 px / 0,4 s. VPN: cho nhân vật trong game tự đi tới điểm
+        cuối (game tự tìm đường, đi vào cửa / vùng thì game tự gửi C:14-08). -> False nếu bị dừng / mất kết nối."""
+        from . import legend_walk as W
+        from .legend_team import direction
+        if not pts:
+            return True
+        if self.vpn and not getattr(self.c, "_walk_fallback", False):
+            p = pts[-1]
+            q = getattr(self.c, "pos", None) or pts[0]
+            W.step(self.c, direction(q, p), p[0], p[1])
+            W.arrive(self.c, p, timeout=12.0, near=40, sleep=self.sleep, log=self.log, warped=warped)
+            if not getattr(self.c, "_walk_fallback", False):
+                return True
+        from .tower2k import resample
+        cur = getattr(self.c, "pos", None) or pts[0]
+        for p in resample(cur, pts, step=85):
+            if self.stop() or not self.c.alive:
+                return False
+            if warped is not None and warped():
+                return True
+            if self.battle:
+                self.wait_end()
+            W.step(self.c, direction(cur, p), p[0], p[1])
+            if not self.vpn or getattr(self.c, "_walk_fallback", False):
+                self.c.pos = p
+            cur = p
+            self.sleep(W.pace(0.4))
+        return True
+
+
+def _stages(st, total, label, names=None):
+    st["stages"] = {i: {"name": (label % i) if not names else "%s %d · %s" % (label.split()[0], i, names[i - 1]),
+                        "done": 0, "max": 1, "fights": 0, "wins": 0, "losses": 0, "note": ""}
+                    for i in range(1, total + 1)}
+
+
+def _base(st, mode, title, max_losses):
+    st.update(mode=mode, title=title, state="Đang chuẩn bị", fights=0, wins=0, losses=0, max_losses=max_losses,
+              stages={}, rewards={}, items=[], current=None, why="", floor=None)
+
+
+def _finish(ctx, st, title, why):
+    st["why"] = st["state"] = why
+    st["current"] = None
+    ctx.log("===== %s: %s — %d trận, thắng %d, thua %d =====" % (title.upper(), why, st["fights"], st["wins"],
+                                                              st["losses"]))
+    return st
+
+
+def _won(ctx, st, n, secs):
+    r = st["stages"].get(n)
+    st["fights"] += 1
+    st["wins"] += 1
+    if r is not None:
+        r["fights"] += 1
+        r["wins"] += 1
+        r["done"] = 1
+
+
+def _lost(ctx, st, n):
+    r = st["stages"].get(n)
+    st["fights"] += 1
+    st["losses"] += 1
+    if r is not None:
+        r["fights"] += 1
+        r["losses"] += 1
+
+
+def _too_many(st):
+    return bool(st["max_losses"]) and st["losses"] >= st["max_losses"]
+
+
+# ---------------------------------------------------------------- 📅 Bách Chiến Đặc Biệt
+def run_bachchien(client, max_losses=3, smart=True, log=print, should_stop=lambda: False, state=None,
+                  sleep=time.sleep):
+    """Đánh Bách Chiến Đặc Biệt từ ải kế tới ải 40 (đội trưởng ra lệnh, đội lập sẵn ở mục 👥 Tổ đội)."""
+    st = state if state is not None else {}
+    title = "Bách Chiến Đặc Biệt"
+    _base(st, "bcdb", title, max_losses)
+    _stages(st, BC_TOTAL, "Ải %d")
+    ctx = _Ctx(client, st, smart, log, should_stop, sleep)
+    w = ctx.w
+    is_bc = (lambda k, s: s.startswith("\x01N"))
+
+    def info(timeout=5.0):
+        t0 = time.time()
+        ctx.say(BC_INFO)
+        s = w.wait_msg(t0, is_bc, timeout)
+        return parse_bc(s) if s else None
+
+    def sync(inf):
+        nxt, total, done = inf
+        for i, r in st["stages"].items():
+            if i in done or i < nxt:
+                r["done"] = 1
+
+    try:
+        st["state"] = "Đang xem bảng Bách Chiến Đặc Biệt"
+        inf = info() or info()
+        if inf is None:
+            why = w.reply(time.time() - 6)
+            return _finish(ctx, st, title, "dừng: server không gửi bảng Bách Chiến Đặc Biệt%s" % (
+                (" — server: " + why[:120]) if why else ""))
+        sync(inf)
+        nxt, total = inf[0], inf[1]
+        log("📅 %s: ải kế %d/%d · %s · thua tối đa %s" % (title, min(nxt, total), total,
+                                                         "AUTO thông minh" if ctx.fighter.smart else "đánh thường",
+                                                         max_losses or "∞"))
+        if nxt > total:
+            return _finish(ctx, st, title, "XONG — tuần này đã qua đủ %d ải (1 tuần đi 1 lần)" % total)
+        while not should_stop():
+            if nxt > total:
+                return _finish(ctx, st, title, "XONG — đã qua đủ %d ải tuần này" % total)
+            if _too_many(st):
+                return _finish(ctx, st, title, "dừng: đã thua %d lần (giới hạn %d)" % (st["losses"], st["max_losses"]))
+            n = nxt
+            st["current"] = st["floor"] = n
+            st["state"] = "Đang đánh ải %d/%d" % (n, total)
+            t0 = time.time()
+            n0 = ctx.fighter.battles
+            ctx.d.turns = 0
+            log("⚔️ Ải %d: vào đánh…" % n)
+            ctx.say(BC_START % n)
+            if not ctx.wait_start(n0):
+                why = w.reply(t0)
+                return _finish(ctx, st, title, "dừng: ải %d không vào được trận%s" % (
+                    n, (" — server: " + why[:140]) if why else " (chưa lập tổ đội? xem mục 👥 Tổ đội)"))
+            if not ctx.wait_end():
+                return _finish(ctx, st, title, "mất kết nối" if not client.alive else "quá lâu chưa xong ải %d" % n)
+            secs = int(time.time() - t0)
+            s = w.wait_msg(t0, is_bc, 6.0)
+            got = parse_bc(s) if s else None
+            if got is None and client.alive:
+                got = info(4.0)
+            if got is not None:
+                sync(got)
+                nxt = got[0]
+            if nxt > n:
+                _won(ctx, st, n, secs)
+                log("✅ QUA ải %d (%d lượt, %ds)" % (n, ctx.d.turns, secs))
+            else:
+                _lost(ctx, st, n)
+                log("💀 THUA ải %d (%d lượt, %ds) — thua %d/%s" % (n, ctx.d.turns, secs, st["losses"],
+                                                                   st["max_losses"] or "∞"))
+            if not client.alive:
+                return _finish(ctx, st, title, "mất kết nối")
+            sleep(_human(1.2, 2.8))                  # bấm "Đánh ải kế" như người, không chờ lâu
+        return _finish(ctx, st, title, "dừng theo yêu cầu")
+    except Exception as e:
+        log("Lỗi: %s" % e)
+        return _finish(ctx, st, title, "lỗi: %s" % e)
+    finally:
+        ctx.detach()
+
+
+# ---------------------------------------------------------------- 🥊 Lôi Đài 40 tầng
+def parse_ld(text):
+    """Hộp thoại Lôi Đài -> {"next": x, "total": 40, "won": y, "all": bool} hoặc None."""
+    if not text or "Lôi Đài" not in text:
+        return None
+    m = re.search(r"Tầng tiếp:\s*(\d+)\s*/\s*(\d+)", text)
+    w = re.search(r"Đã thắng\s*(\d+)", text)
+    return {"next": int(m.group(1)) if m else None, "total": int(m.group(2)) if m else LD_TOTAL,
+            "won": int(w.group(1)) if w else None, "all": "Đã qua đủ" in text}
+
+
+_LD_WIN = re.compile("ชนะชั้นที่\\s*(\\d+)")
+_LD_ALL = "ครบ 40"
+
+
+def run_loidai(client, max_losses=3, smart=True, log=print, should_stop=lambda: False, state=None,
+               sleep=time.sleep):
+    """Lôi Đài 40 tầng: tới đài, nói NPC, chọn Tự đánh; thua thì mở lại NPC và tự đánh tiếp (tới giới hạn thua)."""
+    st = state if state is not None else {}
+    title = "Lôi Đài 40 tầng"
+    _base(st, "loidai", title, max_losses)
+    _stages(st, LD_TOTAL, "Tầng %d")
+    ctx = _Ctx(client, st, smart, log, should_stop, sleep)
+    w = ctx.w
+    is_menu = (lambda k, s: s.startswith("\x01M") and "Lôi Đài" in s)
+
+    def mark(upto):
+        for i in range(1, min(upto, LD_TOTAL) + 1):
+            st["stages"][i]["done"] = 1
+
+    def open_npc():
+        t0 = time.time()
+        ctx.c.send(0x20, 0x02, b"\x08")
+        ctx.c.send(0x14, 0x01, struct.pack("<H", LD_NPC))
+        s = w.wait_msg(t0, is_menu, 5.0)
+        return parse_ld(s) if s else None
+
+    try:
+        if getattr(client, "scene", None) != LD_SCENE:
+            st["state"] = "Đang tới Lôi Đài"
+            log("🚶 Tới Lôi Đài (hoạt động 4)…")
+            why = ctx.activity(struct.pack("<H", LD_ACT), lambda s: s == LD_SCENE, "Lôi Đài")
+            if why:
+                return _finish(ctx, st, title, "dừng: " + why)
+            sleep(_human(1.5, 3.0))
+        while not should_stop():
+            if _too_many(st):
+                return _finish(ctx, st, title, "dừng: đã thua %d lần (giới hạn %d)" % (st["losses"], st["max_losses"]))
+            st["state"] = "Đang nói chuyện NPC Lôi Đài"
+            m = open_npc() or open_npc()
+            if m is None:
+                why = w.reply(time.time() - 6)
+                return _finish(ctx, st, title, "dừng: NPC Lôi Đài không trả lời%s" % (
+                    (" — server: " + why[:120]) if why else " (không đứng gần NPC / sự kiện đã đóng?)"))
+            if m["all"]:
+                mark(LD_TOTAL)
+                sleep(_human(0.8, 1.8))
+                ctx.say(LD_CLOSE)
+                return _finish(ctx, st, title, "XONG — đã qua đủ 40 tầng")
+            if m["won"] is not None:
+                mark(m["won"])
+            nxt = m["next"] or ((m["won"] or 0) + 1)
+            log("🥊 %s: tầng kế %d/%d · đã thắng %s tầng · thua tối đa %s" % (
+                title, nxt, m["total"], m["won"] if m["won"] is not None else "?", max_losses or "∞"))
+            sleep(_human(1.0, 2.2))
+            t0 = time.time()
+            n0 = ctx.fighter.battles
+            ctx.say(LD_AUTO)
+            if not ctx.wait_start(n0, 10.0):
+                why = w.reply(t0)
+                return _finish(ctx, st, title, "dừng: chọn Tự đánh nhưng không vào trận%s" % (
+                    (" — server: " + why[:140]) if why else ""))
+            # server tự đánh từng tầng: thắng -> "ชนะชั้นที่ N!" rồi 5 giây sau trận kế
+            cur, seen, last_end, fin = nxt, t0, time.time(), False
+            st["current"] = st["floor"] = cur
+            st["state"] = "Đang tự đánh tầng %d/40" % cur
+            fight_t0, fights_seen = time.time(), ctx.fighter.battles
+            while client.alive:
+                if ctx.battle:
+                    last_end = time.time()
+                    time.sleep(0.2)
+                    continue
+                if ctx.fighter.battles > fights_seen:     # vừa hết 1 trận
+                    fights_seen = ctx.fighter.battles
+                    last_end = time.time()
+                won = w.find(seen, lambda k, s: bool(_LD_WIN.search(s)))
+                if won is not None:
+                    seen = time.time()
+                    n = int(_LD_WIN.search(won).group(1))
+                    _won(ctx, st, n, 0)
+                    log("✅ QUA tầng %d (%ds)" % (n, int(time.time() - fight_t0)))
+                    fight_t0 = time.time()
+                    cur = n + 1
+                    st["current"] = st["floor"] = min(cur, LD_TOTAL)
+                    st["state"] = "Đang tự đánh tầng %d/40" % min(cur, LD_TOTAL)
+                    last_end = time.time()
+                    if n >= LD_TOTAL:
+                        fin = True
+                        break
+                if w.find(t0, lambda k, s: _LD_ALL in s or ("Đã qua đủ" in s and "Lôi Đài" in s)):
+                    fin = True
+                    break
+                if should_stop():
+                    break
+                if time.time() - last_end > 15:            # server không mở trận kế: thua / sự kiện đóng
+                    break
+                time.sleep(0.2)
+            if fin:
+                mark(LD_TOTAL)
+                sleep(_human(1.0, 2.5))
+                ctx.say(LD_CLOSE)
+                return _finish(ctx, st, title, "XONG — đã qua đủ 40 tầng")
+            if not client.alive:
+                return _finish(ctx, st, title, "mất kết nối")
+            if should_stop():
+                if ctx.wait_end():                       # đánh nốt trận đang dở rồi đóng tự đánh
+                    ctx.say(LD_CLOSE)
+                    log("⏹ Đã gửi Đóng Lôi Đài — nếu server vẫn tự mở trận kế thì rời đài trong game")
+                break
+            if ctx.fighter.result == "lost":
+                _lost(ctx, st, cur)
+                log("💀 THUA tầng %d — thua %d/%s" % (cur, st["losses"], st["max_losses"] or "∞"))
+            else:
+                log("⏸ Server ngừng tự đánh ở tầng %d — mở lại NPC" % cur)
+            sleep(_human(1.5, 3.0))
+        return _finish(ctx, st, title, "dừng theo yêu cầu")
+    except Exception as e:
+        log("Lỗi: %s" % e)
+        return _finish(ctx, st, title, "lỗi: %s" % e)
+    finally:
+        ctx.detach()
+
+
+# ---------------------------------------------------------------- ⛩ Vượt Tam Giới
+def parse_tg(text):
+    """Hộp thoại người canh cửa -> {"gate": k, "won": n, "name": tên} hoặc None."""
+    if not text or "สามภพ" not in text or "người canh cửa" not in text:
+        return None
+    g = re.search(r"Truyền Thuyết\s+(.+?),\s*người canh cửa\s*(\d+)", text)
+    w = re.search(r"đã thắng\s*(\d+)", text)
+    return {"gate": int(g.group(2)) if g else None, "name": g.group(1) if g else "",
+            "won": int(w.group(1)) if w else None}
+
+
+def run_tamgioi(client, max_losses=3, smart=True, log=print, should_stop=lambda: False, state=None,
+                sleep=time.sleep):
+    """Vượt Tam Giới: vào sảnh, qua cửa, đánh lần lượt người canh cửa tới cửa 20 (thua thì đánh lại tới giới hạn)."""
+    st = state if state is not None else {}
+    title = "Vượt Tam Giới"
+    _base(st, "tamgioi", title, max_losses)
+    _stages(st, TG_TOTAL, "Cửa %d")
+    ctx = _Ctx(client, st, smart, log, should_stop, sleep)
+    w = ctx.w
+    is_menu = (lambda k, s: s.startswith("\x01M") and "สามภพ" in s and "người canh cửa" in s)
+
+    def mark(n):
+        for i in range(1, min(n, TG_TOTAL) + 1):
+            st["stages"][i]["done"] = 1
+
+    def trigger(sc, ev, walked_at):
+        """Gửi sự kiện của map (VPN: game tự gửi khi bước vào vùng, đợi chút rồi mới tự gửi). -> giờ gửi."""
+        if ctx.vpn:
+            end = time.time() + 2.5
+            while time.time() < end and client.alive:
+                if getattr(client, "scene", None) != sc or w.find(walked_at, is_menu):
+                    return walked_at
+                time.sleep(0.1)
+        t = time.time()
+        client.send(0x14, 0x08, struct.pack("<H", ev))
+        return t
+
+    def open_guard(sc):
+        ev, route = TG_ROUTES[sc]
+        t0 = time.time()
+        if not ctx.walk(route, warped=lambda: getattr(client, "scene", None) != sc or w.find(t0, is_menu) is not None):
+            return None
+        sleep(_human(0.2, 0.6))
+        t1 = trigger(sc, ev, t0)
+        s = w.wait_msg(min(t0, t1), is_menu, 5.0)
+        if s is None and client.alive and getattr(client, "scene", None) == sc:
+            t2 = time.time()
+            client.send(0x14, 0x08, struct.pack("<H", ev))
+            s = w.wait_msg(t2, is_menu, 5.0)
+        return parse_tg(s) if s else None
+
+    try:
+        if tg_gate(getattr(client, "scene", None)) is None:
+            st["state"] = "Đang vào Tam Giới"
+            log("🚶 Vào Vượt Tam Giới…")
+            why = ctx.activity(TG_ACT, lambda s: tg_gate(s) is not None, "Tam Giới")
+            if why:
+                return _finish(ctx, st, title, "dừng: " + why)
+            sleep(_human(1.5, 3.0))
+        log("⛩ %s · %s · thua tối đa %s" % (title, "AUTO thông minh" if ctx.fighter.smart else "đánh thường",
+                                             max_losses or "∞"))
+        stuck = reenter = 0
+        while not should_stop():
+            if _too_many(st):
+                return _finish(ctx, st, title, "dừng: đã thua %d lần (giới hạn %d)" % (st["losses"], st["max_losses"]))
+            sc = getattr(client, "scene", None)
+            k = tg_gate(sc)
+            if k is None:                                  # thua bị đưa ra ngoài: vào lại (tối đa 2 lần)
+                if reenter >= 2 or not client.alive:
+                    return _finish(ctx, st, title, "dừng: đã ra khỏi Tam Giới (map %s)" % sc)
+                reenter += 1
+                log("↩️ Đang ở ngoài Tam Giới (map %s) — vào lại" % sc)
+                why = ctx.activity(TG_ACT, lambda s: tg_gate(s) is not None, "Tam Giới")
+                if why:
+                    return _finish(ctx, st, title, "dừng: " + why)
+                sleep(_human(1.5, 3.0))
+                continue
+            if k == 0:                                     # sảnh: đi vào cửa
+                st["state"] = "Đi vào cửa Tam Giới"
+                ev, route = TG_ROUTES[sc]
+                w0 = w.warps
+                ctx.walk(route, warped=lambda: getattr(client, "scene", None) != sc)
+                if getattr(client, "scene", None) == sc:
+                    if not (ctx.vpn and ctx.wait_scene(lambda s: s != sc, 2.5)):
+                        client.send(0x14, 0x08, struct.pack("<H", ev))
+                    ctx.wait_scene(lambda s: s != sc, 8.0)
+                if getattr(client, "scene", None) == sc:
+                    stuck += 1
+                    if stuck >= 3:
+                        return _finish(ctx, st, title, "dừng: không qua được cửa ở sảnh Tam Giới")
+                    continue
+                if w.warps > w0:
+                    ctx.after_map()
+                sleep(_human(1.0, 2.0))
+                continue
+            stuck = 0
+            st["current"] = st["floor"] = k
+            st["state"] = "Đang tới người canh cửa %d" % k
+            g = open_guard(sc)
+            if g is None:
+                if getattr(client, "scene", None) != sc:
+                    continue
+                g = open_guard(sc)
+            if g is None:
+                if k == TG_TOTAL and st["stages"][TG_TOTAL - 1]["done"]:
+                    return _finish(ctx, st, title, "XONG — người canh cửa 20 không mở hộp thoại nữa (đã qua đủ 20 cửa)")
+                return _finish(ctx, st, title, "dừng: người canh cửa %d không trả lời (đứng xa / sự kiện đóng?)" % k)
+            if g["won"] is not None:
+                mark(g["won"])
+                if g["won"] >= TG_TOTAL:
+                    return _finish(ctx, st, title, "XONG — đã qua đủ 20 cửa tuần này")
+            gate = g["gate"] or k
+            st["current"] = st["floor"] = gate
+            st["state"] = "Đang đánh cửa %d · %s" % (gate, g["name"] or "")
+            sleep(_human(1.0, 2.2))
+            t0 = time.time()
+            n0 = ctx.fighter.battles
+            ctx.d.turns = 0
+            log("⚔️ Cửa %d · %s: thách đấu…" % (gate, g["name"] or "?"))
+            ctx.say(TG_FIGHT)
+            if not ctx.wait_start(n0):
+                why = w.reply(t0)
+                return _finish(ctx, st, title, "dừng: cửa %d không vào được trận%s" % (
+                    gate, (" — server: " + why[:140]) if why else ""))
+            if not ctx.wait_end():
+                return _finish(ctx, st, title, "mất kết nối" if not client.alive else "quá lâu chưa xong cửa %d" % gate)
+            secs = int(time.time() - t0)
+            moved = ctx.wait_scene(lambda s: s != sc, 8.0)
+            here = tg_gate(getattr(client, "scene", None))
+            if moved:                                  # thắng: server đưa sang map cửa kế
+                ok = here is not None and here > k
+            elif gate >= TG_TOTAL:                     # cửa 20 thắng thì đứng yên, người canh cửa không mở hộp thoại nữa
+                ok = ctx.fighter.result == "won"
+            elif client.alive and ctx.fighter.result != "lost":
+                g2 = open_guard(sc)                    # chưa rõ: hỏi lại người canh cửa (đã thắng n)
+                ok = bool(g2 and g2["won"] is not None and g2["won"] >= gate)
+            else:
+                ok = False
+            if ok:
+                _won(ctx, st, gate, secs)
+                log("✅ QUA cửa %d (%d lượt, %ds)" % (gate, ctx.d.turns, secs))
+                if moved:
+                    ctx.after_map()
+                if gate >= TG_TOTAL:
+                    return _finish(ctx, st, title, "XONG — đã qua đủ 20 cửa")
+                sleep(_human(1.0, 2.5))               # không đứng chờ như lúc người chơi bận: đi cửa kế luôn
+            else:
+                _lost(ctx, st, gate)
+                log("💀 THUA cửa %d (%d lượt, %ds) — thua %d/%s" % (gate, ctx.d.turns, secs, st["losses"],
+                                                                    st["max_losses"] or "∞"))
+                if not client.alive:
+                    return _finish(ctx, st, title, "mất kết nối")
+                sleep(_human(2.0, 4.0))
+        return _finish(ctx, st, title, "dừng theo yêu cầu")
+    except Exception as e:
+        log("Lỗi: %s" % e)
+        return _finish(ctx, st, title, "lỗi: %s" % e)
+    finally:
+        ctx.detach()
