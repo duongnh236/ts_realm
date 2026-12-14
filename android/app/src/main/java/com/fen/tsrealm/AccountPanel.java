@@ -1289,7 +1289,7 @@ class AccountPanel extends LinearLayout {
     // ---------- 👥 Tổ đội TS Legend (realm/party_api.py): chỉ lập đội, chạy thì do phó bản / sự kiện quyết định ----------
     private android.widget.RadioButton partyHome, partyHere;
     private Button partyStart, partyDone, partyStop;
-    private TextView partyTitle, partyLine, partyLog;
+    private TextView partyTitle, partyState, partyLog;
     private LinearLayout partyMembers;
     private boolean partyRunning, partyPolling, partyLeader = true;
     private int partyNext;
@@ -1354,10 +1354,10 @@ class AccountPanel extends LinearLayout {
         partyTitle = Ui.text(c, "👥 Chưa lập đội", 18, Ui.TEXT);
         partyTitle.setTypeface(Typeface.DEFAULT_BOLD);
         box.addView(partyTitle);
-        partyLine = Ui.text(c, "", 14, Ui.TEXT);
+        partyState = Ui.text(c, "", 14, Ui.TEXT);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
         slp.topMargin = gap;
-        box.addView(partyLine, slp);
+        box.addView(partyState, slp);
         partyMembers = new LinearLayout(c);
         partyMembers.setOrientation(LinearLayout.VERTICAL);
         partyMembers.setPadding(0, gap, 0, 0);
@@ -1456,7 +1456,7 @@ class AccountPanel extends LinearLayout {
         if (p == null) {
             partyTitle.setText(partyRunning ? "👥 Đang chuẩn bị…" : "👥 Chưa lập đội");
             partyTitle.setTextColor(Ui.TEXT);
-            partyLine.setText("Chọn điểm tập trung, nhập tên / bật tab bot rồi bấm 👥 Lập đội.");
+            partyState.setText("Chọn điểm tập trung, nhập tên / bật tab bot rồi bấm 👥 Lập đội.");
             return;
         }
         String phase = p.optString("phase");
@@ -1466,8 +1466,8 @@ class AccountPanel extends LinearLayout {
         partyTitle.setTextColor("done".equals(phase) ? Ui.OK : "stopped".equals(phase) ? Ui.WARN : Ui.TEXT);
         String state = p.optString("state");
         if (p.optBoolean("in_battle")) state = "⚔ " + state;
-        partyLine.setText(state);
-        partyLine.setTextColor("done".equals(phase) ? Ui.OK : state.startsWith("Lỗi") ? Ui.BAD : Ui.TEXT);
+        partyState.setText(state);
+        partyState.setTextColor("done".equals(phase) ? Ui.OK : state.startsWith("Lỗi") ? Ui.BAD : Ui.TEXT);
         JSONArray ms = p.optJSONArray("members");
         for (int i = 0; ms != null && i < ms.length(); i++) {
             JSONObject m = ms.optJSONObject(i);
