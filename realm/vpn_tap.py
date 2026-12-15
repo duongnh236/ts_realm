@@ -89,6 +89,52 @@ class VpnClient(SoulClient):
                                                                           " (VPN chưa nối game)"))
         self.sent_frames += 1
 
+    # ---- giữ túi hồn của game và của bot khớp nhau
+    # Server trả S:120-002 (hồn mới) cho lệnh ghép, game nhận được thì chỉ xoá 3 hồn nguyên liệu mà CHÍNH game đang
+    # chọn. Bot ghép (C:120-002 chèn vào) thì game không biết 3 hồn nào đã mất: túi hồn trong game cứ phình ra (pcap
+    # 15/12: bot ghép ~140 lần, server còn 47 hồn, game vẫn hiện vài trăm; game bấm ghép bằng hồn đã mất -> lỗi 2).
+    # Sau mỗi lần bot ghép được, chèn cho game S:120-009 xoá 3 hồn đó.
+    # Ngược lại game tự ghép thì bot phải bỏ 3 hồn game gửi (Tap._frame ghi lại vào game_triple).
+
+    game_triple = None
+
+    def compound(self, triple, timeout=8):
+        self.bot_compounding = True
+        try:
+            new, err = super().compound(triple, timeout)
+        finally:
+            self.bot_compounding = False
+        if new is not None:
+            sns = [s["sn"] for s in triple]
+            _to_game(LL.frame(0x78, 0x09, struct.pack("<H%dqB" % len(sns), len(sns), *sns, 0)))
+        return new, err
+
+    def on_packet(self, pkt):
+        super().on_packet(pkt)
+        if len(pkt) < 9 or pkt[6] != 0x78 or getattr(self, "bot_compounding", False):
+            return
+        if pkt[7] == 0xFF:
+            self.game_triple = None
+        elif pkt[7] == 0x02 and self.game_triple:
+            from .legend_soul import parse_compound
+            new = parse_compound(pkt)
+            with self.cv:
+                for sn in self.game_triple:
+                    self.souls.pop(sn, None)
+                if new is not None:
+                    self.souls[new["sn"]] = new
+                    self.events = [e for e in self.events if e[0] != "compound"]   # không phải kết quả của bot
+            self.game_triple = None
+
+
+def _to_game(frame: bytes) -> bool:
+    """Chèn 1 khung server -> game (đã XOR). Ngoài Android: không làm gì."""
+    try:
+        from java import jclass
+        return bool(jclass("com.fen.tsrealm.GameVpn").injectToGame(frame))
+    except Exception:
+        return False
+
 
 _Client = VpnClient
 
@@ -278,6 +324,8 @@ class Tap:
                 pass
         if d == "C" and not bot and (op, sub) == (0x14, 0x06):
             self.c._game_next = time.time()          # game tự bấm "đi tiếp" (vd sau khi bot chạm OK hộp thoại)
+        if d == "C" and not bot and (op, sub) == (0x78, 0x02) and len(pkt) >= 33:
+            self.c.game_triple = struct.unpack_from("<3q", pkt, 9)    # game tự ghép hồn: bot bỏ 3 hồn này khi server trả
         if d == "C" and (op, sub) == (0x32, 0x01):
             # người chơi / auto của game / bot PB · 2K · Boss đã ra lệnh lượt này -> AUTO 📡 không ra lệnh lần 2
             # (pcap 14/12: PB ra lệnh ngay đầu lượt, 1,2 giây sau AUTO 📡 gửi thêm 1 bộ lệnh -> buff trùng)
