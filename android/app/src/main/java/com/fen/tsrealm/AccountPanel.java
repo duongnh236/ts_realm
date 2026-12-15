@@ -1675,7 +1675,9 @@ class AccountPanel extends LinearLayout {
         dailyClaim = Ui.button(c, "🎁  Nhận hết quà", Ui.ACCENT);
         dailyClaim.setOnClickListener(v -> Py.call(x -> { if (!x.optBoolean("ok")) toast(x.optString("error")); pollDaily(); },
                 "daily_claim", tab));
-        mc.addView(dailyClaim);
+        LinearLayout dcr = Ui.row(c);
+        dcr.addView(dailyClaim);
+        mc.addView(dcr);
         sec.addView(mc);
 
         LinearLayout lc = Ui.card(c, "Nhật ký Daily");
