@@ -32,6 +32,7 @@ STEPS = [
     ("legend", "🏯 Ải truyền thuyết"),
     ("boss", "👹 Boss"),
     ("world", "🌍 Boss thế giới"),
+    ("bossdb", "💀 Boss đặc biệt"),
     ("gift", "🎁 Tặng quà bạn"),
 ]
 TITLES = dict(STEPS)
@@ -107,6 +108,8 @@ def _items_before(key):
             return [{"name": "Đánh Boss thế giới", "state": "chưa chạy", "done": False}]
         if key == "gift":
             return [{"name": "Tặng quà 3 bạn", "state": "chưa chạy", "done": False}]
+        if key == "bossdb":
+            return [{"name": "Đánh 1 trận Boss đặc biệt ×10", "state": "chưa chạy", "done": False}]
     except Exception:
         pass
     return []
@@ -180,6 +183,13 @@ def _do_step(r, key, user, pw, o):
         step["items"] = [{"name": "Tặng quà bạn", "done": True,
                           "state": "tặng thêm %d lần" % n if n else "hôm nay hết lượt tặng / đã tặng đủ"}]
         r.add("✅ %s — tặng %d lần" % (step["title"], n))
+        return
+    if key == "bossdb":
+        ok, why = _boss_special(r, smart)
+        step["state"] = "xong" if ok else "lỗi"
+        step["note"] = why
+        step["items"] = [{"name": "Đánh 1 trận Boss đặc biệt ×10", "done": ok, "state": why}]
+        r.add("%s %s — %s" % ("✅" if ok else "❌", step["title"], why))
         return
     if key in ("pb_solo", "pb_team"):
         opts = {"kind": "solo" if key == "pb_solo" else "team", "mode": o.get("pb_mode", "sweep"),
@@ -338,6 +348,31 @@ def _claim(r):
         except ValueError:
             pass
         r.claiming = False
+
+
+BOSS_SPECIAL_CMD = "/บอสพิเศษ เริ่ม 10"     # pcap 15/12 10:24: "Boss đặc biệt" cấp ×10, 3 lượt/ngày, thắng thua đều được
+
+
+def _boss_special(r, smart=True):
+    """Đánh 1 trận Boss đặc biệt (lệnh chat như game). Thua cũng tính. -> (được?, ghi chú)."""
+    c = sess.alive(r.tab)
+    if c is None:
+        return False, "chưa kết nối"
+    from . import legend_events as E
+    st = {}
+    ctx = E._Ctx(c, st, smart, r.add, r.stop.is_set, time.sleep)
+    try:
+        t0 = time.time()
+        n0 = ctx.fighter.battles
+        ctx.say(BOSS_SPECIAL_CMD)
+        if not ctx.wait_start(n0, timeout=15.0):
+            why = ctx.w.reply(t0)
+            return False, "không vào được trận" + ((" — server: " + why[:120]) if why else " (hết lượt hôm nay?)")
+        r.add("  ⚔ vào trận Boss đặc biệt, đánh tới hết trận…")
+        ctx.wait_end()
+        return True, "đã đánh 1 trận"
+    finally:
+        ctx.detach()
 
 
 def _gift(r):

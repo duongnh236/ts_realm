@@ -1545,7 +1545,7 @@ class AccountPanel extends LinearLayout {
 
     // ---------- 📋 Daily TS Legend (realm/daily_api.py): PB đơn → PB đội → Ải → Boss → Boss TG, rồi nhận quà ----------
     private static final String[][] DAILY_STEPS = {{"pb_solo", "🏰 Phó bản đơn"}, {"pb_team", "🏰 Phó bản đội"},
-            {"legend", "🏯 Ải truyền thuyết"}, {"boss", "👹 Boss"}, {"world", "🌍 Boss thế giới"}, {"gift", "🎁 Tặng quà bạn"}};
+            {"legend", "🏯 Ải truyền thuyết"}, {"boss", "👹 Boss"}, {"world", "🌍 Boss thế giới"}, {"bossdb", "💀 Boss đặc biệt"}, {"gift", "🎁 Tặng quà bạn"}};
     private final CheckBox[] dailyPick = new CheckBox[DAILY_STEPS.length];
     private final TextView[] dailyHead = new TextView[DAILY_STEPS.length];
     private final LinearLayout[] dailyBody = new LinearLayout[DAILY_STEPS.length];
@@ -1562,7 +1562,7 @@ class AccountPanel extends LinearLayout {
     private void buildDaily(Context c, LinearLayout sec) {
         LinearLayout card = Ui.card(c, "📋 Daily");
         card.addView(Ui.text(c, "Bấm ▶ là bot làm lần lượt từ trên xuống: Phó bản đơn → Phó bản đội → Ải truyền thuyết → Boss → "
-                + "Boss thế giới → Tặng quà bạn (dùng cài đặt bên 🏰 Phó bản và 👹 Boss · Ải), xong hết thì báo DONE và nhận quà nhiệm vụ "
+                + "Boss thế giới → Boss đặc biệt (1 trận) → Tặng quà bạn (dùng cài đặt bên 🏰 Phó bản và 👹 Boss · Ải), xong hết thì báo DONE và nhận quà nhiệm vụ "
                 + "hằng ngày. Việc nào xong thì có dấu ✓; chạm vào từng dòng để xổ ra xem chi tiết.", 12, Ui.DIM));
         dailyState = Ui.text(c, "Chưa chạy", 14, Ui.DIM);
         dailyState.setTypeface(Typeface.DEFAULT_BOLD);
