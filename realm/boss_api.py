@@ -1,6 +1,6 @@
 """Cầu nối app cho Boss / Ải truyền thuyết TS Legend (realm/legend_boss.py), dùng chung kết nối TS Legend của tab.
 
-    boss_start(tab, user, pw, opts) -> {"ok"}  opts: {mode: "boss"|"legend"|"tower"|"world"|"bcdb"|"loidai"|"tamgioi"|"thiengioi", max_losses: n (0 = không giới hạn),
+    boss_start(tab, user, pw, opts) -> {"ok"}  opts: {mode: "boss"|"legend"|"tower"|"world"|"bcdb"|"loidai"|"tamgioi"|"thiengioi"|"vucsau", max_losses: n (0 = không giới hạn),
                                                      smart: bool (AUTO thông minh, mặc định bật)}
     boss_stop(tab)                  -> {"ok"}
     boss_status(tab, since)         -> {"running", "next", "lines", "boss": {mode, title, state, fights, wins, losses,
@@ -82,7 +82,7 @@ def boss_start(tab, user, pw, opts_json="{}"):
     except ValueError:
         o = {}
     mode = str(o.get("mode"))
-    mode = mode if mode in ("legend", "tower", "world") + tuple(EVENTS) else "boss"
+    mode = mode if mode in ("legend", "tower", "world", "vucsau") + tuple(EVENTS) else "boss"
     try:
         max_losses = max(0, int(str(o.get("max_losses", 3)).strip() or 0))
     except ValueError:
@@ -92,7 +92,8 @@ def boss_start(tab, user, pw, opts_json="{}"):
         max_losses = 0
     r = _Run()
     r.running = True
-    r.st = {"mode": mode, "title": ({"tower": "Tháp Luân Hồi", "world": "Boss thế giới"}.get(mode)
+    r.st = {"mode": mode, "title": ({"tower": "Tháp Luân Hồi", "world": "Boss thế giới",
+                                     "vucsau": "Vực Sâu Địa Tầng"}.get(mode)
                                     or (EVENTS[mode][1] if mode in EVENTS else B.MODES[mode]["name"])),
             "state": "Đang kết nối", "fights": 0, "wins": 0,
             "losses": 0, "max_losses": max_losses, "stages": {}, "items": []}
@@ -107,7 +108,7 @@ def boss_start(tab, user, pw, opts_json="{}"):
                 r.add("%s %s · %s · thua tối đa %s" % (EVENTS[mode][0], EVENTS[mode][1],
                                                       "AUTO thông minh" if smart else "đánh thường",
                                                       max_losses or "∞"))
-            elif mode not in ("tower", "world"):
+            elif mode not in ("tower", "world", "vucsau"):
                 r.add("%s %s · %s · thua tối đa %s" % (B.MODES[mode]["icon"], B.MODES[mode]["name"],
                                                       "AUTO thông minh" if smart else "đánh thường",
                                                       max_losses or "∞"))
@@ -121,6 +122,10 @@ def boss_start(tab, user, pw, opts_json="{}"):
                     vpn_tap.block([0x2002, 0x1401, 0x0202])
                     r.add("📡 Game thật: trong lúc bot đánh Boss thế giới, bấm NPC và chat của game bị chặn (để không "
                           "vào trận 2 lần) — đi lại bình thường")
+                elif mode == "vucsau":                 # game tự đánh tầng kế (C:30-01 / lệnh chat): để bot làm
+                    vpn_tap.block([0x3001, 0x0202])
+                    r.add("📡 Game thật: trong lúc bot leo Vực Sâu, lệnh vào tầng và chat của game bị chặn "
+                          "(để không vào trận 2 lần) — dừng bot là chat lại bình thường")
                 elif mode == "tower":                  # game tự leo tầng sau / mở lại tháp: để bot làm, khỏi đánh 2 lần
                     vpn_tap.block([0x3001, 0x0202, 0x2002, 0x1401])
                     r.add("📡 Game thật: trong lúc bot leo tháp, lệnh leo / mở tháp và chat của game bị chặn "
@@ -165,6 +170,14 @@ def boss_start(tab, user, pw, opts_json="{}"):
                     except ValueError:
                         top = LH.TOP
                     LH.run(c, element=el, max_losses=max_losses, smart=smart, log=r.add, should_stop=r.stop.is_set,
+                           state=r.st, to_floor=top)
+                elif mode == "vucsau":
+                    from . import legend_eternal as VS
+                    try:
+                        top = int(o.get("to_floor") or VS.TOP)
+                    except ValueError:
+                        top = VS.TOP
+                    VS.run(c, max_losses=max_losses, smart=smart, log=r.add, should_stop=r.stop.is_set,
                            state=r.st, to_floor=top)
                 else:
                     B.run(c, mode=mode, max_losses=max_losses, smart=smart, log=r.add, should_stop=r.stop.is_set,
