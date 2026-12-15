@@ -80,6 +80,7 @@ class AccountPanel extends LinearLayout {
     private EditText hnTimes;
     private Button hnDraw1, hnDraw10, hnDrawStop;
     private String hnCoin = "gold", hnMode = "";
+    private CheckBox hnAutoGold, hnAutoRainbow;
     private int hnRareCount = -1;
     private final CheckBox[] hnQ = new CheckBox[4];
     private CheckBox hnFull, hnAutoLock, hnAlbum;
@@ -2994,6 +2995,18 @@ class AccountPanel extends LinearLayout {
         hnDrawStop.setOnClickListener(v -> Py.call(x -> pollSoul(), "soul_stop", tab));
         ds.addView(hnDrawStop);
         dc.addView(ds);
+        // quay + ghép tự động tới hết xu
+        dc.addView(label(c, "🔁 Quay + ghép tự động: quay tới đầy túi hồn → ghép tới khi hết bộ 3 (theo phẩm + danh sách giữ "
+                + "ở phần Ghép hồn) → quay tiếp, lặp tới khi hết xu"));
+        LinearLayout ar = Ui.row(c);
+        hnAutoGold = Ui.check(c, "🟡 Xu vàng", prefs.getBoolean("hn_auto_gold", true));
+        hnAutoRainbow = Ui.check(c, "🌈 Xu 7 màu", prefs.getBoolean("hn_auto_rainbow", true));
+        ar.addView(hnAutoGold);
+        ar.addView(hnAutoRainbow);
+        dc.addView(ar);
+        Button autoBtn = Ui.button(c, "🔁 Quay + ghép tới hết xu", Ui.ACCENT);
+        autoBtn.setOnClickListener(v -> onSoulAuto());
+        dc.addView(autoBtn);
         hnDrawState = Ui.text(c, "", 13, Ui.DIM);
         hnDrawState.setTypeface(Typeface.DEFAULT_BOLD);
         dc.addView(hnDrawState);
@@ -3549,16 +3562,23 @@ class AccountPanel extends LinearLayout {
                             + (cd == null ? "" : "  ·  xu rơi ra +" + cd.optInt("gold") + " vàng, +" + cd.optInt("rainbow") + " 7 màu");
                     if (!hnRunning && !x.optString("reason").isEmpty()) ds += "\nDừng vì: " + x.optString("reason");
                 }
+                if ("quay + ghép".equals(hnMode) && (hnRunning || x.optInt("cycles") > 0)) {
+                    ds = (hnRunning ? "● Đang quay + ghép tự động, vòng " : "Quay + ghép: ") + x.optInt("cycles")
+                            + "\nĐã quay " + x.optInt("draws") + " lượt  ·  " + x.optInt("souls_got") + " hồn  ·  ghép "
+                            + x.optInt("rounds") + " lần";
+                    if (!hnRunning && !x.optString("reason").isEmpty()) ds += "\nDừng vì: " + x.optString("reason");
+                }
                 hnDrawState.setText(ds);
                 hnDrawState.setTextColor(hnRunning ? Ui.OK : Ui.DIM);
             }
             String st;
             if (hnLoading) st = "● Đang đăng nhập, đọc túi hồn…";
             else if (hnRunning && "rút".equals(hnMode)) st = "● Đang rút hồn (xem phần Rút hồn)";
+            else if (hnRunning && "quay + ghép".equals(hnMode)) st = "● Đang quay + ghép tự động (xem phần Rút hồn)";
             else if (hnRunning) st = "● Đang ghép";
             else if (hnAlive) st = "● Đã kết nối";
             else st = loaded ? "● Mất kết nối" : "Chưa tải túi hồn";
-            if (!"rút".equals(hnMode)) {
+            if ("ghép".equals(hnMode) || hnMode.isEmpty()) {
                 if (rounds > 0 || hnRunning) st += "\nĐã ghép " + rounds + " lần  ·  lên phẩm " + x.optInt("up") + " lần";
                 if (!x.optString("reason").isEmpty() && !hnRunning) st += "\nDừng vì: " + x.optString("reason");
             }
@@ -3640,6 +3660,31 @@ class AccountPanel extends LinearLayout {
         refreshSoul();
         Py.call(x -> { if (!x.optBoolean("ok")) { hnRunning = false; toast(x.optString("error")); } pollSoul(); },
                 "soul_draw", tab, o.toString());
+    }
+
+    private void onSoulAuto() {
+        if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
+        if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
+        if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
+        if (partyRunning) { toast("Tab này đang ở 👥 Tổ đội — dừng bên đó trước"); return; }
+        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 👹 Boss · Ải trước"); return; }
+        if (hnRunning) { toast("Đang ghép / rút — dừng trước"); return; }
+        if (!hnAlive) { toast("Chưa kết nối — bấm ⟳ Tải lại túi hồn trước"); return; }
+        prefs.edit().putBoolean("hn_auto_gold", hnAutoGold.isChecked())
+                .putBoolean("hn_auto_rainbow", hnAutoRainbow.isChecked()).apply();
+        JSONObject o = soulOpts();
+        try {
+            JSONArray cs = new JSONArray();
+            if (hnAutoGold.isChecked()) cs.put("gold");
+            if (hnAutoRainbow.isChecked()) cs.put("rainbow");
+            if (cs.length() == 0) { toast("Chọn ít nhất 1 loại xu"); return; }
+            o.put("coins", cs);
+        } catch (Exception ignored) {}
+        hnRunning = true;
+        hnMode = "quay + ghép";
+        refreshSoul();
+        Py.call(x -> { if (!x.optBoolean("ok")) { hnRunning = false; toast(x.optString("error")); } pollSoul(); },
+                "soul_auto", tab, o.toString());
     }
 
     private void onSoulExport() {

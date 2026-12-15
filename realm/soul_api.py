@@ -10,6 +10,7 @@
     soul_lock(tab, sn, on)                 -> {"ok"}  khoá / mở khoá trong game (C:120-007)
     soul_catalog()                         -> {"skills": [{id, ids, name}], "souls": [{id, name, quality}]}  cho ô tìm kiếm
     soul_draw(tab, opts_json)              -> {"ok"}  rút hồn: opts {coin: "gold"|"rainbow", n: 1|10, times, keep_skills, keep_ids, auto_lock}
+    soul_auto(tab, opts_json)              -> {"ok"}  quay xu tới đầy túi -> ghép hết -> lặp tới hết xu
     soul_export(tab, opts_json)            -> {"ok", "name", "text"}  danh sách giữ (skill, hồn, hồn đánh dấu hiếm) dạng JSON
     soul_import(tab, text)                 -> {"ok", "keep_skills", "keep_souls", "protected", "options"}
     soul_status(tab, since)                -> {"running", "mode", "loading", "loaded", "alive", "next", "lines", "rounds", "up",
@@ -245,6 +246,46 @@ def soul_draw(tab, opts_json="{}"):
     return _j({"ok": True})
 
 
+def soul_auto(tab, opts_json="{}"):
+    """Quay xu tới đầy túi -> ghép hết -> quay tiếp tới hết xu. opts: {coins: ["gold", "rainbow"], qualities, cap, ...}."""
+    t = _tab(tab)
+    if t.running:
+        return _j({"ok": False, "error": "đang chạy rồi, dừng trước"})
+    if not t.client or not t.client.alive:
+        return _j({"ok": False, "error": "chưa đăng nhập / mất kết nối, bấm Tải túi hồn trước"})
+    try:
+        o = json.loads(opts_json or "{}")
+    except ValueError:
+        o = {}
+    qs = [int(q) for q in o.get("qualities", [0, 1, 2])]
+    if not qs:
+        return _j({"ok": False, "error": "chọn ít nhất 1 phẩm chất để ghép"})
+    coins = [c for c in (o.get("coins") or ["gold", "rainbow"]) if c in ("gold", "rainbow")]
+    if not coins:
+        return _j({"ok": False, "error": "chọn ít nhất 1 loại xu"})
+    try:
+        cap = max(20, min(1000, int(o.get("cap") or S.BAG_CAP)))
+    except (TypeError, ValueError):
+        cap = S.BAG_CAP
+    rules = _rules(tab, o)
+    t.running, t.error, t.mode = True, "", "quay + ghép"
+    t.stop.clear()
+    t.live = {"rare": t.rare}
+
+    def work():
+        try:
+            S.run_auto(t.client, coins, qs, rules, cap=cap, delay=float(o.get("delay", 0.8)), stop=t.stop,
+                       log=t.add, state=t.live)
+        except Exception as e:
+            t.error = str(e)
+            t.add("❌ " + str(e))
+        finally:
+            t.running = False
+
+    threading.Thread(target=work, daemon=True).start()
+    return _j({"ok": True})
+
+
 def soul_export(tab, opts_json="{}"):
     try:
         o = json.loads(opts_json or "{}")
@@ -338,7 +379,7 @@ def soul_status(tab, since=0):
     return _j({"running": t.running, "mode": t.mode, "loading": t.loading,
                "loaded": bool(c and c.got_bag), "alive": bool(c and c.alive),
                "next": nxt, "lines": lines, "rounds": lv.get("rounds", 0), "up": lv.get("up", 0),
-               "draws": lv.get("draws", 0), "souls_got": lv.get("souls_got", 0),
+               "draws": lv.get("draws", 0), "souls_got": lv.get("souls_got", 0), "cycles": lv.get("cycles", 0),
                "coin_drop": lv.get("coin_drop", {"gold": 0, "rainbow": 0}), "coins": coins,
                "rare": t.rare[-50:], "rare_count": len(t.rare),
                "reason": lv.get("reason", ""), "error": t.error})

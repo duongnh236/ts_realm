@@ -656,6 +656,86 @@ def run_draw(client, coin, n, times, rules, delay=1.0, stop=None, log=print, sta
     return st
 
 
+# ---------------------------------------------------------------- quay + ghép tự động
+BAG_CAP = 255     # pcap 15/12: 255 hồn trong túi (không tính hồn đang mang) thì rút tiếp bị S:120-255
+
+
+def bag_free(client, cap=BAG_CAP):
+    return cap - sum(1 for s in client.bag() if not s.get("equip"))
+
+
+def run_auto(client, coins, qualities, rules, cap=BAG_CAP, delay=0.8, stop=None, log=print, state=None):
+    """Quay xu tới đầy túi hồn -> ghép tới khi hết bộ 3 -> quay tiếp ... tới khi hết xu (theo thứ tự ``coins``,
+    vd ["gold", "rainbow"]) hoặc túi đầy mà không ghép thêm được."""
+    st = state if state is not None else {}
+    st.update({"cycles": 0, "draws": 0, "souls_got": 0, "rounds": 0, "up": 0, "spent": 0,
+               "coin_drop": {"gold": 0, "rainbow": 0}, "error": "", "reason": ""})
+    st.setdefault("rare", [])
+    coins = [c for c in coins if c in COIN_NAMES] or ["gold"]
+    log("🔁 Quay + ghép tự động: %s, túi tối đa %d hồn" % (" rồi ".join(COIN_NAMES[c] for c in coins), cap))
+
+    def stopped():
+        return stop is not None and stop.is_set()
+
+    while not stopped():
+        if not client.alive:
+            st["reason"] = "mất kết nối"
+            break
+        have = client.coins()
+        coin = next((c for c in coins if not have.get("known") or have.get(c, 0) >= 1), None)
+        if coin is None:
+            st["reason"] = "hết xu (%s)" % ", ".join("%s còn %d" % (COIN_NAMES[c].split(" (")[0], have.get(c, 0))
+                                                     for c in coins)
+            break
+        st["cycles"] += 1
+        # 1) quay tới khi túi đầy hoặc hết xu loại này
+        drew = 0
+        while not stopped() and client.alive:
+            free = bag_free(client, cap)
+            have = client.coins()
+            left = have.get(coin, 0) if have.get("known") else 10
+            n = 10 if free >= 10 and left >= 10 else 1
+            if free < n or left < n:
+                break
+            sub = {"rare": st["rare"]}
+            run_draw(client, coin, n, 1, rules, delay=delay, stop=stop, log=log, state=sub)
+            if sub.get("error") or not sub.get("draws"):
+                if sub.get("error"):
+                    log("⚠️ quay dừng: %s (túi còn %d chỗ)" % (sub["error"], bag_free(client, cap)))
+                break
+            drew += 1
+            st["draws"] += 1
+            st["spent"] += sub.get("spent", 0)
+            st["souls_got"] += sub.get("souls_got", 0)
+            for k in ("gold", "rainbow"):
+                st["coin_drop"][k] += sub["coin_drop"][k]
+        if stopped():
+            break
+        # 2) ghép tới khi hết bộ 3
+        sub = {"rare": st["rare"]}
+        run_compound(client, qualities, rules, delay=delay, stop=stop, log=log, state=sub)
+        st["rounds"] += sub.get("rounds", 0)
+        st["up"] += sub.get("up", 0)
+        if sub.get("error"):
+            st["error"] = sub["error"]
+            st["reason"] = "ghép lỗi: " + sub["error"]
+            break
+        log("🔁 Vòng %d: quay %d lượt, ghép %d lần, túi còn %d chỗ" % (st["cycles"], drew, sub.get("rounds", 0),
+                                                                     bag_free(client, cap)))
+        if drew == 0 and not sub.get("rounds"):
+            have = client.coins()
+            if have.get("known") and have.get(coin, 0) >= 1 and bag_free(client, cap) < 1:
+                st["reason"] = "túi hồn đầy mà không còn bộ 3 nào ghép được (hồn giữ / khoá chiếm chỗ)"
+            else:
+                st["reason"] = "không quay / ghép thêm được"
+            break
+    if stopped() and not st["reason"]:
+        st["reason"] = "đã dừng"
+    log("Xong quay + ghép: %d vòng, %d lượt quay, %d hồn, %d lần ghép — %s"
+        % (st["cycles"], st["draws"], st["souls_got"], st["rounds"], st["reason"]))
+    return st
+
+
 # ---------------------------------------------------------------- xuất / nhập danh sách giữ
 EXPORT_FORMAT = "tsrealm-soul-keep"
 
