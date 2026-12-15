@@ -650,6 +650,7 @@ from .pb_api import pb_list, pb_start, pb_status, pb_stop  # noqa: E402,F401  (t
 from .ltk_api import ltk_go, ltk_start, ltk_status, ltk_stop, ltk_tabs  # noqa: E402,F401  (tab 2K TS Legend)
 from .boss_api import boss_start, boss_status, boss_stop  # noqa: E402,F401  (tab Boss / Ải TS Legend)
 from .party_api import party_go, party_start, party_status, party_stop  # noqa: E402,F401  (tab 👥 Tổ đội TS Legend)
+from .daily_api import daily_claim, daily_start, daily_status, daily_stop  # noqa: E402,F401  (tab 📋 Daily TS Legend)
 from .rules_api import lg_deploy, lg_live_set, lg_roster, lg_rules_set  # noqa: E402,F401  (đội hình + rule AUTO TS Legend)
 from .items_api import inv_apply, inv_equip, inv_icons, inv_state  # noqa: E402,F401  (🎒 Rương + 👕 Tủ đồ TS Legend)
 from .vpn_tap import legend_export, vpn_auto, vpn_new_file, vpn_overlay, vpn_status, vpn_target  # noqa: E402,F401  (chế độ 📡 Game thật · VPN)

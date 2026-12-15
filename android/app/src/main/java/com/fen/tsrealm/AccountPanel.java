@@ -140,12 +140,12 @@ class AccountPanel extends LinearLayout {
 
     // ---------- giao diện ----------
     /** Các mục (tab con) của một tài khoản: chỉ hiện một mục, khỏi phải kéo dài. */
-    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👻 Hồn", "👤 Tài khoản", "🏰 Phó bản", "🗼 2K", "👹 Boss · Ải", "⚔ Đội hình & Rule", "🎒 Tủ đồ", "👥 Tổ đội"};
+    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👻 Hồn", "👤 Tài khoản", "🏰 Phó bản", "🗼 2K", "👹 Boss · Ải", "⚔ Đội hình & Rule", "🎒 Tủ đồ", "👥 Tổ đội", "📋 Daily"};
     private static final int SEC_RUN = 0, SEC_2K = 1, SEC_LO = 2, SEC_FIGHT = 3, SEC_CB = 4, SEC_STAGE = 5, SEC_LOHK = 6,
-            SEC_SOUL = 7, SEC_ACC = 8, SEC_PB = 9, SEC_LTK = 10, SEC_BOSS = 11, SEC_RULE = 12, SEC_INV = 13, SEC_PARTY = 14;
+            SEC_SOUL = 7, SEC_ACC = 8, SEC_PB = 9, SEC_LTK = 10, SEC_BOSS = 11, SEC_RULE = 12, SEC_INV = 13, SEC_PARTY = 14, SEC_DAILY = 15;
 
     /** Mục chỉ có ở TS Legend (Lật ô, Hồn, Phó bản, 2K, Boss · Ải). */
-    private static boolean legendOnly(int idx) { return idx == SEC_LOHK || idx == SEC_SOUL || idx == SEC_PB || idx == SEC_LTK || idx == SEC_BOSS || idx == SEC_RULE || idx == SEC_INV || idx == SEC_PARTY; }
+    private static boolean legendOnly(int idx) { return idx == SEC_LOHK || idx == SEC_SOUL || idx == SEC_PB || idx == SEC_LTK || idx == SEC_BOSS || idx == SEC_RULE || idx == SEC_INV || idx == SEC_PARTY || idx == SEC_DAILY; }
     private final LinearLayout[] secViews = new LinearLayout[SECTIONS.length];
     private final TextView[] secChips = new TextView[SECTIONS.length];
     private int curSec = -1;
@@ -214,6 +214,7 @@ class AccountPanel extends LinearLayout {
         if (idx == SEC_LTK) pollLtk();
         if (idx == SEC_BOSS) pollBoss();
         if (idx == SEC_PARTY) pollParty();
+        if (idx == SEC_DAILY) pollDaily();
         if (idx == SEC_RULE) pollRule();
         if (idx == SEC_INV && invView != null) invView.poll();
     }
@@ -289,8 +290,11 @@ class AccountPanel extends LinearLayout {
         LinearLayout bar = new LinearLayout(c);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setPadding(p, 0, p, Ui.dp(c, 6));
-        for (int k = 0; k < SECTIONS.length; k++) {
-            final int idx = k < SEC_PB ? k : k == SEC_PB ? SEC_PARTY : k - 1;   // 👥 Tổ đội đứng trước 🏰 Phó bản
+        // 📋 Daily đứng trước 🎰 Lật ô, 👥 Tổ đội đứng trước 🏰 Phó bản
+        final int[] chipOrder = {SEC_RUN, SEC_2K, SEC_LO, SEC_FIGHT, SEC_CB, SEC_STAGE, SEC_DAILY, SEC_LOHK, SEC_SOUL, SEC_ACC,
+                SEC_PARTY, SEC_PB, SEC_LTK, SEC_BOSS, SEC_RULE, SEC_INV};
+        for (int k = 0; k < chipOrder.length; k++) {
+            final int idx = chipOrder[k];
             secChips[idx] = chip(c, SECTIONS[idx], v -> showSection(idx));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
             lp.rightMargin = Ui.dp(c, 6);
@@ -318,6 +322,7 @@ class AccountPanel extends LinearLayout {
             secChips[SEC_RULE].setVisibility(GONE);
             secChips[SEC_INV].setVisibility(GONE);
             secChips[SEC_PARTY].setVisibility(GONE);
+            secChips[SEC_DAILY].setVisibility(GONE);
         }
 
         bodyScroll = new ScrollView(c);
@@ -333,7 +338,7 @@ class AccountPanel extends LinearLayout {
         LinearLayout secLohk = section(c, body, SEC_LOHK), secSoul = section(c, body, SEC_SOUL), secPb = section(c, body, SEC_PB),
                 secLtk = section(c, body, SEC_LTK), secBoss = section(c, body, SEC_BOSS),
                 secRule = section(c, body, SEC_RULE), secInv = section(c, body, SEC_INV),
-                secParty = section(c, body, SEC_PARTY);
+                secParty = section(c, body, SEC_PARTY), secDaily = section(c, body, SEC_DAILY);
 
         // đăng nhập
         loginCard = Ui.card(c, "Tài khoản");
@@ -549,6 +554,7 @@ class AccountPanel extends LinearLayout {
         buildParty(c, secParty);                       // trước 2K: ô tên / tab bot / thứ tự mời nằm ở 👥 Tổ đội
         buildLtk(c, secLtk);
         buildBoss(c, secBoss);
+        buildDaily(c, secDaily);
         buildRule(c, secRule);
         invView = new InvView(c, tab, prefs);
         secInv.addView(invView);
@@ -1536,6 +1542,204 @@ class AccountPanel extends LinearLayout {
     private boolean bossRunning, bossPolling;
     private int bossNext;
     private final java.util.ArrayDeque<String> bossLines = new java.util.ArrayDeque<>();
+
+    // ---------- 📋 Daily TS Legend (realm/daily_api.py): PB đơn → PB đội → Ải → Boss → Boss TG, rồi nhận quà ----------
+    private static final String[][] DAILY_STEPS = {{"pb_solo", "🏰 Phó bản đơn"}, {"pb_team", "🏰 Phó bản đội"},
+            {"legend", "🏯 Ải truyền thuyết"}, {"boss", "👹 Boss"}, {"world", "🌍 Boss thế giới"}};
+    private final CheckBox[] dailyPick = new CheckBox[DAILY_STEPS.length];
+    private final TextView[] dailyHead = new TextView[DAILY_STEPS.length];
+    private final LinearLayout[] dailyBody = new LinearLayout[DAILY_STEPS.length];
+    private final boolean[] dailyOpen = new boolean[DAILY_STEPS.length];
+    private boolean missionsOpen;
+    private TextView dailyState, dailyLog, missionsHead;
+    private LinearLayout missionsBody;
+    private Button dailyGo, dailyStop, dailyClaim;
+    private CheckBox dailyAutoClaim;
+    private boolean dailyRunning, dailyPolling, dailyClaiming;
+    private int dailyNext;
+    private final java.util.ArrayDeque<String> dailyLines = new java.util.ArrayDeque<>();
+
+    private void buildDaily(Context c, LinearLayout sec) {
+        LinearLayout card = Ui.card(c, "📋 Daily");
+        card.addView(Ui.text(c, "Bấm ▶ là bot làm lần lượt từ trên xuống: Phó bản đơn → Phó bản đội → Ải truyền thuyết → Boss → "
+                + "Boss thế giới (dùng cài đặt bên 🏰 Phó bản và 👹 Boss · Ải), xong hết thì báo DONE và nhận quà nhiệm vụ "
+                + "hằng ngày. Việc nào xong thì có dấu ✓; chạm vào từng dòng để xổ ra xem chi tiết.", 12, Ui.DIM));
+        dailyState = Ui.text(c, "Chưa chạy", 14, Ui.DIM);
+        dailyState.setTypeface(Typeface.DEFAULT_BOLD);
+        dailyState.setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 6));
+        card.addView(dailyState);
+        for (int i = 0; i < DAILY_STEPS.length; i++) {
+            final int k = i;
+            LinearLayout row = Ui.row(c);
+            row.setPadding(Ui.dp(c, 4), Ui.dp(c, 6), Ui.dp(c, 4), Ui.dp(c, 6));
+            row.setBackground(Ui.round(c, Ui.FIELD, 8));
+            LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
+            rl.topMargin = Ui.dp(c, 6);
+            dailyPick[i] = Ui.check(c, "", prefs.getBoolean("daily_" + DAILY_STEPS[i][0], true));
+            dailyPick[i].setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("daily_" + DAILY_STEPS[k][0], on).apply());
+            row.addView(dailyPick[i]);
+            dailyHead[i] = Ui.text(c, "▸ " + DAILY_STEPS[i][1] + " — chưa chạy", 15, Ui.TEXT);
+            row.addView(dailyHead[i], new LinearLayout.LayoutParams(0, -2, 1f));
+            row.setOnClickListener(v -> { dailyOpen[k] = !dailyOpen[k]; dailyBody[k].setVisibility(dailyOpen[k] ? VISIBLE : GONE); });
+            dailyHead[i].setOnClickListener(v -> { dailyOpen[k] = !dailyOpen[k]; dailyBody[k].setVisibility(dailyOpen[k] ? VISIBLE : GONE); });
+            card.addView(row, rl);
+            dailyBody[i] = new LinearLayout(c);
+            dailyBody[i].setOrientation(LinearLayout.VERTICAL);
+            dailyBody[i].setPadding(Ui.dp(c, 28), Ui.dp(c, 2), Ui.dp(c, 4), Ui.dp(c, 2));
+            dailyBody[i].setVisibility(GONE);
+            card.addView(dailyBody[i]);
+        }
+        dailyAutoClaim = Ui.check(c, "🎁 Xong thì tự nhận quà nhiệm vụ hằng ngày", prefs.getBoolean("daily_claim", true));
+        card.addView(dailyAutoClaim);
+        LinearLayout br = Ui.row(c);
+        br.setPadding(0, Ui.dp(c, 8), 0, 0);
+        dailyGo = Ui.button(c, "▶  Chạy Daily", Ui.OK);
+        dailyStop = Ui.button(c, "■  Dừng", Ui.BAD);
+        dailyGo.setOnClickListener(v -> onDailyStart());
+        dailyStop.setOnClickListener(v -> Py.call(x -> pollDaily(), "daily_stop", tab));
+        br.addView(dailyGo);
+        br.addView(dailyStop);
+        card.addView(br);
+        sec.addView(card);
+
+        LinearLayout mc = Ui.card(c, "🎁 Nhiệm vụ hằng ngày");
+        LinearLayout mr = Ui.row(c);
+        mr.setPadding(Ui.dp(c, 4), Ui.dp(c, 6), Ui.dp(c, 4), Ui.dp(c, 6));
+        mr.setBackground(Ui.round(c, Ui.FIELD, 8));
+        missionsHead = Ui.text(c, "▸ 9 nhiệm vụ (chạm để xem)", 15, Ui.TEXT);
+        mr.addView(missionsHead, new LinearLayout.LayoutParams(-1, -2));
+        mr.setOnClickListener(v -> { missionsOpen = !missionsOpen; missionsBody.setVisibility(missionsOpen ? VISIBLE : GONE);
+            missionsHead.setText((missionsOpen ? "▾ " : "▸ ") + "9 nhiệm vụ (chạm để " + (missionsOpen ? "thu lại)" : "xem)")); });
+        mc.addView(mr);
+        missionsBody = new LinearLayout(c);
+        missionsBody.setOrientation(LinearLayout.VERTICAL);
+        missionsBody.setPadding(Ui.dp(c, 12), Ui.dp(c, 2), Ui.dp(c, 4), Ui.dp(c, 2));
+        missionsBody.setVisibility(GONE);
+        mc.addView(missionsBody);
+        dailyClaim = Ui.button(c, "🎁  Nhận hết quà", Ui.ACCENT);
+        dailyClaim.setOnClickListener(v -> Py.call(x -> { if (!x.optBoolean("ok")) toast(x.optString("error")); pollDaily(); },
+                "daily_claim", tab));
+        mc.addView(dailyClaim);
+        sec.addView(mc);
+
+        LinearLayout lc = Ui.card(c, "Nhật ký Daily");
+        dailyLog = Ui.text(c, "", 12, Ui.DIM);
+        lc.addView(dailyLog);
+        sec.addView(lc);
+    }
+
+    private void onDailyStart() {
+        String u = lkUser.getText().toString().trim();
+        String pw = lkPass.getText().toString();
+        if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
+        if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
+        if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
+        if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
+        if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
+        if (partyRunning) { toast("Tab này đang ở 👥 Tổ đội — dừng bên đó trước"); return; }
+        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 👹 Boss · Ải trước"); return; }
+        JSONObject o = new JSONObject();
+        try {
+            JSONArray st = new JSONArray();
+            for (int i = 0; i < DAILY_STEPS.length; i++) if (dailyPick[i].isChecked()) st.put(DAILY_STEPS[i][0]);
+            if (st.length() == 0) { toast("Chọn ít nhất 1 việc"); return; }
+            prefs.edit().putBoolean("daily_claim", dailyAutoClaim.isChecked()).apply();
+            o.put("steps", st).put("claim", dailyAutoClaim.isChecked())
+                    .put("pb_mode", prefs.getBoolean("pb_sweep", true) ? "sweep" : "fight")
+                    .put("pb_buy", prefs.getBoolean("pb_buy", false)).put("max_gold", prefs.getString("pb_gold", ""))
+                    .put("max_buys", prefs.getString("pb_max_buys", ""))
+                    .put("smart", prefs.getBoolean("boss_smart", true)).put("max_losses", prefs.getString("boss_max_loss", "3"))
+                    .put("pet", prefs.getInt("wb_pet", 0)).put("wb_rules", wbRules())
+                    .put("wb_goal", prefs.getString("lg_wb_goal", "100000"));
+        } catch (Exception ignored) {}
+        pushRules();
+        dailyLines.clear();
+        dailyNext = 0;
+        dailyRunning = true;
+        refreshDaily();
+        Py.call(x -> { if (!x.optBoolean("ok")) { dailyRunning = false; toast(x.optString("error")); refreshDaily(); } pollDaily(); },
+                "daily_start", tab, u, pw, o.toString());
+    }
+
+    private void pollDaily() {
+        if (dailyPolling || dailyLog == null) return;
+        dailyPolling = true;
+        Py.call(x -> {
+            dailyPolling = false;
+            JSONArray ls = x.optJSONArray("lines");
+            if (ls != null) for (int i = 0; i < ls.length(); i++) {
+                dailyLines.addLast(ls.optString(i));
+                while (dailyLines.size() > 150) dailyLines.removeFirst();
+            }
+            dailyNext = x.optInt("next", dailyNext);
+            dailyRunning = x.optBoolean("running");
+            dailyClaiming = x.optBoolean("claiming");
+            if (ls != null && ls.length() > 0) {
+                StringBuilder sb = new StringBuilder();
+                java.util.Iterator<String> it = dailyLines.descendingIterator();
+                while (it.hasNext()) sb.append(it.next()).append('\n');
+                dailyLog.setText(sb.toString());
+            }
+            Context c = getContext();
+            JSONArray steps = x.optJSONArray("steps");
+            int done = 0, total = 0;
+            if (steps != null) for (int i = 0; i < steps.length() && i < DAILY_STEPS.length; i++) {
+                JSONObject s = steps.optJSONObject(i);
+                if (s == null) continue;
+                String state = s.optString("state");
+                boolean ok = "xong".equals(state), run = "đang chạy".equals(state);
+                if (dailyPick[i].isChecked()) { total++; if (ok) done++; }
+                JSONArray items = s.optJSONArray("items");
+                int idone = 0, n = items == null ? 0 : items.length();
+                for (int j = 0; j < n; j++) if (items.optJSONObject(j).optBoolean("done")) idone++;
+                String head = (dailyOpen[i] ? "▾ " : "▸ ") + (ok ? "✅ " : run ? "⏳ " : "") + DAILY_STEPS[i][1] + " — " + state
+                        + (n > 0 ? "  (" + idone + "/" + n + ")" : "");
+                dailyHead[i].setText(head);
+                dailyHead[i].setTextColor(ok ? Ui.OK : run ? Ui.ACCENT : "lỗi".equals(state) ? Ui.BAD : Ui.TEXT);
+                dailyBody[i].removeAllViews();
+                if (!s.optString("note").isEmpty()) dailyBody[i].addView(Ui.text(c, s.optString("note"), 12, Ui.DIM));
+                for (int j = 0; j < n; j++) {
+                    JSONObject it = items.optJSONObject(j);
+                    boolean d = it.optBoolean("done");
+                    dailyBody[i].addView(Ui.text(c, (d ? "✓ " : "○ ") + it.optString("name") + " — " + it.optString("state"),
+                            13, d ? Ui.OK : Ui.DIM));
+                }
+            }
+            JSONArray ms = x.optJSONArray("missions");
+            if (ms != null) {
+                missionsBody.removeAllViews();
+                int got = 0;
+                for (int j = 0; j < ms.length(); j++) {
+                    JSONObject m = ms.optJSONObject(j);
+                    boolean cl = m.optBoolean("claimed");
+                    if (cl) got++;
+                    String note = m.optString("manual");
+                    missionsBody.addView(Ui.text(c, (cl ? "🎁 " : "○ ") + m.optString("name") + " ×" + m.optInt("need")
+                            + (cl ? " — đã nhận quà" : note.isEmpty() ? "" : " — " + note), 13, cl ? Ui.OK : Ui.DIM));
+                }
+                missionsHead.setText((missionsOpen ? "▾ " : "▸ ") + "9 nhiệm vụ" + (got > 0 ? " — đã nhận " + got + "/9" : "")
+                        + " (chạm để " + (missionsOpen ? "thu lại)" : "xem)"));
+            }
+            String st = dailyRunning ? "● Đang chạy Daily" : dailyClaiming ? "● Đang nhận quà"
+                    : (total > 0 && done == total ? "🎉 DONE — xong hết" : dailyLines.isEmpty() ? "Chưa chạy" : "● Đã dừng");
+            if (total > 0) st += "  ·  " + done + "/" + total + " việc";
+            dailyState.setText(st);
+            refreshDaily();
+            if (legend && dailyRunning && !lgIn) setLegendIn(true);
+        }, "daily_status", tab, dailyNext);
+    }
+
+    private void refreshDaily() {
+        if (dailyGo == null) return;
+        dailyGo.setEnabled(!dailyRunning);
+        dailyGo.setAlpha(dailyRunning ? 0.4f : 1f);
+        dailyStop.setEnabled(dailyRunning);
+        dailyStop.setAlpha(dailyRunning ? 1f : 0.4f);
+        dailyClaim.setEnabled(!dailyClaiming);
+        dailyClaim.setAlpha(dailyClaiming ? 0.4f : 1f);
+        dailyState.setTextColor(dailyRunning ? Ui.OK : Ui.DIM);
+        for (CheckBox b : dailyPick) b.setEnabled(!dailyRunning);
+    }
 
     private void buildBoss(Context c, LinearLayout sec) {
         LinearLayout card = Ui.card(c, "👹 Boss · 🏯 Ải truyền thuyết · 🗼 Tháp Luân Hồi");
@@ -4924,6 +5128,7 @@ class AccountPanel extends LinearLayout {
             if (ltkRunning || curSec == SEC_LTK) pollLtk();
             if (bossRunning || curSec == SEC_BOSS) pollBoss();
             if (partyRunning || curSec == SEC_PARTY) pollParty();
+            if (dailyRunning || curSec == SEC_DAILY) pollDaily();
             if (ruleDeploying || (curSec == SEC_RULE && ++ruleTick % 3 == 0)) pollRule();   // xem đội hình đổi trong game
             if (curSec == SEC_INV && invView != null && ++invTick % 2 == 0) invView.poll();
             return;
