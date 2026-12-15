@@ -9,7 +9,8 @@ Boss thế giới) bằng chính pb_api / boss_api, theo dõi từng việc + t�
                                          state, done}]}], "missions": [...], "claim": {...}}
 
 Nhiệm vụ hằng ngày (bảng 9 ô, JiugonggeMission_C.dat nhóm 101, tên ở TextData_C.dat 21345..21353):
-  C:05b-03 [01 00][ô 1..9][mã nhiệm vụ u16 47..55] = nhận quà 1 ô  ->  S:05b-03 [01][01 00][ô]  (pcap 15/12 09:54)
+  C:05b-02 [n][n x (nhóm u16 = 1, ô 1..9, mã u16 47..55)] = nhận quà ("nhận hết")  ->  S:05b-02 [01][01 00][ô] mỗi ô
+  nhận được (pcap 15/12 10:23). C:05b-03 [01 00][ô][mã] cũng có trả lời cùng dạng (09:54), nghĩa chưa rõ.
   S:05b-01 lúc đăng nhập: nhóm 1 = 9 x [mã u16][u32][cờ u8] (cờ chưa rõ nghĩa: đã nhận quà?).
 """
 from __future__ import annotations
@@ -31,6 +32,7 @@ STEPS = [
     ("legend", "🏯 Ải truyền thuyết"),
     ("boss", "👹 Boss"),
     ("world", "🌍 Boss thế giới"),
+    ("gift", "🎁 Tặng quà bạn"),
 ]
 TITLES = dict(STEPS)
 
@@ -41,7 +43,7 @@ MISSIONS = [
     (53, "Hợp vật phẩm", 1), (54, "Vận tiêu", 1), (55, "Chiến đấu", 50),
 ]
 # việc bot chưa làm được (chưa có file quay): hiện trong danh sách để người chơi tự làm
-MANUAL = {49: "chưa có gói tặng quà — tự làm trong game", 54: "chưa có gói vận tiêu — tự làm trong game",
+MANUAL = {54: "chưa có gói vận tiêu — tự làm trong game",
           50: "tự làm trong game", 52: "tự làm trong game", 53: "dùng ⚗ Hợp đồ hoặc tự làm trong game"}
 
 
@@ -103,6 +105,8 @@ def _items_before(key):
             return [{"name": m["label"] % (i - m["base"]), "state": "chưa chạy", "done": False} for i in m["ids"]]
         if key == "world":
             return [{"name": "Đánh Boss thế giới", "state": "chưa chạy", "done": False}]
+        if key == "gift":
+            return [{"name": "Tặng quà 3 bạn", "state": "chưa chạy", "done": False}]
     except Exception:
         pass
     return []
@@ -170,6 +174,13 @@ def _do_step(r, key, user, pw, o):
     r.current = key
     r.add("▶ %s" % step["title"])
     smart = o.get("smart", True) is not False
+    if key == "gift":
+        n = _gift(r)
+        step["state"] = "xong"
+        step["items"] = [{"name": "Tặng quà bạn", "done": True,
+                          "state": "tặng thêm %d lần" % n if n else "hôm nay hết lượt tặng / đã tặng đủ"}]
+        r.add("✅ %s — tặng %d lần" % (step["title"], n))
+        return
     if key in ("pb_solo", "pb_team"):
         opts = {"kind": "solo" if key == "pb_solo" else "team", "mode": o.get("pb_mode", "sweep"),
                 "buy": bool(o.get("pb_buy", False)), "smart": smart,
@@ -269,40 +280,56 @@ def daily_stop(tab):
     return _j({"ok": True})
 
 
+def _listen(c, ops):
+    got = []
+
+    def on(pkt):
+        if len(pkt) >= 9 and (pkt[6], pkt[7]) in ops:
+            got.append(((pkt[6], pkt[7]), bytes(pkt[9:])))
+
+    c.listeners.append(on)
+    return got, on
+
+
+def _wait_for(got, n0, op, secs):
+    end = time.time() + secs
+    while time.time() < end:
+        for k, b in got[n0:]:
+            if k == op:
+                return b
+        time.sleep(0.1)
+    return None
+
+
 def _claim(r):
-    """Nhận quà 9 ô nhiệm vụ hằng ngày (C:05b-03). Ô chưa xong server tự bỏ qua."""
+    """Nhận quà bảng nhiệm vụ hằng ngày như nút "nhận hết" của game: C:05b-02 [n][n x (nhóm u16, ô u8, mã u16)].
+    Server trả S:05b-02 [01][nhóm u16][ô] cho từng ô nhận được (pcap 15/12 10:23: nhận ô 8 Vận tiêu, 10:26 ô 7);
+    ô chưa xong / đã nhận thì im."""
     c = sess.alive(r.tab)
     if c is None:
         r.add("❌ Nhận quà: chưa kết nối")
         return
-    got = []
-
-    def on(pkt):
-        if len(pkt) >= 13 and pkt[6] == 0x5B and pkt[7] == 0x03:
-            got.append(bytes(pkt[9:]))
-
     r.claiming = True
-    r.claim = {"sent": 0, "ok": [], "t": time.strftime("%H:%M:%S")}
-    c.listeners.append(on)
+    r.claim = {"sent": len(MISSIONS), "ok": list(r.claim.get("ok", [])) if r.claim.get("day") == r.day else [],
+               "t": time.strftime("%H:%M:%S"), "day": r.day}
+    got, on = _listen(c, {(0x5B, 0x02), (0x5B, 0x03)})
     try:
         r.add("🎁 Nhận quà nhiệm vụ hằng ngày (9 ô)…")
-        for idx, (mid, name, _n) in enumerate(MISSIONS, 1):
-            n0 = len(got)
-            c.send(0x5B, 0x03, struct.pack("<HBH", 1, idx, mid))
-            r.claim["sent"] += 1
-            end = time.time() + 2.0
-            while time.time() < end and len(got) == n0:
-                time.sleep(0.1)
-            if len(got) > n0:
-                body = got[-1]
-                ok = body[0] == 1 if body else False
-                if ok:
+        body = bytes([len(MISSIONS)]) + b"".join(struct.pack("<HBH", 1, idx, mid)
+                                                for idx, (mid, _n, _k) in enumerate(MISSIONS, 1))
+        c.send(0x5B, 0x02, body)
+        time.sleep(3.0)
+        names = {idx: (mid, name) for idx, (mid, name, _k) in enumerate(MISSIONS, 1)}
+        new = 0
+        for _op, b in got:
+            if len(b) >= 4 and b[0] == 1 and b[3] in names:
+                mid, name = names[b[3]]
+                if mid not in r.claim["ok"]:
                     r.claim["ok"].append(mid)
-                r.add("  %s %s" % ("✓ nhận" if ok else "· chưa nhận được (%s)" % body.hex(), name))
-            else:
-                r.add("  · %s: server không trả lời (chưa xong / đã nhận)" % name)
-            time.sleep(0.3)
-        r.add("🎁 Nhận quà xong: %d/%d ô" % (len(r.claim["ok"]), len(MISSIONS)))
+                    new += 1
+                r.add("  ✓ nhận quà: %s" % name)
+        r.add("🎁 Nhận được %d ô mới (tổng hôm nay %d/9)%s" % (
+            new, len(r.claim["ok"]), "" if new else " — ô nào chưa xong hoặc đã nhận rồi thì server không trả"))
     except Exception as e:
         r.add("❌ Nhận quà lỗi: %s" % e)
     finally:
@@ -311,6 +338,43 @@ def _claim(r):
         except ValueError:
             pass
         r.claiming = False
+
+
+def _gift(r):
+    """Tặng quà bạn bè (nhiệm vụ ô 3, cần 3 lần). Pcap 15/12 10:23: C:056-001 mở bảng -> S:01f-06 danh sách bạn
+    (n x 14 byte: [ô u8][mã 7 byte][u16][u32 BE, byte cuối 1 = đã tặng hôm nay]) + S:056-006 [số lần còn tặng];
+    C:056-002 [ô bạn] -> S:056-003 + S:056-002 [01 = được]."""
+    c = sess.alive(r.tab)
+    if c is None:
+        r.add("❌ Tặng quà: chưa kết nối")
+        return 0
+    got, on = _listen(c, {(0x1F, 0x06), (0x56, 0x06), (0x56, 0x02)})
+    sent = 0
+    try:
+        c.send(0x56, 0x01, b"")
+        left_b = _wait_for(got, 0, (0x56, 0x06), 4.0)
+        lst = next((b for k, b in got if k == (0x1F, 0x06) and len(b) >= 14), b"")
+        left = left_b[0] if left_b else 0
+        friends = [lst[i] for i in range(0, len(lst) - 13, 14) if lst[i + 13] == 0]
+        r.add("🎁 Tặng quà bạn: còn %d lượt, %d bạn chưa tặng hôm nay" % (left, len(friends)))
+        for idx in friends[:left]:
+            if r.stop.is_set():
+                break
+            n0 = len(got)
+            c.send(0x56, 0x02, bytes([idx]))
+            b = _wait_for(got, n0, (0x56, 0x02), 4.0)
+            ok = bool(b) and b[0] == 1
+            sent += ok
+            r.add("  %s tặng bạn ô %d" % ("✓" if ok else "✗", idx))
+            time.sleep(1.0)
+    except Exception as e:
+        r.add("❌ Tặng quà lỗi: %s" % e)
+    finally:
+        try:
+            c.listeners.remove(on)
+        except ValueError:
+            pass
+    return sent
 
 
 def daily_claim(tab):
