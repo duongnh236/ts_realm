@@ -506,23 +506,25 @@ class SoulClient(LegendClient):
 
         Kết quả: {"items": [(mã, sl)], "souls": [hồn mới], "coins": {"gold": n, "rainbow": n} (xu rơi ra)}."""
         with self.cv:
-            self.events = [e for e in self.events if e[0] not in ("draw", "drawn", "mall", "mall_msg")]
+            self.events = [e for e in self.events if e[0] not in ("draw", "drawn", "mall", "mall_msg", "error")]
         self.send(0x42, 0x01, gacha_body(coin, n))
         sell = GACHA[(coin, int(n))][1]
         got = {}
 
         def ready():
             for e in list(self.events):
-                if e[0] in ("draw", "mall_msg") or (e[0] == "mall" and e[1][0] == sell):
+                if e[0] in ("draw", "mall_msg", "error") or (e[0] == "mall" and e[1][0] == sell):
                     got[e[0]] = e[1]
                     self.events.remove(e)
-            return "draw" in got or "mall_msg" in got or ("mall" in got and got["mall"][1] != 1)
+            return "draw" in got or "mall_msg" in got or "error" in got or ("mall" in got and got["mall"][1] != 1)
 
         self.wait(ready, timeout)
         if "mall_msg" in got:
             return None, MALL_ERRORS.get(got["mall_msg"], "shop báo lỗi %d" % got["mall_msg"])
         if "mall" in got and got["mall"][1] != 1:
             return None, "không đủ xu" if got["mall"][1] == 2 else "shop từ chối (mã %d)" % got["mall"][1]
+        if "error" in got and "draw" not in got:     # pcap 15/12 14:05: S:120-255 [ff] + "ยระเป๋าวิญญาณเต็ม"
+            return None, BAG_FULL if got["error"] == 0xFF else ERRORS.get(got["error"], "server báo lỗi %d" % got["error"])
         if "draw" not in got:
             return None, "không thấy server trả kết quả rút"
         items = got["draw"]
@@ -622,6 +624,11 @@ def run_draw(client, coin, n, times, rules, delay=1.0, stop=None, log=print, sta
             st["reason"] = "hết %s (còn %d, cần %d)" % (COIN_NAMES[coin], have[coin], n)
             break
         res, err = client.draw(coin, n)
+        if err == BAG_FULL:
+            st["full"] = True
+            st["reason"] = BAG_FULL + " — ghép bớt rồi rút tiếp (nút 🔁 Quay + ghép FULL làm tự động)"
+            log("🎒 " + st["reason"])
+            break
         if err:
             st["error"] = err
             st["reason"] = "server báo lỗi: " + err
@@ -657,6 +664,7 @@ def run_draw(client, coin, n, times, rules, delay=1.0, stop=None, log=print, sta
 
 
 # ---------------------------------------------------------------- quay + ghép tự động
+BAG_FULL = "túi hồn đầy (255 hồn)"
 BAG_CAP = 255     # pcap 15/12: 255 hồn trong túi (không tính hồn đang mang) thì rút tiếp bị S:120-255
 
 
@@ -699,6 +707,8 @@ def run_auto(client, coins, qualities, rules, cap=BAG_CAP, delay=0.8, stop=None,
                 break
             sub = {"rare": st["rare"]}
             run_draw(client, coin, n, 1, rules, delay=delay, stop=stop, log=log, state=sub)
+            if sub.get("full"):
+                break
             if sub.get("error") or not sub.get("draws"):
                 if sub.get("error"):
                     log("⚠️ quay dừng: %s (túi còn %d chỗ)" % (sub["error"], bag_free(client, cap)))

@@ -3693,6 +3693,19 @@ class AccountPanel extends LinearLayout {
         hnCoins.setTypeface(Typeface.DEFAULT_BOLD);
         hnCoins.setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 6));
         dc.addView(hnCoins);
+        // quay + ghép tự động tới hết xu
+        dc.addView(label(c, "🔁 Quay + ghép tự động: quay tới đầy túi hồn → ghép tới khi hết bộ 3 (theo phẩm + danh sách giữ "
+                + "ở phần Ghép hồn) → quay tiếp, lặp tới khi hết xu"));
+        LinearLayout ar = Ui.row(c);
+        hnAutoGold = Ui.check(c, "🟡 Xu vàng", prefs.getBoolean("hn_auto_gold", true));
+        hnAutoRainbow = Ui.check(c, "🌈 Xu 7 màu", prefs.getBoolean("hn_auto_rainbow", true));
+        ar.addView(hnAutoGold);
+        ar.addView(hnAutoRainbow);
+        dc.addView(ar);
+        Button autoBtn = Ui.button(c, "🔁 Quay + ghép FULL tới hết xu", Ui.OK);
+        autoBtn.setOnClickListener(v -> onSoulAuto());
+        dc.addView(autoBtn);
+        dc.addView(label(c, "— hoặc rút tay từng lượt (túi đầy thì dừng, phải ghép bớt) —"));
         dc.addView(label(c, "Rút bằng"));
         LinearLayout cr = Ui.row(c);
         hnCoin = prefs.getString("hn_coin", "gold");
@@ -3720,18 +3733,6 @@ class AccountPanel extends LinearLayout {
         hnDrawStop.setOnClickListener(v -> Py.call(x -> pollSoul(), "soul_stop", tab));
         ds.addView(hnDrawStop);
         dc.addView(ds);
-        // quay + ghép tự động tới hết xu
-        dc.addView(label(c, "🔁 Quay + ghép tự động: quay tới đầy túi hồn → ghép tới khi hết bộ 3 (theo phẩm + danh sách giữ "
-                + "ở phần Ghép hồn) → quay tiếp, lặp tới khi hết xu"));
-        LinearLayout ar = Ui.row(c);
-        hnAutoGold = Ui.check(c, "🟡 Xu vàng", prefs.getBoolean("hn_auto_gold", true));
-        hnAutoRainbow = Ui.check(c, "🌈 Xu 7 màu", prefs.getBoolean("hn_auto_rainbow", true));
-        ar.addView(hnAutoGold);
-        ar.addView(hnAutoRainbow);
-        dc.addView(ar);
-        Button autoBtn = Ui.button(c, "🔁 Quay + ghép tới hết xu", Ui.ACCENT);
-        autoBtn.setOnClickListener(v -> onSoulAuto());
-        dc.addView(autoBtn);
         hnDrawState = Ui.text(c, "", 13, Ui.DIM);
         hnDrawState.setTypeface(Typeface.DEFAULT_BOLD);
         dc.addView(hnDrawState);
