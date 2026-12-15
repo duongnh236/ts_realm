@@ -2142,23 +2142,55 @@ class AccountPanel extends LinearLayout {
                 now.get(java.util.Calendar.DAY_OF_MONTH), now.get(java.util.Calendar.MONTH) + 1));
         evCalToday.removeAllViews();
         if (evCal.length() == 0) evCalToday.addView(Ui.text(c, "Chưa có lịch — cần mạng để tải từ wiki.", 12, Ui.DIM));
+        @SuppressWarnings("unchecked") List<JSONObject>[] rows = new List[]{new ArrayList<>(), new ArrayList<>(), new ArrayList<>()};
         for (int i = 0; i < evCal.length(); i++) {
             JSONObject e = evCal.optJSONObject(i);
             if (e == null || (e.optInt("mask") >> wd & 1) == 0) continue;
-            String st;
-            int col;
             int a = hm(e.optString("start"));
-            if (evOpen(e, min)) { st = "🟢 ĐANG MỞ" + (a < 0 ? "" : " tới " + e.optString("end")); col = Ui.OK; }
-            else if (min < a) { st = "🟡 mở lúc " + e.optString("start"); col = Ui.WARN; }
-            else { st = "⚪ đã hết (" + evHours(e) + ")"; col = Ui.OFF; }
+            int rank = evOpen(e, min) ? 0 : min < a ? 1 : 2;     // đang mở → lát nữa → đã hết
+            rows[rank].add(e);
+        }
+        for (int rank = 0; rank < 3; rank++) for (JSONObject e : rows[rank]) {
+            String pill, sub;
+            int col;
+            if (rank == 0) { pill = "ĐANG MỞ"; col = Ui.OK; sub = hm(e.optString("start")) < 0 ? "cả ngày" : "tới " + e.optString("end"); }
+            else if (rank == 1) { pill = "MỞ " + e.optString("start"); col = Ui.WARN; sub = evHours(e); }
+            else { pill = "ĐÃ HẾT"; col = Ui.LINE; sub = evHours(e); }
+            String note = e.optString("note");
+            if (!note.isEmpty() && note.length() <= 40) sub += " · " + note;
             String mode = e.isNull("mode") ? null : e.optString("mode", null);
-            TextView t = ltkChip(c, e.optString("name") + "  " + st + (mode != null && evRadio.containsKey(mode) ? "  ▶" : ""), col);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-            lp.topMargin = Ui.dp(c, 4);
-            if (mode != null) t.setOnClickListener(v -> {
-                android.widget.RadioButton rb = evRadio.get(mode);
-                if (rb != null && rb.isEnabled()) rb.setChecked(true);
-            });
+            boolean tap = mode != null && evRadio.containsKey(mode);
+            LinearLayout t = new LinearLayout(c);
+            t.setOrientation(LinearLayout.HORIZONTAL);
+            t.setGravity(Gravity.CENTER_VERTICAL);
+            t.setBackground(Ui.round(c, Ui.FIELD, 10));
+            int p = Ui.dp(c, 8);
+            t.setPadding(p, p, p, p);
+            TextView pl = Ui.text(c, pill, 11, rank == 2 ? Ui.DIM : 0xFF111318);
+            pl.setTypeface(Typeface.DEFAULT_BOLD);
+            pl.setGravity(Gravity.CENTER);
+            pl.setPadding(p, p / 3, p, p / 3);
+            pl.setBackground(Ui.round(c, col, 99));
+            t.addView(pl, new LinearLayout.LayoutParams(Ui.dp(c, 76), -2));
+            LinearLayout mid = new LinearLayout(c);
+            mid.setOrientation(LinearLayout.VERTICAL);
+            mid.setPadding(p + p / 2, 0, p, 0);
+            TextView nm = Ui.text(c, e.optString("name"), 14, rank == 2 ? Ui.DIM : 0xFFFFFFFF);
+            nm.setTypeface(Typeface.DEFAULT_BOLD);
+            mid.addView(nm);
+            mid.addView(Ui.text(c, sub, 12, rank == 2 ? Ui.OFF : 0xFFC9CED6));
+            t.addView(mid, new LinearLayout.LayoutParams(0, -2, 1f));
+            if (tap) {
+                TextView go = Ui.text(c, "▶", 16, Ui.ACCENT);
+                go.setTypeface(Typeface.DEFAULT_BOLD);
+                t.addView(go);
+                t.setOnClickListener(v -> {
+                    android.widget.RadioButton rb = evRadio.get(mode);
+                    if (rb != null && rb.isEnabled()) { rb.setChecked(true); toast("Đã chọn " + e.optString("name") + " — bấm ⚔ Bắt đầu bên dưới"); }
+                });
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = Ui.dp(c, 5);
             evCalToday.addView(t, lp);
         }
         evCalWeek.removeAllViews();
@@ -2194,7 +2226,7 @@ class AccountPanel extends LinearLayout {
             boolean today = (e.optInt("mask") >> wd & 1) != 0;
             boolean on = today && evOpen(e, min);
             rb.setText(base + (on ? "  🟢 đang mở" : today ? "  🟡 hôm nay " + evHours(e) : "  (" + e.optString("days") + ")"));
-            rb.setAlpha(today ? 1f : 0.55f);
+            rb.setAlpha(today ? 1f : 0.75f);
         }
     }
 
@@ -2221,6 +2253,8 @@ class AccountPanel extends LinearLayout {
         bossModeTg.setTextColor(0xFFB98CFF);
         evRadio.put("loidai", bossModeLd);
         evRadioText.put("loidai", bossModeLd.getText().toString());
+        evRadio.put("tower", bossModeTower);
+        evRadioText.put("tower", bossModeTower.getText().toString());
         evRadio.put("tamgioi", bossModeTg);
         evRadioText.put("tamgioi", bossModeTg.getText().toString());
         String bm = prefs.getString("boss_mode", "boss");

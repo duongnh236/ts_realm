@@ -23,7 +23,38 @@ _LOCK = threading.Lock()
 _STATE = {"refreshing": False, "error": ""}
 
 # Tên sự kiện trên wiki -> chế độ bot (bấm vào là chọn chế độ đó ở tab 👹 Boss)
-_MODES = (("40 NPC", "loidai"), ("Boss TG", "world"), ("Tam Giới", "tamgioi"))
+_MODES = (("40 NPC", "loidai"), ("Boss TG", "world"), ("Tam Giới", "tamgioi"), ("Luân Hồi", "tower"))
+
+# Có trong bảng Hoạt động của game (ảnh chụp 15/12 14:53) mà wiki chưa ghi: thêm vào nếu wiki không có tên chứa khoá.
+# (khoá, tên, mask, giờ mở, giờ đóng, ghi chú) — "" = cả ngày; 2 khung giờ = 2 dòng.
+EXTRA = (
+    ("Thiên Giới", "Đường Thiên Giới 40 ải (Thiên)", 0x22, "08:00", "23:00", "T3 Thiên · T7 cả 2 · Lv 15+"),
+    ("Thiên Giới", "Đường Thiên Giới 40 ải (Địa)", 0x28, "08:00", "23:00", "T5 Địa · T7 cả 2 · Lv 15+"),
+    ("Vực Sâu", "Vực Sâu Địa Tầng", 0x7F, "", "", "Lv 15+"),
+    ("Luân Hồi", "Tháp Luân Hồi", 0x7F, "", "", "Lv 15+"),
+    ("Nuốt Chửng", "Đại Chiến Nuốt Chửng", 0x7F, "12:00", "13:00", "khung trưa · Lv 15+"),
+    ("Nuốt Chửng", "Đại Chiến Nuốt Chửng", 0x7F, "19:00", "20:00", "khung tối · Lv 15+"),
+    ("Boss Đặc Biệt", "Boss Đặc Biệt (nhiều cấp)", 0x7F, "", "", "3 lượt/ngày — bot đánh ở 📋 Daily"),
+    ("Lang Gia", "Công Thành › Lang Gia", 0x20, "19:00", "21:00", "Lv 120+"),
+    ("Đại Mạc", "Công Thành › Đại Mạc", 0x20, "19:00", "21:00", "Lv 120+"),
+)
+
+
+def _mode(name):
+    return next((v for key, v in _MODES if key.lower() in name.lower()), None)
+
+
+def merge_extra(events):
+    names = " | ".join(e["name"].lower() for e in events)
+    out = list(events)
+    for key, name, mask, a, b, note in EXTRA:
+        if key.lower() in names:
+            continue
+        days = "Hằng ngày" if mask == 0x7F else " · ".join(
+            ("Chủ nhật" if i == 6 else "Thứ %d" % (i + 2)) for i in range(7) if mask >> i & 1)
+        out.append({"name": name, "days": days, "mask": mask, "start": a, "end": b, "note": note, "mode": _mode(name),
+                    "extra": True})
+    return out
 _DAY = {"2": 0, "3": 1, "4": 2, "5": 3, "6": 4, "7": 5}
 
 
@@ -66,14 +97,14 @@ def parse(page):
         note = cells[3] if len(cells) > 3 else ""
         hm = re.findall(r"(\d{1,2}:\d{2})", hours)
         start, end = (hm[0].zfill(5), hm[1].zfill(5)) if len(hm) >= 2 else ("", "")
-        mode = next((v for key, v in _MODES if key.lower() in name.lower()), None)
+        mode = _mode(name)
         # "Địa Ngục Thứ 5 · Thứ 7 — Thiên Đường Thứ 3 · Thứ 7": tách từng phần thành sự kiện riêng
         parts = [p.strip() for p in re.split(r"\s+[—-]\s+", days)] if "—" in days else [days]
         for p in parts:
             label = re.split(r"\s*(?:Thứ|Chủ nhật|Hằng ngày)", p, maxsplit=1)[0].strip() if len(parts) > 1 else ""
             events.append({"name": ("Tháp " + label) if label else name, "days": p[len(label):].strip() if label else p,
                            "mask": _mask(p), "start": start, "end": end, "note": note, "mode": mode})
-    return card.get("chg") or "", events
+    return card.get("chg") or "", merge_extra(events)
 
 
 def _load_cache():
@@ -113,5 +144,5 @@ def event_schedule(force=False):
             threading.Thread(target=_refresh, name="event-schedule", daemon=True).start()
         refreshing = _STATE["refreshing"]
     return json.dumps({"ok": bool(c.get("events")), "updated": c.get("updated", ""), "fetched_at": c.get("fetched_at", 0),
-                       "refreshing": refreshing, "error": _STATE["error"], "events": c.get("events", [])},
+                       "refreshing": refreshing, "error": _STATE["error"], "events": merge_extra([e for e in c.get("events", []) if not e.get("extra")])},
                       ensure_ascii=False)
