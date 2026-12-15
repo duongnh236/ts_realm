@@ -244,6 +244,7 @@ def is_rare(s, rules):
     """Lý do giữ hồn (chuỗi) hoặc "" nếu được phép ghép.
 
     rules: {"protect_sn": set, "protect_ids": set (mã hồn), "protect_skills": set (mã skill),
+            "skill_q": {mã skill: tập phẩm} (skill hiếm chỉ tính khi hồn thuộc các phẩm này),
             "full_slots": bool, "min_star": int, "keep_purple": bool}
     """
     if s.get("locked"):
@@ -254,10 +255,10 @@ def is_rare(s, rules):
         return "đã đánh dấu hiếm"
     if s["id"] in rules.get("protect_ids", ()):
         return "hồn trong danh sách giữ"
-    ks = {k["id"] for k in s.get("skills", ())}
-    hit = ks & set(rules.get("protect_skills", ()))
+    hit = skill_hits(s, rules)
     if hit:
         return "có skill hiếm: " + ", ".join(skill_name(k) for k in sorted(hit))
+    ks = {k["id"] for k in s.get("skills", ())}
     q = s.get("quality", 0)
     if rules.get("full_slots", True) and q in FULL_SLOTS and len(ks) >= FULL_SLOTS[q]:
         return "đủ %d ô skill" % FULL_SLOTS[q]
@@ -271,11 +272,32 @@ def is_rare(s, rules):
     return ""
 
 
+def skill_hits(s, rules):
+    """Skill hiếm hồn này có, tính cả điều kiện màu: rules["skill_q"] = {mã skill: tập phẩm} — skill có điều kiện
+    chỉ tính là hiếm khi hồn thuộc một trong các phẩm đó (vd chỉ giữ khi hồn Lam / Tím). Không có = mọi màu."""
+    ks = {k["id"] for k in s.get("skills", ())} & set(rules.get("protect_skills", ()))
+    cond = rules.get("skill_q") or {}
+    q = s.get("quality", 0)
+    return {k for k in ks if k not in cond or q in cond[k]}
+
+
+def parse_skill_q(text):
+    """"12037:12,13043:8" (mã:bit phẩm, bit0 trắng .. bit3 tím) -> {12037: {2, 3}, 13043: {3}}. Bỏ mục đủ 4 màu."""
+    out = {}
+    for tok in str(text or "").replace(";", ",").split(","):
+        a, _, b = tok.strip().partition(":")
+        if a.strip().isdigit() and b.strip().isdigit():
+            m = int(b) & 15
+            if m not in (0, 15):
+                out[int(a)] = {q for q in range(4) if m >> q & 1}
+    return out
+
+
 def keep_hit(s, rules):
     """Hồn nằm trong danh sách giữ (mã hồn hoặc skill hiếm) -> lý do, không thì "". Dùng để báo hồn hiếm."""
     if s["id"] in rules.get("protect_ids", ()):
         return "hồn trong danh sách giữ"
-    hit = {k["id"] for k in s.get("skills", ())} & set(rules.get("protect_skills", ()))
+    hit = skill_hits(s, rules)
     if hit:
         return "skill hiếm: " + ", ".join(skill_name(k) for k in sorted(hit))
     return ""

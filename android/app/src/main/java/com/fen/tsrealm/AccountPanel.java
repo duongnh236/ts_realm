@@ -1016,6 +1016,8 @@ class AccountPanel extends LinearLayout {
     private final java.util.HashMap<Integer, JSONObject> soulInfo = new java.util.HashMap<>();
     // danh sách giữ (mã), lưu trong prefs dạng "1,2,3"
     private final java.util.LinkedHashSet<Integer> keepSkills = new java.util.LinkedHashSet<>(), keepSouls = new java.util.LinkedHashSet<>();
+    /** Điều kiện màu cho skill hiếm: mã skill -> bit phẩm (bit0 trắng .. bit3 tím). Không có = mọi màu. */
+    private final java.util.HashMap<Integer, Integer> skillQ = new java.util.HashMap<>();
     private LinearLayout hnSkillBox, hnSoulBox;
     private EditText hnSearch;
     private final TextView[] hnFilterChips = new TextView[5];
@@ -3025,6 +3027,7 @@ class AccountPanel extends LinearLayout {
 
         // danh sách giữ: skill + hồn, chọn bằng ô có tìm kiếm
         keepSkills.addAll(parseIds(prefs.getString("hn_skills", "")));
+        parseSkillQ(prefs.getString("hn_skill_q", ""));
         keepSouls.addAll(parseIds(prefs.getString("hn_ids", "")));
         cc.addView(keepHeader(c, "Skill hiếm cần giữ (hồn có skill này không bị ghép)", "＋ Chọn skill", v -> pickSkill()));
         hnSkillBox = new LinearLayout(c);
@@ -3188,10 +3191,15 @@ class AccountPanel extends LinearLayout {
         }
         for (java.util.Map.Entry<String, List<Integer>> e : byName.entrySet()) {
             List<Integer> ids = e.getValue();
-            hnSkillBox.addView(keepRow(c, skillIconView(c, ids, e.getKey(), 28), e.getKey(), "mã " + joinIds(ids), Ui.TEXT, v -> {
+            int m = qMask(ids.get(0));
+            View row = keepRow(c, skillIconView(c, ids, e.getKey(), 28), e.getKey(),
+                    (m == 15 ? "mọi màu" : "chỉ hồn " + qMaskText(m)) + " · chạm để chọn màu", m == 15 ? Ui.TEXT : hnColor(topQ(m)), v -> {
                 keepSkills.removeAll(ids);
+                for (Integer id : ids) skillQ.remove(id);
                 saveKeep();
-            }));
+            });
+            row.setOnClickListener(v -> pickSkillQ(e.getKey(), ids));
+            hnSkillBox.addView(row);
         }
         if (keepSkills.isEmpty()) hnSkillBox.addView(Ui.text(c, "Chưa chọn skill nào.", 12, Ui.OFF));
         for (Integer id : keepSouls) {
@@ -3202,6 +3210,62 @@ class AccountPanel extends LinearLayout {
         }
         if (keepSouls.isEmpty()) hnSoulBox.addView(Ui.text(c, "Chưa chọn hồn nào.", 12, Ui.OFF));
         refreshSoul();
+    }
+
+    private int qMask(int id) {
+        Integer m = skillQ.get(id);
+        return m == null ? 15 : m;
+    }
+
+    private static int topQ(int m) {
+        for (int q = 3; q >= 0; q--) if ((m >> q & 1) != 0) return q;
+        return 0;
+    }
+
+    private static String qMaskText(int m) {
+        StringBuilder b = new StringBuilder();
+        for (int q = 0; q < 4; q++) if ((m >> q & 1) != 0) b.append(b.length() > 0 ? ", " : "").append(HN_Q_NAMES[q]);
+        return b.toString();
+    }
+
+    private String skillQText() {
+        StringBuilder b = new StringBuilder();
+        for (java.util.Map.Entry<Integer, Integer> e : skillQ.entrySet()) {
+            if (e.getValue() == 15) continue;
+            if (b.length() > 0) b.append(',');
+            b.append(e.getKey()).append(':').append(e.getValue());
+        }
+        return b.toString();
+    }
+
+    private void parseSkillQ(String s) {
+        for (String t : String.valueOf(s).split("[,;]")) {
+            String[] p = t.trim().split(":");
+            if (p.length != 2) continue;
+            try {
+                int m = Integer.parseInt(p[1].trim()) & 15;
+                if (m != 0 && m != 15) skillQ.put(Integer.parseInt(p[0].trim()), m);
+            } catch (NumberFormatException ignored) {}
+        }
+    }
+
+    /** Chọn màu hồn mà skill hiếm này mới tính là hiếm (vd chỉ giữ khi hồn Lam / Tím, hồn Trắng / Lục vẫn ghép). */
+    private void pickSkillQ(String name, List<Integer> ids) {
+        int m0 = qMask(ids.get(0));
+        boolean[] on = new boolean[4];
+        for (int q = 0; q < 4; q++) on[q] = (m0 >> q & 1) != 0;
+        new android.app.AlertDialog.Builder(getContext())
+                .setTitle("Giữ \"" + name + "\" khi hồn màu:")
+                .setMultiChoiceItems(HN_Q_NAMES, on, (d, w, ch) -> on[w] = ch)
+                .setPositiveButton("Lưu", (d, w) -> {
+                    int m = 0;
+                    for (int q = 0; q < 4; q++) if (on[q]) m |= 1 << q;
+                    if (m == 0) { toast("Chọn ít nhất 1 màu (bỏ skill thì bấm ✕)"); return; }
+                    for (Integer id : ids) { if (m == 15) skillQ.remove(id); else skillQ.put(id, m); }
+                    saveKeep();
+                })
+                .setNegativeButton("Huỷ", null)
+                .show();
     }
 
     private View keepRow(Context c, View icon, String name, String sub, int color, View.OnClickListener remove) {
@@ -3222,7 +3286,9 @@ class AccountPanel extends LinearLayout {
     }
 
     private void saveKeep() {
-        prefs.edit().putString("hn_skills", joinIds(keepSkills)).putString("hn_ids", joinIds(keepSouls)).apply();
+        skillQ.keySet().retainAll(keepSkills);
+        prefs.edit().putString("hn_skills", joinIds(keepSkills)).putString("hn_ids", joinIds(keepSouls))
+                .putString("hn_skill_q", skillQText()).apply();
         refreshKeep();
         if (hnBag != null) loadSoulBag();              // lý do "Giữ" trong bộ sưu tập đổi theo
     }
@@ -3396,6 +3462,7 @@ class AccountPanel extends LinearLayout {
             for (int q = 0; q < 4; q++) if (hnQ[q].isChecked()) qs.put(q);
             o.put("qualities", qs).put("max", hnMax.getText().toString())
                     .put("keep_skills", joinIds(keepSkills)).put("keep_ids", joinIds(keepSouls))
+                    .put("skill_q", skillQText())
                     .put("full_slots", hnFull.isChecked()).put("auto_lock", hnAutoLock.isChecked());
         } catch (Exception ignored) {}
         return o;
@@ -3635,6 +3702,7 @@ class AccountPanel extends LinearLayout {
                     }
                     if (op.has("full_slots")) hnFull.setChecked(op.optBoolean("full_slots"));
                     if (op.has("auto_lock")) hnAutoLock.setChecked(op.optBoolean("auto_lock"));
+                    if (op.has("skill_q")) parseSkillQ(op.optString("skill_q"));
                     saveSoulOpts();
                 }
                 saveKeep();

@@ -122,6 +122,7 @@ def _rules(tab, o=None):
     return {"protect_sn": _load_protect(tab),
             "protect_ids": _ids_or_names(o.get("keep_ids", ""), {k: v["name"] for k, v in d["souls"].items()}),
             "protect_skills": _ids_or_names(o.get("keep_skills", ""), d["skills"]),
+            "skill_q": S.parse_skill_q(o.get("skill_q", "")),
             "full_slots": bool(o.get("full_slots", True)), "auto_lock": bool(o.get("auto_lock", True)),
             "keep_purple": 3 not in qs}
 
@@ -252,7 +253,7 @@ def soul_export(tab, opts_json="{}"):
     d = S.soul_data()
     skills = _ids_or_names(o.get("keep_skills", ""), d["skills"])
     ids = _ids_or_names(o.get("keep_ids", ""), {k: v["name"] for k, v in d["souls"].items()})
-    opts = {k: o[k] for k in ("qualities", "full_slots", "auto_lock", "max") if k in o}
+    opts = {k: o[k] for k in ("qualities", "full_slots", "auto_lock", "max", "skill_q") if k in o}
     data = S.export_keep(skills, ids, _load_protect(tab), opts)
     name = "hon_giu_%s.json" % time.strftime("%Y%m%d_%H%M%S")
     return _j({"ok": True, "name": name, "text": json.dumps(data, ensure_ascii=False, indent=1),
