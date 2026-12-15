@@ -339,7 +339,8 @@ class Tap:
             self.c._game_next = time.time()          # game tự bấm "đi tiếp" (vd sau khi bot chạm OK hộp thoại)
         if d == "C" and not bot and (op, sub) == (0x78, 0x02) and len(pkt) >= 33:
             self.c.game_triple = struct.unpack_from("<3q", pkt, 9)    # game tự ghép hồn: bot bỏ 3 hồn này khi server trả
-        if d == "C" and (op, sub) == (0x32, 0x01):
+        if d == "C" and (op, sub) == (0x32, 0x01) and (bot or not AUTO["on"]):
+            # AUTO bật thì lệnh lượt của game bị chặn (không tới server) -> không tính là đã ra lệnh
             # người chơi / auto của game / bot PB · 2K · Boss đã ra lệnh lượt này -> AUTO 📡 không ra lệnh lần 2
             # (pcap 14/12: PB ra lệnh ngay đầu lượt, 1,2 giây sau AUTO 📡 gửi thêm 1 bộ lệnh -> buff trùng)
             self.user_acted = True
@@ -480,11 +481,26 @@ def swallow_reply(code, secs=8.0):
         pass
 
 
+_BOT_BLOCK = []        # gói game bot (Boss / sự kiện…) đang chặn
+GAME_CMD = 0x3201      # C:32-01 lệnh lượt của game
+
+
 def block(codes):
-    """Không chuyển các gói game (op << 8 | sub) này lên server (GameVpn.block). Ngoài Android: bỏ qua."""
+    """Không chuyển các gói game (op << 8 | sub) này lên server (GameVpn.block). Ngoài Android: bỏ qua.
+    AUTO 📡 bật thì luôn chặn thêm lệnh lượt C:32-01 của game (xem ``_apply_block``)."""
+    _BOT_BLOCK[:] = [int(x) for x in codes]
+    _apply_block()
+
+
+def _apply_block():
+    """pcap 16/12 00:17: auto của game gửi C:32-01 (Đấu Vật) ngay 20 ms sau S:34-01 -> AUTO 📡 đợi 1,2 s thấy "người
+    chơi đã ra lệnh" nên lượt nào cũng bỏ qua = bật mà không chạy. AUTO bật: chặn lệnh lượt của game, bot ra lệnh."""
+    codes = list(_BOT_BLOCK)
+    if AUTO["on"] and GAME_CMD not in codes:
+        codes.append(GAME_CMD)
     try:
         from java import jarray, jclass, jint
-        jclass("com.fen.tsrealm.GameVpn").block(jarray(jint)([int(x) for x in codes]))
+        jclass("com.fen.tsrealm.GameVpn").block(jarray(jint)(codes))
     except Exception:
         pass
 
@@ -563,6 +579,7 @@ def vpn_overlay():
 def vpn_auto(on="false", delay=""):
     """Bật / tắt AUTO thông minh đánh hộ trong game thật (rule từng đơn vị lấy ở tab ⚔ Đội hình & Rule)."""
     AUTO["on"] = str(on).lower() in ("1", "true", "yes", "on")
+    _apply_block()
     try:
         if str(delay).strip():
             AUTO["delay"] = max(0.0, min(10.0, float(delay)))

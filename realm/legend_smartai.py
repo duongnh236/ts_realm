@@ -33,6 +33,19 @@ import time
 ATTACK = 10000          # Đấu Vật (đánh thường, 0 SP)
 DEFEND = 17001          # phòng thủ
 HP, SP, MAXHP, MAXSP = 25, 26, 205, 206
+def _regen(s):
+    """Hồi máu theo lượt (Cam Lâm, Thanh Lưu, Miêu Thủy, Quang Tuyền Quán Chú: Npc_C w=14): dùng như buff, đặt
+    trước lên đồng đội chưa có, không đợi máu thấp."""
+    return bool(s) and s.get("w") == 14
+
+
+def _slot(s):
+    """Ô hiệu ứng của skill hỗ trợ trên đích: khiên / kính (biến hoá 222), cường (225), hồi theo lượt."""
+    if _regen(s):
+        return "regen"
+    return "vary" if (s.get("shield") or s.get("guard")) else "strong"
+
+
 def _category(sid):
     try:
         from .legend_rules import category
@@ -103,13 +116,14 @@ def npc_info(nid):
 # ---------------------------------------------------------------- giải gói
 class Unit:
     __slots__ = ("col", "row", "kind", "rid", "master", "hp", "maxhp", "sp", "maxsp", "lv", "el", "name",
-                 "seal", "vary", "faint", "spec", "strong", "mine", "main", "ally", "threat", "bad")
+                 "seal", "vary", "faint", "spec", "strong", "mine", "main", "ally", "threat", "bad", "st_at")
 
     def __init__(self, **kw):
         self.seal = self.vary = self.faint = self.spec = self.strong = 0
         self.mine = self.main = self.ally = False
         self.threat = 1.0
         self.bad = 0
+        self.st_at = {}                 # thuộc tính trạng thái -> lượt dính (để tự hết nếu sót S:35-01)
         self.name = ""
         for k, v in kw.items():
             setattr(self, k, v)
@@ -486,6 +500,8 @@ class SmartAI:
         self.turn = 0
         self.cc_fail, self.last_cc, self.buff_turn = {}, {}, {}
         self.buffed = {}               # (ô đích, skill) -> lượt đã buff; (None, skill) = buff cả đội
+        self.claim = {}                # (ô đích, ô hiệu ứng) -> lượt: đơn vị khác của mình đã chọn buff ô đó lượt này
+        self.regen_at = {}             # ô đồng đội -> lượt được hồi theo lượt (Cam Lâm…)
 
     # ---- đánh giá
     def threat(self, u):
@@ -584,7 +600,9 @@ class SmartAI:
             if g:
                 return g, lowest or me
         if lowest:
-            one = self._pick(sks, lambda s, i: s.get("heal") and self.can_pay(me, i) and (10 - s.get("sp", 0) / 20.0))
+            one = self._pick(sks, lambda s, i: s.get("heal") and self.can_pay(me, i)
+                             and not (_regen(s) and (self._has_regen(lowest) or self._claimed(lowest.pos, "regen")))
+                             and (10 - s.get("sp", 0) / 20.0) - (5 if _regen(s) else 0))
             if one:
                 return one, lowest
 
@@ -636,15 +654,18 @@ class SmartAI:
             if s.get("n", 1) < 3:
                 for u in units:
                     if u.ally and u.alive and u.vary == 0 and not self._fresh(u.pos, sh) \
-                            and (u.main or u.pct < tgt.pct or self._fresh(tgt.pos, sh)):
+                            and not self._claimed(u.pos, "vary") \
+                            and (u.main or u.pct < tgt.pct or self._fresh(tgt.pos, sh)
+                                 or tgt.vary or self._claimed(tgt.pos, "vary")):
                         tgt = u
-            if (tgt.vary == 0 and not self._fresh(tgt.pos, sh)) or s.get("n", 1) >= 3:
+            if (tgt.vary == 0 and not self._fresh(tgt.pos, sh) and not self._claimed(tgt.pos, "vary")) \
+                    or (s.get("n", 1) >= 3 and any(u.ally and u.alive and u.vary == 0 for u in units)):
                 self.buff_turn[key] = self.turn
                 self._mark_buff(sh, tgt)
                 return sh, tgt
-        bf = self._pick(sks, lambda s, i: s.get("buff") and not s.get("shield") and self.can_pay(me, i)
+        bf = self._pick(sks, lambda s, i: s.get("buff") and not s.get("shield") and not _regen(s) and self.can_pay(me, i)
                         and not self._fresh(None if s.get("n", 1) >= 3 else me.pos, i) and s.get("n", 1))
-        if bf and me.strong == 0:
+        if bf and me.strong == 0 and not self._claimed(me.pos, "strong"):
             self.buff_turn[key] = self.turn
             self._mark_buff(bf, me)
             return bf, me
@@ -662,13 +683,17 @@ class SmartAI:
             if not (s and (s.get("hcc") or s.get("scc")) and self.can_pay(me, sid)):
                 continue
             for u in es:
-                if not (self.targetable(u) and u.seal == 0 and u.faint == 0 and u.pct > 0.25
+                # đã dính khống chế cứng (ô 221) thì thôi; khống chế mềm (hỗn loạn…) thì xét ô 223. Suy yếu thường
+                # (Kiếm Chém Cửu Thiên…, cũng ô 223) không chặn khống chế cứng.
+                if not (self.targetable(u) and u.seal == 0 and not (s.get("scc") and u.faint in SOFT_BAD)
+                        and u.pct > 0.25
+                        and self.last_cc.get(u.pos) != self.turn
                         and self.cc_fail.get(u.pos, 0) < self.cfg["cc_max_fail"]):
                     continue
                 val = 0.0
                 for cell in cells_for(s.get("a", 1), u.col, u.row):
                     v = at.get(cell)
-                    if v is not None and not v.ally and v.alive and v.seal == 0:
+                    if v is not None and not v.ally and v.alive and v.seal == 0 and self.last_cc.get(cell) != self.turn:
                         val += v.threat or 1
                 if s.get("chance"):
                     val *= 0.5
@@ -679,7 +704,8 @@ class SmartAI:
                 if bv is None or val > bv:
                     best, bt, bv = sid, u, val
         if best and bv >= 3:
-            self.last_cc[bt.pos] = self.turn
+            for cell in cells_for((skill(best) or {}).get("a", 1), bt.col, bt.row):
+                self.last_cc[cell] = self.turn          # cả ô trong vùng: đơn vị sau của mình không khống chế trùng
             return best, bt
 
     def damage(self, me, sks, units, prefer=None):
@@ -755,6 +781,7 @@ class SmartAI:
         for u in units:
             if not u.ally:
                 u.threat = self.threat(u)
+        self._allies = [u for u in units if u.ally and u.alive]
         mode = (rule or {}).get("mode") or "smart"
         self.keep = 0
         low = any(u.ally and u.alive and u.pct < self.cfg.get("keep_heal_below", 1.0) for u in units) or \
@@ -805,7 +832,7 @@ class SmartAI:
                 return got
             # không ai cần hỗ trợ: làm việc khác (skill đánh đã chọn / đánh thường)
             return self._attack(me, [x for x in pool if cat(x) != "support"] if sel else sks, units, plain=bool(sel))
-        for name in ("revive", "heal", "cleanse", "dispel", "control", "buff"):
+        for name in ("revive", "heal", "cleanse", "dispel", "control", "buff", "regen"):
             got = getattr(self, name)(me, sks, units)
             if got:
                 return got[0], got[1], name
@@ -887,6 +914,13 @@ class SmartAI:
                     if best is None or sc > best[0]:
                         best = (sc, sid, tgt, "sp")
                 continue
+            if _regen(s):
+                got = self.regen(me, [sid], units, mark=False)
+                if got:
+                    sc = 2.5 + (1 - got[1].pct)
+                    if best is None or sc > best[0]:
+                        best = (sc, sid, got[1], "regen")
+                continue
             if not (s.get("shield") or s.get("buff") or s.get("guard")):
                 continue
             key = (me.pos, sid)
@@ -894,8 +928,9 @@ class SmartAI:
                 continue
             if s.get("n", 1) >= 3 and self._fresh(None, sid):
                 continue                            # cả đội vừa được buff skill này (đơn vị khác của mình)
-            free = [u for u in allies if (u.vary == 0 if s.get("shield") or s.get("guard") else u.strong == 0)
-                    and not self._fresh(u.pos, sid)]
+            slot = _slot(s)
+            free = [u for u in allies if (u.vary == 0 if slot == "vary" else u.strong == 0)
+                    and not self._fresh(u.pos, sid) and not self._claimed(u.pos, slot)]
             if not free:
                 continue
             if s.get("n", 1) >= 3:
@@ -910,6 +945,8 @@ class SmartAI:
         if best[3] == "buff":
             self.buff_turn[(me.pos, best[1])] = self.turn
             self._mark_buff(best[1], best[2])
+        elif best[3] == "regen":
+            self._mark_regen(best[2])
         return best[1], best[2], best[3]
 
     def _fresh(self, pos, sid):
@@ -917,9 +954,44 @@ class SmartAI:
         t = self.buffed.get((pos, sid))
         return t is not None and self.turn - t < 3
 
-    def _mark_buff(self, sid, tgt):
+    def _mark_buff(self, sid, tgt, allies=None):
         s = skill(sid) or {}
         self.buffed[(None if s.get("n", 1) >= 3 else tgt.pos, sid)] = self.turn
+        slot = _slot(s)
+        if s.get("n", 1) >= 3:
+            for u in allies or getattr(self, "_allies", ()) or (tgt,):
+                self.claim[(u.pos, slot)] = self.turn
+        else:
+            self.claim[(tgt.pos, slot)] = self.turn
+
+    def _claimed(self, pos, slot):
+        return self.claim.get((pos, slot)) == self.turn
+
+    def _has_regen(self, u):
+        t = self.regen_at.get(u.pos)
+        return t is not None and self.turn - t < 3
+
+    def _mark_regen(self, u):
+        self.regen_at[u.pos] = self.turn
+        self.claim[(u.pos, "regen")] = self.turn
+
+    def regen(self, me, sks, units, only=None, mark=True):
+        """Hồi theo lượt (Cam Lâm…) lên đồng đội chưa có (ưu tiên nhân vật, máu thấp); đội đầy máu mà trận dễ thì
+        thôi. ``only``: chỉ xét đơn vị này."""
+        cand = [x for x in sks if _regen(skill(x)) and self.can_pay(me, x)]
+        if not cand:
+            return None
+        allies = [only] if only is not None else [u for u in units if u.ally and u.alive]
+        hard = sum(u.threat or 1 for u in units if not u.ally and u.alive) >= 6
+        free = [u for u in allies if u.alive and not self._has_regen(u) and not self._claimed(u.pos, "regen")
+                and (u.pct < 0.9 or hard or only is not None)]
+        if not free:
+            return None
+        tgt = min(free, key=lambda u: (u.pct, not u.main))
+        sid = max(cand, key=lambda x: (skill(x) or {}).get("n", 1))
+        if mark:
+            self._mark_regen(tgt)
+        return sid, tgt
 
     def pick(self, me, sks, units, hp=0.6):
         """Skill chọn sẵn: skill đầu tiên (theo thứ tự) dùng được + đích hợp lý; không có thì đánh thường.
@@ -934,6 +1006,11 @@ class SmartAI:
                 dead = [u for u in units if u.ally and not u.alive]
                 if dead:
                     return sid, next((u for u in dead if u.main), dead[0]), "revive"
+                continue
+            if _regen(s):
+                got = self.regen(me, [sid], units)
+                if got:
+                    return got[0], got[1], "regen·%s %d%%" % (_short(got[1]), round(got[1].pct * 100))
                 continue
             if s.get("heal"):
                 low = [u for u in allies if u.pct < hp]
@@ -971,7 +1048,7 @@ class SmartAI:
 
     def track_cc(self, units):
         for pos, t in list(self.last_cc.items()):
-            if t != self.turn:
+            if t != self.turn - 1:                       # gọi đầu lượt mới: xét khống chế của lượt trước
                 continue
             u = next((x for x in units if x.pos == pos), None)
             if u is not None:
@@ -1071,6 +1148,7 @@ class Fighter:
                     u = self.units.get((b[o], b[o + 1]))
                     if u is not None and b[o + 2] in STATUS_KIND:
                         setattr(u, STATUS_KIND[b[o + 2]], 0)
+                        u.st_at.pop(220 + b[o + 2], None)
             elif sub == 0x03 and len(b) >= 2:
                 u = self.units.get((b[0], b[1]))
                 if u is not None:
@@ -1149,8 +1227,19 @@ class Fighter:
                 u.alive for u in allies if u.mine) else "won"
         self.sent = {}
 
-    def _set(self, u, k, v, absolute=False):
+    def _set(self, u, k, v, absolute=False, sk=0):
         if u is None:
+            return
+        if k in STATUS_ATTR and not absolute:
+            # S:32-01 dính trạng thái: giá trị luôn 0 (pcap 13–16/12: Băng Phong 221, Song Kính 222, Cuồng Nộ 225…)
+            # -> có thuộc tính = đã dính; lưu mã hiệu ứng ("h" của skill) để biết loại (đóng băng, phản đòn…).
+            # Hết trạng thái: S:35-01. Trước đây đặt = 0 nên bot tưởng đích chưa dính -> buff / khống chế trùng.
+            sd = skill(sk) or {}
+            val = v if v > 0 else (sd.get("h") or 1)
+            if k == SEAL and sd.get("hcc") and val not in HARD:
+                val = 1                     # khống chế cứng mã lạ (Băng Siêu h=243…): coi như đóng băng
+            setattr(u, STATUS_ATTR[k], val)
+            u.st_at[k] = self.turns
             return
         if k == HP:
             u.hp = max(0, min(u.maxhp or 1 << 30, v if absolute else u.hp + v))
@@ -1174,7 +1263,7 @@ class Fighter:
                 # hành động của đơn vị -> chỉ cập nhật chỉ số, KHÔNG coi là server đổi skill (trước bị cấm oan cả skill)
                 for dc, dr, _res, attrs in targets:
                     for k, v in attrs:
-                        self._set(self.units.get((dc, dr)), k, v)
+                        self._set(self.units.get((dc, dr)), k, v, sk=sk)
                 continue
             sp_seen = False
             for dc, dr, _res, attrs in targets:
@@ -1182,7 +1271,7 @@ class Fighter:
                 for k, v in attrs:
                     if k == SP and (dc, dr) == (sc, sr):
                         sp_seen = True
-                    self._set(u, k, v)
+                    self._set(u, k, v, sk=sk)
             if att is None or not att.mine:
                 continue
             try:
@@ -1286,6 +1375,11 @@ class Fighter:
     def _turn(self):
         self.turns += 1
         units = list(self.units.values())
+        for u in units:                     # sót gói hết trạng thái (S:35-01): coi như hết sau 7 lượt
+            for k, t in list(u.st_at.items()):
+                if self.turns - t > 7:
+                    setattr(u, STATUS_ATTR[k], 0)
+                    del u.st_at[k]
         mine = sorted((u for u in units if u.mine and u.alive and u.seal not in HARD), key=lambda u: not u.main)
         foes = [u for u in units if not u.ally and u.alive]
         if not mine or not foes:
