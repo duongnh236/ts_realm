@@ -3704,7 +3704,9 @@ class AccountPanel extends LinearLayout {
         dc.addView(ar);
         Button autoBtn = Ui.button(c, "🔁 Quay + ghép FULL tới hết xu", Ui.OK);
         autoBtn.setOnClickListener(v -> onSoulAuto());
-        dc.addView(autoBtn);
+        LinearLayout abr = Ui.row(c);                  // Ui.button rộng 0 + weight: phải nằm trong hàng ngang mới hiện
+        abr.addView(autoBtn);
+        dc.addView(abr);
         dc.addView(label(c, "— hoặc rút tay từng lượt (túi đầy thì dừng, phải ghép bớt) —"));
         dc.addView(label(c, "Rút bằng"));
         LinearLayout cr = Ui.row(c);
