@@ -1558,7 +1558,7 @@ class AccountPanel extends LinearLayout {
     }
 
     // ---------- Boss + Ải truyền thuyết TS Legend (realm/boss_api.py, dùng chung kết nối TS Legend) ----------
-    private android.widget.RadioButton bossModeBoss, bossModeLegend, bossModeTower, bossModeWorld, bossModeBc, bossModeLd, bossModeTg;
+    private android.widget.RadioButton bossModeBoss, bossModeLegend, bossModeTower, bossModeWorld, bossModeBc, bossModeLd, bossModeTg, bossModeTt;
     private LinearLayout wbBox, wbBody;
     private EditText lgGoal;
     private String wbUnit = "nv";                        // đang xem skill của: "nv" | mã võ tướng
@@ -2218,9 +2218,10 @@ class AccountPanel extends LinearLayout {
         }
         for (java.util.Map.Entry<String, android.widget.RadioButton> en : evRadio.entrySet()) {
             JSONObject e = null;
-            for (int i = 0; i < evCal.length() && e == null; i++) {
+            for (int i = 0; i < evCal.length(); i++) {        // nhiều dòng cùng chế độ (Thiên / Địa): ưu tiên dòng hôm nay
                 JSONObject x = evCal.optJSONObject(i);
-                if (x != null && en.getKey().equals(x.optString("mode"))) e = x;
+                if (x == null || !en.getKey().equals(x.optString("mode"))) continue;
+                if (e == null || ((e.optInt("mask") >> wd & 1) == 0 && (x.optInt("mask") >> wd & 1) != 0)) e = x;
             }
             android.widget.RadioButton rb = en.getValue();
             String base = evRadioText.get(en.getKey());
@@ -2235,7 +2236,7 @@ class AccountPanel extends LinearLayout {
     private void buildBoss(Context c, LinearLayout sec) {
         buildEventCal(c, sec);
         LinearLayout card = Ui.card(c, "🎪 Hoạt động · Event");
-        card.addView(Ui.text(c, "Tháp Luân Hồi và các event (PB tuần đặc biệt, 40 NPC, Tam Giới). Boss, Ải truyền thuyết, Boss thế giới "
+        card.addView(Ui.text(c, "Tháp Luân Hồi và các event (PB tuần đặc biệt, 40 NPC, Tam Giới, Đường Thiên Giới 40 ải). Boss, Ải truyền thuyết, Boss thế giới "
                 + "nằm bên 📋 Daily. Thua đủ số lần cài bên dưới thì dừng. "
                 + "Dùng chung kết nối với Lật ô / Hồn / Daily / 2K (chạy cái này thì các mục đó phải dừng).", 12, Ui.DIM));
         card.addView(label(c, "Chế độ"));
@@ -2250,18 +2251,23 @@ class AccountPanel extends LinearLayout {
         bossModeBc = radio(c, mg, "📅 PB tuần đặc biệt — Bách Chiến Đặc Biệt 40 ải (1 tuần 1 lần)");
         bossModeLd = radio(c, mg, "🥊 40 NPC — Lôi Đài 40 tầng (tự đánh)");
         bossModeTg = radio(c, mg, "⛩ Vượt Tam Giới 20 cửa");
+        bossModeTt = radio(c, mg, "🌌 Đường Thiên Giới 40 ải (T3 Thiên · T5 Địa · T7 cả 2 · 08–23h, thua đánh lại ngay)");
         bossModeBc.setTextColor(0xFFFFC857);
         bossModeLd.setTextColor(0xFFFF8A3D);
         bossModeTg.setTextColor(0xFFB98CFF);
+        bossModeTt.setTextColor(0xFF7FD8FF);
         evRadio.put("loidai", bossModeLd);
         evRadioText.put("loidai", bossModeLd.getText().toString());
         evRadio.put("tower", bossModeTower);
         evRadioText.put("tower", bossModeTower.getText().toString());
         evRadio.put("tamgioi", bossModeTg);
         evRadioText.put("tamgioi", bossModeTg.getText().toString());
+        evRadio.put("thiengioi", bossModeTt);
+        evRadioText.put("thiengioi", bossModeTt.getText().toString());
         String bm = prefs.getString("boss_mode", "boss");
         ("tower".equals(bm) ? bossModeTower
                 : "bcdb".equals(bm) ? bossModeBc : "loidai".equals(bm) ? bossModeLd : "tamgioi".equals(bm) ? bossModeTg
+                : "thiengioi".equals(bm) ? bossModeTt
                 : bossModeLd).setChecked(true);
         card.addView(mg);
         TextView evNote = Ui.text(c, "📅 ⛩ đi theo tổ đội: lập đội trước ở mục 👥 Tổ đội (nhà Cửu Sỏi), rồi bấm Bắt đầu ở tab "
@@ -2408,7 +2414,7 @@ class AccountPanel extends LinearLayout {
         if (partyRunning) { toast("Tab này đang ở 👥 Tổ đội — dừng bên đó trước"); return; }
         String mode = bossModeTower.isChecked() ? "tower"
                 : bossModeWorld.isChecked() ? "world" : bossModeBc.isChecked() ? "bcdb" : bossModeLd.isChecked() ? "loidai"
-                : bossModeTg.isChecked() ? "tamgioi" : "loidai";
+                : bossModeTg.isChecked() ? "tamgioi" : bossModeTt.isChecked() ? "thiengioi" : "loidai";
         int el = 0;
         for (int i = 0; i < towerEl.length; i++) if (towerEl[i].isChecked()) el = i;
         prefs.edit().putString("boss_mode", mode).putBoolean("boss_smart", bossSmart.isChecked())
@@ -2476,9 +2482,9 @@ class AccountPanel extends LinearLayout {
         boolean towerMode = "tower".equals(b.optString("mode"));
         boolean worldMode = "world".equals(b.optString("mode"));
         String bmode = b.optString("mode");
-        boolean evMode = "bcdb".equals(bmode) || "loidai".equals(bmode) || "tamgioi".equals(bmode);
+        boolean evMode = "bcdb".equals(bmode) || "loidai".equals(bmode) || "tamgioi".equals(bmode) || "thiengioi".equals(bmode);
         String icon = worldMode ? "🌍 " : towerMode ? "🗼 " : legendMode ? "🏯 " : "bcdb".equals(bmode) ? "📅 "
-                : "loidai".equals(bmode) ? "🥊 " : "tamgioi".equals(bmode) ? "⛩ " : "👹 ";
+                : "loidai".equals(bmode) ? "🥊 " : "tamgioi".equals(bmode) ? "⛩ " : "thiengioi".equals(bmode) ? "🌌 " : "👹 ";
         JSONArray stages = b.optJSONArray("stages");
         int total = stages == null ? 0 : stages.length(), cleared = 0;
         if (stages != null) for (int i = 0; i < stages.length(); i++) {
@@ -2585,7 +2591,7 @@ class AccountPanel extends LinearLayout {
         bossStop.setAlpha(bossRunning ? 1f : 0.4f);
         for (View v : new View[]{bossModeBoss, bossModeLegend, bossModeTower, bossSmart, bossMaxLoss, towerTo}) v.setEnabled(!bossRunning);
         for (View v : towerEl) if (v != null) v.setEnabled(!bossRunning);
-        for (View v : new View[]{bossModeWorld, bossModeBc, bossModeLd, bossModeTg}) if (v != null) v.setEnabled(!bossRunning);
+        for (View v : new View[]{bossModeWorld, bossModeBc, bossModeLd, bossModeTg, bossModeTt}) if (v != null) v.setEnabled(!bossRunning);
     }
 
     // ---------- Đội hình xuất trận + rule AUTO từng đơn vị (realm/rules_api.py) ----------

@@ -1,5 +1,5 @@
 """TS Legend: sự kiện theo lệnh chat — 📅 Bách Chiến Đặc Biệt (PB tuần đặc biệt, 40 ải), 🥊 Lôi Đài 40 tầng (40 NPC),
-⛩ Vượt Tam Giới (20 cửa).
+⛩ Vượt Tam Giới (20 cửa), 🌌 Đường Thiên Giới 40 ải (xem phần cuối file).
 
 Giao thức lấy từ capture VPN 14/12/2026 08:54–11:52 (legend_vpn_20261214_085422.pcap, cổng 6613). Lệnh chat gửi
 C:02-02 như client (``legend_luanhoi.chat_cmd``). Chữ server S:02-0a = ``u8 kiểu, u8, L(chuỗi mẫu), u8 n, n × {u8 0,
@@ -741,6 +741,191 @@ def run_tamgioi(client, max_losses=3, smart=True, log=print, should_stop=lambda:
                 if not client.alive:
                     return _finish(ctx, st, title, "mất kết nối")
                 sleep(_human(2.0, 4.0))
+        return _finish(ctx, st, title, "dừng theo yêu cầu")
+    except Exception as e:
+        log("Lỗi: %s" % e)
+        return _finish(ctx, st, title, "lỗi: %s" % e)
+    finally:
+        ctx.detach()
+
+
+# ---------------------------------------------------------------- 🌌 Đường Thiên Giới 40 ải
+# Capture VPN 15/12/2026 20:03–21:16 (legend_vpn_20261215_194513 + _200511, cổng 6613), đường Thiên Giới, đi 1 mình:
+#   * Vào: C:4d-03 ``0a 01`` -> S:07-00 sang map 60962, tới nơi server tự gửi hộp thoại "Đường Thiên Giới 40 ải ·
+#     Tầng tiếp: x/40 · Hôm nay đã qua y tầng", nút Tự đánh ``/40พิเศษ heaven ออโต้`` / Đánh từng lượt ``… รอบ`` /
+#     Xem thưởng ``… รางวัล`` / Về thành ``/40พิเศษ ออก``. Mở lại hộp thoại: C:20-02 ``08`` + C:14-01 ``u16 1``.
+#   * Tự đánh: server tự mở trận từng tầng: S:0b-00 hết trận -> S:14-08 ``00`` -> 5 giây sau S:0b-fa tầng kế (không có
+#     câu "thắng tầng N"). Thua: hộp thoại "Thua ở tầng N, thách đấu lại ngay", nút "Đánh lại (tự động)" = cùng lệnh.
+#   * Đủ 40: "Hôm nay đã qua đủ 40 tầng!" (thưởng tầng mỗi ngày 1 lần, đường nào cũng được -> T7 đi 1 đường là đủ).
+#   * Người chơi thua ở tầng 40 mấy lần rồi đứng vài phút chỉnh đồ: bot không chờ, đánh lại ngay.
+#   * Lịch (hộp thoại + wiki): Địa Ngục T5+T7, Thiên Giới T3+T7, 08:00–23:00. Đường Địa Ngục chưa có capture: lệnh lấy
+#     từ nút trong hộp thoại nên vẫn chạy được nếu server đổi chữ ``heaven``; C:4d-03 thử ``0a 01`` rồi ``0a 02``.
+TT_ACTS = (b"\x0a\x01", b"\x0a\x02")
+TT_SCENE = 60962
+TT_NPC = 1
+TT_TOTAL = 40
+TT_KEY = "Đường Thiên Giới"
+
+
+def parse_tt(text):
+    """Hộp thoại Đường Thiên Giới -> {"next", "done", "lost", "all", "auto": [lệnh tự đánh], "out": lệnh về thành}."""
+    mb = menu_buttons(text)
+    if not mb or TT_KEY not in mb[0]:
+        return None
+    body, btns = mb
+    m = re.search(r"Tầng tiếp:\s*(\d+)\s*/\s*(\d+)", body)
+    d = re.search(r"đã qua\s*(\d+)\s*tầng", body)
+    lo = re.search(r"Thua ở tầng\s*(\d+)", body)
+    auto = [cmd for lab, cmd in btns if cmd.endswith("ออโต้") or "tự động" in lab.lower() or lab.startswith("Tự đánh")]
+    out = next((cmd for lab, cmd in btns if cmd.endswith("ออก")), "")
+    return {"next": int(m.group(1)) if m else None, "done": int(d.group(1)) if d else None,
+            "lost": int(lo.group(1)) if lo else None, "all": "qua đủ" in body, "auto": [a for a in auto if a],
+            "out": out, "body": body}
+
+
+def run_thiengioi(client, max_losses=0, smart=True, log=print, should_stop=lambda: False, state=None,
+                  sleep=time.sleep, path=""):
+    """Đường Thiên Giới 40 ải: vào map, chọn Tự đánh, server tự mở trận từng tầng; thua thì đánh lại ngay (tới giới hạn
+    thua, 0 = không giới hạn) cho tới khi hôm nay qua đủ 40 tầng. ``path`` = "heaven" / "hell" / "" (đường hộp thoại đưa)."""
+    st = state if state is not None else {}
+    title = "Đường Thiên Giới 40 ải"
+    _base(st, "thiengioi", title, max_losses)
+    _stages(st, TT_TOTAL, "Tầng %d")
+    ctx = _Ctx(client, st, smart, log, should_stop, sleep)
+    w = ctx.w
+    is_menu = (lambda k, s: s.startswith("\x01M") and TT_KEY in s)
+
+    def mark(upto):
+        for i in range(1, min(upto, TT_TOTAL) + 1):
+            st["stages"][i]["done"] = 1
+
+    def open_npc():
+        t0 = time.time()
+        client.send(0x20, 0x02, b"\x08")
+        client.send(0x14, 0x01, struct.pack("<H", TT_NPC))
+        s = w.wait_msg(t0, is_menu, 5.0)
+        return parse_tt(s) if s else None
+
+    def pick(cmds):
+        if not cmds:
+            return ""
+        return next((x for x in cmds if path and path in x), cmds[0])
+
+    def leave(m):
+        if m and m.get("out"):
+            sleep(_human(1.0, 2.5))
+            ctx.say(m["out"])
+
+    try:
+        m = None
+        if getattr(client, "scene", None) != TT_SCENE:
+            st["state"] = "Đang vào Đường Thiên Giới"
+            log("🚶 Vào Đường Thiên Giới 40 ải…")
+            why = ""
+            for body in TT_ACTS:
+                t0 = time.time()
+                why = ctx.activity(body, lambda s: s == TT_SCENE, "Đường Thiên Giới")
+                if not why:
+                    s = w.wait_msg(t0, is_menu, 5.0)        # tới nơi server tự gửi hộp thoại
+                    m = parse_tt(s) if s else None
+                    break
+                if should_stop() or not client.alive:
+                    break
+            if why:
+                return _finish(ctx, st, title, "dừng: " + why)
+            sleep(_human(1.0, 2.0))
+        log("🌌 %s · %s · thua tối đa %s" % (title, "AUTO thông minh" if ctx.fighter.smart else "đánh thường",
+                                              max_losses or "∞"))
+        cur = 1
+        while not should_stop():
+            if _too_many(st):
+                return _finish(ctx, st, title, "dừng: đã thua %d lần (giới hạn %d)" % (st["losses"], st["max_losses"]))
+            if m is None:
+                st["state"] = "Đang mở hộp thoại Đường Thiên Giới"
+                m = open_npc() or open_npc()
+            if m is None:
+                why = w.reply(time.time() - 6)
+                return _finish(ctx, st, title, "dừng: không mở được hộp thoại Đường Thiên Giới%s" % (
+                    (" — server: " + why[:120]) if why else " (sự kiện đóng / không ở map 40 ải?)"))
+            if m["all"]:
+                mark(TT_TOTAL)
+                leave(m)
+                return _finish(ctx, st, title, "XONG — hôm nay đã qua đủ 40 tầng")
+            if m["done"] is not None:
+                mark(m["done"])
+            cur = m["lost"] or m["next"] or ((m["done"] or 0) + 1)
+            cmd = pick(m["auto"])
+            if not cmd:
+                return _finish(ctx, st, title, "dừng: hộp thoại không có nút Tự đánh — " + m["body"].replace("\n", " · ")[:160])
+            st["current"] = st["floor"] = cur
+            st["state"] = "Đang tự đánh tầng %d/40" % cur
+            log("🌌 Tầng kế %d/40 · đã qua %s tầng hôm nay — %s" % (
+                cur, m["done"] if m["done"] is not None else cur - 1, "đánh lại ngay" if m["lost"] else "Tự đánh"))
+            sleep(_human(0.8, 2.0))                      # bấm nút như người (không đứng chỉnh đồ như lúc quay)
+            t0 = time.time()
+            n0 = ctx.fighter.battles
+            ctx.d.turns = 0
+            ctx.say(cmd)
+            if not ctx.wait_start(n0, 10.0):
+                why = w.reply(t0)
+                return _finish(ctx, st, title, "dừng: chọn Tự đánh nhưng không vào trận%s" % (
+                    (" — server: " + why[:140]) if why else ""))
+            m = None
+            fight_t0 = time.time()
+            # server tự đánh: hết trận mà 5 giây sau có trận mới = thắng tầng đó; có hộp thoại = thua / xong 40
+            while client.alive:
+                if not ctx.wait_end():
+                    return _finish(ctx, st, title, "quá lâu chưa xong tầng %d" % cur)
+                end_t = time.time()
+                seen = ctx.fighter.battles
+                res = ctx.fighter.result
+                nxt_menu = None
+                while time.time() - end_t < 12 and client.alive:
+                    if ctx.battle or ctx.fighter.battles > seen:
+                        break
+                    s = w.find(end_t - 0.5, is_menu)
+                    if s is not None:
+                        nxt_menu = parse_tt(s)
+                        if nxt_menu is not None:
+                            break
+                    time.sleep(0.1)
+                secs = int(time.time() - fight_t0)
+                if nxt_menu is not None and nxt_menu["lost"] is not None:
+                    _lost(ctx, st, cur)
+                    log("💀 THUA tầng %d (%d lượt, %ds) — thua %d/%s, đánh lại ngay" % (
+                        cur, ctx.d.turns, secs, st["losses"], st["max_losses"] or "∞"))
+                    m = nxt_menu
+                    break
+                if nxt_menu is not None and nxt_menu["all"]:
+                    _won(ctx, st, cur, secs)
+                    log("✅ QUA tầng %d (%d lượt, %ds)" % (cur, ctx.d.turns, secs))
+                    m = nxt_menu
+                    break
+                if ctx.battle or ctx.fighter.battles > seen:
+                    _won(ctx, st, cur, secs)
+                    log("✅ QUA tầng %d (%d lượt, %ds)" % (cur, ctx.d.turns, secs))
+                    cur = min(cur + 1, TT_TOTAL)
+                    st["current"] = st["floor"] = cur
+                    st["state"] = "Đang tự đánh tầng %d/40" % cur
+                    ctx.d.turns = 0
+                    fight_t0 = time.time()
+                    if should_stop():
+                        log("⏹ Dừng: đánh nốt trận đang dở — server vẫn tự mở tầng kế, bấm Đóng / Về thành trong game")
+                        ctx.wait_end()
+                        break
+                    continue
+                if nxt_menu is not None:                     # hộp thoại thường (tầng tiếp x/40): bắt đầu lại từ đó
+                    m = nxt_menu
+                    break
+                # không có trận kế, không có hộp thoại: thua mà server im / sự kiện đóng -> mở lại hộp thoại
+                if res == "lost":
+                    _lost(ctx, st, cur)
+                    log("💀 THUA tầng %d (%ds) — thua %d/%s" % (cur, secs, st["losses"], st["max_losses"] or "∞"))
+                else:
+                    log("⏸ Server ngừng tự đánh ở tầng %d — mở lại hộp thoại" % cur)
+                break
+            if not client.alive:
+                return _finish(ctx, st, title, "mất kết nối")
         return _finish(ctx, st, title, "dừng theo yêu cầu")
     except Exception as e:
         log("Lỗi: %s" % e)

@@ -1,6 +1,6 @@
 """Cầu nối app cho Boss / Ải truyền thuyết TS Legend (realm/legend_boss.py), dùng chung kết nối TS Legend của tab.
 
-    boss_start(tab, user, pw, opts) -> {"ok"}  opts: {mode: "boss"|"legend"|"tower"|"world"|"bcdb"|"loidai"|"tamgioi", max_losses: n (0 = không giới hạn),
+    boss_start(tab, user, pw, opts) -> {"ok"}  opts: {mode: "boss"|"legend"|"tower"|"world"|"bcdb"|"loidai"|"tamgioi"|"thiengioi", max_losses: n (0 = không giới hạn),
                                                      smart: bool (AUTO thông minh, mặc định bật)}
     boss_stop(tab)                  -> {"ok"}
     boss_status(tab, since)         -> {"running", "next", "lines", "boss": {mode, title, state, fights, wins, losses,
@@ -45,6 +45,7 @@ EVENTS = {
     "bcdb": ("📅", "Bách Chiến Đặc Biệt", "run_bachchien", [0x0202], "chat"),
     "loidai": ("🥊", "Lôi Đài 40 tầng", "run_loidai", [0x2002, 0x1401, 0x0202], "bấm NPC và chat"),
     "tamgioi": ("⛩", "Vượt Tam Giới", "run_tamgioi", [0x0202], "chat"),
+    "thiengioi": ("🌌", "Đường Thiên Giới 40 ải", "run_thiengioi", [0x2002, 0x1401, 0x0202], "bấm NPC và chat"),
 }
 
 
@@ -87,6 +88,8 @@ def boss_start(tab, user, pw, opts_json="{}"):
     except ValueError:
         max_losses = 3
     smart = o.get("smart", True) is not False
+    if mode == "thiengioi":                     # chạy liên tục: thua thì đánh lại ngay tới khi qua 40 / sự kiện đóng 23:00
+        max_losses = 0
     r = _Run()
     r.running = True
     r.st = {"mode": mode, "title": ({"tower": "Tháp Luân Hồi", "world": "Boss thế giới"}.get(mode)

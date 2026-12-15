@@ -23,7 +23,8 @@ _LOCK = threading.Lock()
 _STATE = {"refreshing": False, "error": ""}
 
 # Tên sự kiện trên wiki -> chế độ bot (bấm vào là chọn chế độ đó ở tab 👹 Boss)
-_MODES = (("40 NPC", "loidai"), ("Boss TG", "world"), ("Tam Giới", "tamgioi"), ("Luân Hồi", "tower"))
+_MODES = (("40 NPC", "loidai"), ("Boss TG", "world"), ("Tam Giới", "tamgioi"), ("Luân Hồi", "tower"),
+          ("Thiên Giới", "thiengioi"))
 
 # Có trong bảng Hoạt động của game (ảnh chụp 15/12 14:53) mà wiki chưa ghi: thêm vào nếu wiki không có tên chứa khoá.
 # (khoá, tên, mask, giờ mở, giờ đóng, ghi chú) — "" = cả ngày; 2 khung giờ = 2 dòng.
