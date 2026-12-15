@@ -212,7 +212,7 @@ class AccountPanel extends LinearLayout {
         if (idx == SEC_SOUL) pollSoul();
         if (idx == SEC_PB) pollPb();
         if (idx == SEC_LTK) pollLtk();
-        if (idx == SEC_BOSS) pollBoss();
+        if (idx == SEC_BOSS) { pollBoss(); renderEventCal(); }
         if (idx == SEC_PARTY) pollParty();
         if (idx == SEC_DAILY) pollDaily();
         if (idx == SEC_SPIN) pollSpin();
@@ -556,6 +556,7 @@ class AccountPanel extends LinearLayout {
         buildParty(c, secParty);                       // trước 2K: ô tên / tab bot / thứ tự mời nằm ở 👥 Tổ đội
         buildLtk(c, secLtk);
         buildBoss(c, secBoss);
+        renderEventCal();
         buildDaily(c, secDaily);
         buildSpin(c, secSpin);
         buildRule(c, secRule);
@@ -1994,7 +1995,115 @@ class AccountPanel extends LinearLayout {
         spState.setTextColor(spRunning ? Ui.OK : Ui.DIM);
     }
 
+    // ---------- 📆 Lịch sự kiện theo thứ: ActivityTime_C.dat + ActivityInfo_C.dat (offline_core.pak data/data-vi/Data) ----------
+    // mask bit0 = Thứ 2 … bit6 = Chủ nhật (40 NPC = 0x15 = T2·T4·T6). {mask, giờ mở, giờ đóng, tên, mode bot (null = bot chưa làm)}
+    private static final Object[][] EVENT_CAL = {
+            {0x15, "20:00", "22:00", "🥊 40 NPC (Lôi Đài)", "loidai"},
+            {0x7f, "12:00", "23:00", "🌍 Boss thế giới", "world"},
+            {0x40, "08:00", "23:00", "👸 Giải cứu Nhị Kiều", null},
+            {0x10, "20:00", "22:00", "⚔ PK nhóm (Lôi đài đội)", null},
+            {0x02, "20:00", "22:00", "🤼 Loạn Đấu", null},
+            {0x08, "19:30", "21:30", "🏇 Loạn Thế Tranh Hùng", null},
+            {0x20, "19:45", "21:45", "🏰 Công Thành (Đại Huyện)", null},
+            {0x20, "20:30", "22:30", "🤼 Đấu Trường Vô Giới", null},
+            {0x40, "20:30", "22:30", "🏇 Vô Giới Nhất Kỵ Thảo", null},
+    };
+    private static final String[] WEEKDAY = {"Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật"};
+    private LinearLayout evCalToday, evCalWeek;
+    private TextView evCalHead;
+    private final java.util.Map<String, android.widget.RadioButton> evRadio = new java.util.HashMap<>();
+    private final java.util.Map<String, String> evRadioText = new java.util.HashMap<>();
+
+    private static int hm(String t) { return Integer.parseInt(t.substring(0, 2)) * 60 + Integer.parseInt(t.substring(3)); }
+
+    private static String days(int mask) {
+        String[] s = {"T2", "T3", "T4", "T5", "T6", "T7", "CN"};
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < 7; i++) if ((mask >> i & 1) != 0) b.append(b.length() > 0 ? "·" : "").append(s[i]);
+        return mask == 0x7f ? "mỗi ngày" : b.toString();
+    }
+
+    private void buildEventCal(Context c, LinearLayout sec) {
+        LinearLayout card = Ui.card(c, "📆 Lịch sự kiện theo thứ");
+        evCalHead = Ui.text(c, "", 13, Ui.TEXT);
+        evCalHead.setTypeface(Typeface.DEFAULT_BOLD);
+        card.addView(evCalHead);
+        evCalToday = new LinearLayout(c);
+        evCalToday.setOrientation(LinearLayout.VERTICAL);
+        card.addView(evCalToday);
+        TextView more = Ui.text(c, "▸ Cả tuần", 12, 0xFF8FC1FF);
+        more.setPadding(0, Ui.dp(c, 6), 0, 0);
+        evCalWeek = new LinearLayout(c);
+        evCalWeek.setOrientation(LinearLayout.VERTICAL);
+        evCalWeek.setVisibility(GONE);
+        more.setOnClickListener(v -> {
+            boolean open = evCalWeek.getVisibility() != VISIBLE;
+            evCalWeek.setVisibility(open ? VISIBLE : GONE);
+            more.setText(open ? "▾ Cả tuần" : "▸ Cả tuần");
+        });
+        card.addView(more);
+        card.addView(evCalWeek);
+        card.addView(Ui.text(c, "Giờ theo bảng sự kiện trong dữ liệu game (giờ VN). Server có thể đổi giờ mà không báo.", 11, Ui.DIM));
+        sec.addView(card);
+    }
+
+    /** Vẽ lại lịch: sự kiện hôm nay sáng lên (đang mở / lát nữa / đã hết), radio chế độ bot có hậu tố "hôm nay". */
+    private void renderEventCal() {
+        if (evCalToday == null) return;
+        Context c = getContext();
+        java.util.Calendar now = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
+        int wd = (now.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7;   // Thứ 2 = 0 … CN = 6
+        int min = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE);
+        evCalHead.setText(String.format(Locale.US, "Hôm nay %s %02d/%02d", WEEKDAY[wd],
+                now.get(java.util.Calendar.DAY_OF_MONTH), now.get(java.util.Calendar.MONTH) + 1));
+        evCalToday.removeAllViews();
+        for (Object[] e : EVENT_CAL) {
+            if (((int) e[0] >> wd & 1) == 0) continue;
+            int a = hm((String) e[1]), b = hm((String) e[2]);
+            String st;
+            int col;
+            if (min >= a && min < b) { st = "🟢 ĐANG MỞ tới " + e[2]; col = Ui.OK; }
+            else if (min < a) { st = "🟡 mở lúc " + e[1]; col = Ui.WARN; }
+            else { st = "⚪ đã hết (" + e[1] + "–" + e[2] + ")"; col = Ui.OFF; }
+            String mode = (String) e[4];
+            TextView t = ltkChip(c, e[3] + "  " + st + (mode != null ? "  ▶" : ""), col);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.topMargin = Ui.dp(c, 4);
+            if (mode != null) t.setOnClickListener(v -> {
+                android.widget.RadioButton rb = evRadio.get(mode);
+                if (rb != null && rb.isEnabled()) rb.setChecked(true);
+            });
+            evCalToday.addView(t, lp);
+        }
+        evCalWeek.removeAllViews();
+        for (int d = 0; d < 7; d++) {
+            StringBuilder sb = new StringBuilder();
+            for (Object[] e : EVENT_CAL) {
+                if ((int) e[0] == 0x7f || ((int) e[0] >> d & 1) == 0) continue;
+                sb.append(sb.length() > 0 ? "\n" : "").append("   ").append(e[3]).append("  ").append(e[1]).append("–").append(e[2]);
+            }
+            TextView t = Ui.text(c, (d == wd ? "▶ " : "") + WEEKDAY[d] + (sb.length() > 0 ? "\n" + sb : "  —"), 12,
+                    d == wd ? Ui.OK : Ui.DIM);
+            if (d == wd) t.setTypeface(Typeface.DEFAULT_BOLD);
+            t.setPadding(0, Ui.dp(c, 4), 0, 0);
+            evCalWeek.addView(t);
+        }
+        evCalWeek.addView(Ui.text(c, "Mỗi ngày: 🌍 Boss thế giới 12:00–23:00", 12, Ui.DIM));
+        for (Object[] e : EVENT_CAL) {
+            String mode = (String) e[4];
+            android.widget.RadioButton rb = mode == null ? null : evRadio.get(mode);
+            if (rb == null) continue;
+            String base = evRadioText.get(mode);
+            boolean today = ((int) e[0] >> wd & 1) != 0;
+            boolean open = today && min >= hm((String) e[1]) && min < hm((String) e[2]);
+            rb.setText(base + (open ? "  🟢 đang mở" : today ? "  🟡 hôm nay " + e[1] + "–" + e[2]
+                    : "  (" + days((int) e[0]) + ")"));
+            rb.setAlpha(today ? 1f : 0.55f);
+        }
+    }
+
     private void buildBoss(Context c, LinearLayout sec) {
+        buildEventCal(c, sec);
         LinearLayout card = Ui.card(c, "👹 Boss · 🏯 Ải truyền thuyết · 🗼 Tháp Luân Hồi");
         card.addView(Ui.text(c, "Mở bảng như trong game, đánh lần lượt từng Boss (6 con) hoặc từng Ải (5 ải) còn lượt hôm nay. "
                 + "Thắng thì xong mã đó, thua không mất lượt nên vòng sau đánh lại. Thua đủ số lần cài bên dưới thì dừng. "
@@ -2011,6 +2120,10 @@ class AccountPanel extends LinearLayout {
         bossModeBc.setTextColor(0xFFFFC857);
         bossModeLd.setTextColor(0xFFFF8A3D);
         bossModeTg.setTextColor(0xFFB98CFF);
+        evRadio.put("loidai", bossModeLd);
+        evRadio.put("world", bossModeWorld);
+        evRadioText.put("loidai", bossModeLd.getText().toString());
+        evRadioText.put("world", bossModeWorld.getText().toString());
         String bm = prefs.getString("boss_mode", "boss");
         ("legend".equals(bm) ? bossModeLegend : "tower".equals(bm) ? bossModeTower : "world".equals(bm) ? bossModeWorld
                 : "bcdb".equals(bm) ? bossModeBc : "loidai".equals(bm) ? bossModeLd : "tamgioi".equals(bm) ? bossModeTg
