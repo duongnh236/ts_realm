@@ -372,11 +372,13 @@ def set_rules(tab, rules, client=None):
                     pass
             if m in MODES and ids:
                 sel[m] = ids
-        try:
-            hp = max(5, min(95, int(v.get("hp") or 60)))
-        except (TypeError, ValueError):
-            hp = 60
-        clean[str(k)] = {"mode": mode, "skills": sks, "sel": sel, "hp": hp}
+        def pct(key, d, lo, hi):
+            try:
+                return max(lo, min(hi, int(v.get(key) or d)))
+            except (TypeError, ValueError):
+                return d
+        clean[str(k)] = {"mode": mode, "skills": sks, "sel": sel, "hp": pct("hp", 60, 5, 95),
+                         "regen": pct("regen", 90, 5, 100), "mp": pct("mp", 40, 5, 95)}
     with _LOCK:
         _RULES[str(tab)] = clean
     if client is not None:

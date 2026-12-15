@@ -2994,6 +2994,7 @@ class AccountPanel extends LinearLayout {
             for (JSONObject s : all) fl.addView(skillChip(c, s, null, false, false,
                     v -> toast("Chọn rule 💥 / 🌀 / 💚 / 🎯 để tự chọn skill")));
             box.addView(fl);
+            box.addView(hpRow(c, rule));
             return box;
         }
         // Sức Mạnh / Hiệu Ứng / Hỗ Trợ: ô skill của rule (đúng nhóm) + skill đánh dùng khi rảnh
@@ -3263,18 +3264,28 @@ class AccountPanel extends LinearLayout {
         renderRule();
     }
 
-    /** Ngưỡng máu để hồi (rule Hỗ Trợ / Skill chọn). */
+    /** Ngưỡng hồi máu / buff hồi theo lượt / hồi mana (rule Tự động / Hỗ Trợ / Skill chọn). */
     private View hpRow(Context c, JSONObject rule) {
+        LinearLayout box = new LinearLayout(c);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(pctRow(c, rule, "hp", "❤ Hồi máu khi có người dưới (%)", 60, 5, 95));
+        box.addView(pctRow(c, rule, "regen", "🌧 Buff hồi máu theo lượt (Cam Lâm, Thanh Lưu…) khi dưới (%)", 90, 5, 100));
+        box.addView(pctRow(c, rule, "mp", "💧 Hồi mana (SP) khi có người dưới (%)", 40, 5, 95));
+        box.addView(Ui.text(c, "100% ở dòng 🌧 = luôn giữ buff hồi theo lượt trên cả đội.", 11, Ui.DIM));
+        return box;
+    }
+
+    private View pctRow(Context c, JSONObject rule, String key, String label, int def, int lo, int hi) {
         LinearLayout r = Ui.row(c);
         r.setGravity(android.view.Gravity.CENTER_VERTICAL);
         r.setPadding(0, Ui.dp(c, 8), 0, 0);
-        r.addView(Ui.text(c, "❤ Hồi máu khi có người dưới (%)", 13, Ui.TEXT), new LinearLayout.LayoutParams(0, -2, 1f));
-        EditText e = Ui.number(c, "60", String.valueOf(rule.optInt("hp", 60)));
+        r.addView(Ui.text(c, label, 13, Ui.TEXT), new LinearLayout.LayoutParams(0, -2, 1f));
+        EditText e = Ui.number(c, String.valueOf(def), String.valueOf(rule.optInt(key, def)));
         r.addView(e, new LinearLayout.LayoutParams(Ui.dp(c, 64), -2));
         onEdit(e, v -> {
             try {
-                int x = Math.max(5, Math.min(95, Integer.parseInt(v)));
-                rule.put("hp", x);
+                int x = Math.max(lo, Math.min(hi, Integer.parseInt(v)));
+                rule.put(key, x);
                 pushRules();
             } catch (Exception ignored) {}
         });
