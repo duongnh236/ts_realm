@@ -140,12 +140,12 @@ class AccountPanel extends LinearLayout {
 
     // ---------- giao diện ----------
     /** Các mục (tab con) của một tài khoản: chỉ hiện một mục, khỏi phải kéo dài. */
-    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👻 Hồn", "👤 Tài khoản", "🏰 Phó bản", "🗼 2K", "👹 Boss · Ải", "⚔ Đội hình & Rule", "🎒 Tủ đồ", "👥 Tổ đội", "📋 Daily", "🎡 Vòng quay"};
+    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👻 Hồn", "👤 Tài khoản", "🏰 Phó bản", "🗼 2K", "🎪 Hoạt động · Event", "⚔ Đội hình & Rule", "🎒 Tủ đồ", "👥 Tổ đội", "📋 Daily", "🎡 Vòng quay"};
     private static final int SEC_RUN = 0, SEC_2K = 1, SEC_LO = 2, SEC_FIGHT = 3, SEC_CB = 4, SEC_STAGE = 5, SEC_LOHK = 6,
             SEC_SOUL = 7, SEC_ACC = 8, SEC_PB = 9, SEC_LTK = 10, SEC_BOSS = 11, SEC_RULE = 12, SEC_INV = 13, SEC_PARTY = 14, SEC_DAILY = 15, SEC_SPIN = 16;
 
     /** Mục chỉ có ở TS Legend (Lật ô, Hồn, Phó bản, 2K, Boss · Ải). */
-    private static boolean legendOnly(int idx) { return idx == SEC_LOHK || idx == SEC_SOUL || idx == SEC_PB || idx == SEC_LTK || idx == SEC_BOSS || idx == SEC_RULE || idx == SEC_INV || idx == SEC_PARTY || idx == SEC_DAILY || idx == SEC_SPIN; }
+    private static boolean legendOnly(int idx) { return idx == SEC_LOHK || idx == SEC_SOUL || idx == SEC_LTK || idx == SEC_BOSS || idx == SEC_RULE || idx == SEC_INV || idx == SEC_PARTY || idx == SEC_DAILY || idx == SEC_SPIN; }
     private final LinearLayout[] secViews = new LinearLayout[SECTIONS.length];
     private final TextView[] secChips = new TextView[SECTIONS.length];
     private int curSec = -1;
@@ -198,6 +198,7 @@ class AccountPanel extends LinearLayout {
 
     void showSection(int idx) {
         if (idx < 0 || idx >= SECTIONS.length) idx = SEC_RUN;   // mục đã bỏ còn lưu trong prefs
+        if (idx == SEC_PB) idx = SEC_DAILY;                      // 🏰 Phó bản đã gộp vào 📋 Daily
         if (legend) { if (!legendOnly(idx)) idx = SEC_LOHK; }   // TS Legend: chỉ có Lật ô + Hồn + Phó bản
         else if (legendOnly(idx)) idx = SEC_RUN;                 // TS Realm: không có 2 mục này
         if (idx == curSec) return;
@@ -713,10 +714,10 @@ class AccountPanel extends LinearLayout {
         String pw = lkPass.getText().toString();
         if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
         if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
-        if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
+        if (pbRunning) { toast("Đang chạy phó bản — dừng phó bản (📋 Daily) trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         if (partyRunning) { toast("Tab này đang ở 👥 Tổ đội — dừng bên đó trước"); return; }
-        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 👹 Boss · Ải trước"); return; }
+        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 🎪 Hoạt động trước"); return; }
         prefs.edit().putBoolean("lk_auto", lkAuto.isChecked()).putString("lk_auto_gold", lkAutoGold.getText().toString())
                 .putString("lk_target", lkTarget.getText().toString())
                 .putString("lk_gold", lkGold.getText().toString()).putString("lk_xu", lkXu.getText().toString())
@@ -754,7 +755,7 @@ class AccountPanel extends LinearLayout {
         int p = Ui.dp(c, 10);
         lgGate.setPadding(p, p, p, p);
         LinearLayout card = Ui.card(c, "🔐 Đăng nhập TS Legend");
-        card.addView(Ui.text(c, "Đăng nhập xong mới vào được 🎰 Lật ô, 👻 Hồn và 🏰 Phó bản. App kết nối thẳng tới server TS Legend "
+        card.addView(Ui.text(c, "Đăng nhập xong mới vào được 🎰 Lật ô, 👻 Hồn và 📋 Daily. App kết nối thẳng tới server TS Legend "
                 + "(đừng mở game cùng tài khoản trong lúc dùng).", 12, Ui.DIM));
         lkUser = Ui.field(c, "Tài khoản TS Legend", false);
         lkPass = Ui.field(c, "Mật khẩu", true);
@@ -1101,7 +1102,7 @@ class AccountPanel extends LinearLayout {
         if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         if (partyRunning) { toast("Tab này đang ở 👥 Tổ đội — dừng bên đó trước"); return; }
-        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 👹 Boss · Ải trước"); return; }
+        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 🎪 Hoạt động trước"); return; }
         if (!pbSolo.isChecked() && !pbTeam.isChecked()) { toast("Chọn PB đơn hoặc PB đội"); return; }
         prefs.edit().putBoolean("pb_solo", pbSolo.isChecked()).putBoolean("pb_team", pbTeam.isChecked())
                 .putBoolean("pb_sweep", pbSweep.isChecked()).putBoolean("pb_buy", pbBuy.isChecked())
@@ -1312,7 +1313,7 @@ class AccountPanel extends LinearLayout {
         LinearLayout card = Ui.card(c, "👥 Tổ đội · TS Legend — lập đội ở nhà Cửu Sỏi");
         card.addView(Ui.text(c, "Chỉ lập tổ đội: đội trưởng (tab này) tới điểm tập trung, mời tab bot + người ngoài theo tên tới khi đủ. "
                 + "Đủ đội thì xong — giữ nguyên tổ đội, rồi chạy phó bản / sự kiện ở mục của nó (📅 PB tuần đặc biệt, ⛩ Tam Giới… "
-                + "ở 👹 Boss · Ải). Tab bot trong đội tự nhận lời mời, ở lại trong đội và tự đánh khi vào trận tới khi bấm Dừng. "
+                + "ở 🎪 Hoạt động). Tab bot trong đội tự nhận lời mời, ở lại trong đội và tự đánh khi vào trận tới khi bấm Dừng. "
                 + "2K vẫn tự mời trong tháp (dùng chung tên + tab bot ở đây).", 12, Ui.DIM));
         card.addView(label(c, "📍 Điểm tập trung"));
         android.widget.RadioGroup pg = new android.widget.RadioGroup(c);
@@ -1394,7 +1395,7 @@ class AccountPanel extends LinearLayout {
         if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         if (partyRunning) { toast("Tab này đang ở 👥 Tổ đội — dừng bên đó trước"); return; }
-        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 👹 Boss · Ải trước"); return; }
+        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 🎪 Hoạt động trước"); return; }
         SharedPreferences.Editor ed = prefs.edit();
         for (int i = 0; i < ltkNames.length; i++) ed.putString("ltk_name" + i, ltkNames[i].getText().toString().trim());
         ed.putBoolean("ltk_bots", ltkBots.isChecked()).putBoolean("ltk_bots_first", ltkBotsFirst.isChecked())
@@ -1566,8 +1567,11 @@ class AccountPanel extends LinearLayout {
     private void buildDaily(Context c, LinearLayout sec) {
         LinearLayout card = Ui.card(c, "📋 Daily");
         card.addView(Ui.text(c, "Bấm ▶ là bot làm lần lượt từ trên xuống: Phó bản đơn → Phó bản đội → Ải truyền thuyết → Boss → "
-                + "Boss thế giới → Boss đặc biệt (1 trận) → Vận tiêu (nhận chuyến xong + phái tiếp) (dùng cài đặt bên 🏰 Phó bản và 👹 Boss · Ải), xong hết thì báo DONE và nhận quà nhiệm vụ "
+                + "Boss thế giới → Boss đặc biệt (1 trận) → Vận tiêu (nhận chuyến xong + phái tiếp), xong hết thì báo DONE và nhận quà nhiệm vụ "
                 + "hằng ngày. Việc nào xong thì có dấu ✓; chạm vào từng dòng để xổ ra xem chi tiết.", 12, Ui.DIM));
+        card.addView(Ui.text(c, "🏰 Phó bản đơn + đội: quét trước (chưa quét được thì vào đánh), hết lượt thì mua thêm lượt tới khi "
+                + "hết lượt mua (mua tối đa), thiếu vàng thì dừng. Boss / Ải / Boss TG dùng AUTO thông minh, số lần thua và "
+                + "cài Boss TG bên 🎪 Hoạt động.", 12, 0xFF8FC1FF));
         dailyState = Ui.text(c, "Chưa chạy", 14, Ui.DIM);
         dailyState.setTypeface(Typeface.DEFAULT_BOLD);
         dailyState.setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 6));
@@ -1638,10 +1642,10 @@ class AccountPanel extends LinearLayout {
         if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
         if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
         if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
-        if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
+        if (pbRunning) { toast("Đang chạy phó bản — dừng phó bản (📋 Daily) trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         if (partyRunning) { toast("Tab này đang ở 👥 Tổ đội — dừng bên đó trước"); return; }
-        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 👹 Boss · Ải trước"); return; }
+        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 🎪 Hoạt động trước"); return; }
         JSONObject o = new JSONObject();
         try {
             JSONArray st = new JSONArray();
@@ -1649,9 +1653,7 @@ class AccountPanel extends LinearLayout {
             if (st.length() == 0) { toast("Chọn ít nhất 1 việc"); return; }
             prefs.edit().putBoolean("daily_claim", dailyAutoClaim.isChecked()).apply();
             o.put("steps", st).put("claim", dailyAutoClaim.isChecked())
-                    .put("pb_mode", prefs.getBoolean("pb_sweep", true) ? "sweep" : "fight")
-                    .put("pb_buy", prefs.getBoolean("pb_buy", false)).put("max_gold", prefs.getString("pb_gold", ""))
-                    .put("max_buys", prefs.getString("pb_max_buys", ""))
+                    .put("pb_mode", "sweep").put("pb_buy", true).put("max_gold", "").put("max_buys", "")
                     .put("smart", prefs.getBoolean("boss_smart", true)).put("max_losses", prefs.getString("boss_max_loss", "3"))
                     .put("pet", prefs.getInt("wb_pet", 0)).put("wb_rules", wbRules())
                     .put("wb_goal", prefs.getString("lg_wb_goal", "100000"));
@@ -2150,14 +2152,16 @@ class AccountPanel extends LinearLayout {
 
     private void buildBoss(Context c, LinearLayout sec) {
         buildEventCal(c, sec);
-        LinearLayout card = Ui.card(c, "👹 Boss · 🏯 Ải truyền thuyết · 🗼 Tháp Luân Hồi");
-        card.addView(Ui.text(c, "Mở bảng như trong game, đánh lần lượt từng Boss (6 con) hoặc từng Ải (5 ải) còn lượt hôm nay. "
-                + "Thắng thì xong mã đó, thua không mất lượt nên vòng sau đánh lại. Thua đủ số lần cài bên dưới thì dừng. "
-                + "Dùng chung kết nối với Lật ô / Hồn / Phó bản / 2K (chạy cái này thì các mục đó phải dừng).", 12, Ui.DIM));
+        LinearLayout card = Ui.card(c, "🎪 Hoạt động · Event");
+        card.addView(Ui.text(c, "Tháp Luân Hồi, Boss thế giới và các event (PB tuần đặc biệt, 40 NPC, Tam Giới). Boss + Ải truyền thuyết "
+                + "nằm bên 📋 Daily. Thua đủ số lần cài bên dưới thì dừng. "
+                + "Dùng chung kết nối với Lật ô / Hồn / Daily / 2K (chạy cái này thì các mục đó phải dừng).", 12, Ui.DIM));
         card.addView(label(c, "Chế độ"));
         android.widget.RadioGroup mg = new android.widget.RadioGroup(c);
         bossModeBoss = radio(c, mg, "👹 Đánh Boss (Boss 1 → 6)");
         bossModeLegend = radio(c, mg, "🏯 Ải truyền thuyết (Ải 1 → 5)");
+        bossModeBoss.setVisibility(GONE);                // Boss + Ải truyền thuyết chạy ở 📋 Daily
+        bossModeLegend.setVisibility(GONE);
         bossModeTower = radio(c, mg, "🗼 Tháp Luân Hồi (leo tầng tiếp theo → 100)");
         bossModeWorld = radio(c, mg, "🌍 Boss thế giới (1 tướng + skill riêng)");
         bossModeBc = radio(c, mg, "📅 PB tuần đặc biệt — Bách Chiến Đặc Biệt 40 ải (1 tuần 1 lần)");
@@ -2173,9 +2177,9 @@ class AccountPanel extends LinearLayout {
         evRadio.put("tamgioi", bossModeTg);
         evRadioText.put("tamgioi", bossModeTg.getText().toString());
         String bm = prefs.getString("boss_mode", "boss");
-        ("legend".equals(bm) ? bossModeLegend : "tower".equals(bm) ? bossModeTower : "world".equals(bm) ? bossModeWorld
+        ("tower".equals(bm) ? bossModeTower : "world".equals(bm) ? bossModeWorld
                 : "bcdb".equals(bm) ? bossModeBc : "loidai".equals(bm) ? bossModeLd : "tamgioi".equals(bm) ? bossModeTg
-                : bossModeBoss).setChecked(true);
+                : bossModeLd).setChecked(true);
         card.addView(mg);
         TextView evNote = Ui.text(c, "📅 ⛩ đi theo tổ đội: lập đội trước ở mục 👥 Tổ đội (nhà Cửu Sỏi), rồi bấm Bắt đầu ở tab "
                 + "đội trưởng — tab bot trong đội tự đánh. Xong 1 ải / cửa là đi tiếp ngay, không đứng chờ.", 12, 0xFF8FC1FF);
@@ -2320,12 +2324,12 @@ class AccountPanel extends LinearLayout {
         if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
         if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
         if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
-        if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
+        if (pbRunning) { toast("Đang chạy phó bản — dừng phó bản (📋 Daily) trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         if (partyRunning) { toast("Tab này đang ở 👥 Tổ đội — dừng bên đó trước"); return; }
-        String mode = bossModeLegend.isChecked() ? "legend" : bossModeTower.isChecked() ? "tower"
+        String mode = bossModeTower.isChecked() ? "tower"
                 : bossModeWorld.isChecked() ? "world" : bossModeBc.isChecked() ? "bcdb" : bossModeLd.isChecked() ? "loidai"
-                : bossModeTg.isChecked() ? "tamgioi" : "boss";
+                : bossModeTg.isChecked() ? "tamgioi" : "loidai";
         int el = 0;
         for (int i = 0; i < towerEl.length; i++) if (towerEl[i].isChecked()) el = i;
         prefs.edit().putString("boss_mode", mode).putBoolean("boss_smart", bossSmart.isChecked())
@@ -2602,7 +2606,7 @@ class AccountPanel extends LinearLayout {
 
     private void buildRule(Context c, LinearLayout sec) {
         LinearLayout card = Ui.card(c, "⚔ Đội hình & Rule · AUTO thông minh");
-        lgSmart = Ui.check(c, "🧠 AUTO thông minh — 1 công tắc cho mọi chức năng (Phó bản, 2K, Boss · Ải · Tháp, Boss TG…)"
+        lgSmart = Ui.check(c, "🧠 AUTO thông minh — 1 công tắc cho mọi chức năng (Phó bản, 2K, Tháp, Boss TG, event…)"
                 + ("VPN".equals(tab) ? " và cả lúc fen tự đánh tay trong game (bot đợi ~1 giây, fen bấm trước thì bot nhường)" : "")
                 + ". Tắt = đánh thường.", smartOn());
         lgSmart.setTypeface(Typeface.DEFAULT_BOLD);
@@ -2614,7 +2618,7 @@ class AccountPanel extends LinearLayout {
         card.addView(lgSmart);
         card.addView(Ui.text(c, "Bấm ⚔ / 💤 trên võ tướng để cho ra trận / nghỉ (tối đa 4) — gửi lên game ngay, cả lúc bot đang "
                 + "chạy: ngoài trận đổi liền, trong trận gọi thêm ngay còn cho nghỉ thì đợi hết trận. Rule + skill chọn cho "
-                + "nhân vật và từng võ tướng cũng ăn ngay ở 2K, Boss · Ải, Phó bản khi bật AUTO thông minh.", 12, Ui.DIM));
+                + "nhân vật và từng võ tướng cũng ăn ngay ở 2K, Hoạt động, Daily khi bật AUTO thông minh.", 12, Ui.DIM));
         LinearLayout r = Ui.row(c);
         r.setPadding(0, Ui.dp(c, 8), 0, 0);
         ruleLoad = Ui.button(c, "⟳  Tải đội hình", Ui.ACCENT);
@@ -3350,8 +3354,8 @@ class AccountPanel extends LinearLayout {
         if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
         if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
         if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
-        if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
-        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 👹 Boss · Ải trước"); return; }
+        if (pbRunning) { toast("Đang chạy phó bản — dừng phó bản (📋 Daily) trước"); return; }
+        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 🎪 Hoạt động trước"); return; }
         if (partyRunning) { toast("Đang lập tổ đội — dừng bên 👥 Tổ đội trước"); return; }
         SharedPreferences.Editor ed = prefs.edit();
         for (int i = 0; i < ltkNames.length; i++) ed.putString("ltk_name" + i, ltkNames[i].getText().toString().trim());
@@ -4111,10 +4115,10 @@ class AccountPanel extends LinearLayout {
         String pw = lkPass.getText().toString();
         if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
         if (lkRunning) { toast("Đang lật ô bằng tài khoản này — dừng Lật ô trước"); return; }
-        if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
+        if (pbRunning) { toast("Đang chạy phó bản — dừng phó bản (📋 Daily) trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         if (partyRunning) { toast("Tab này đang ở 👥 Tổ đội — dừng bên đó trước"); return; }
-        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 👹 Boss · Ải trước"); return; }
+        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 🎪 Hoạt động trước"); return; }
         hnLoading = true;
         hnLoaded = false;
         refreshSoul();
@@ -4127,10 +4131,10 @@ class AccountPanel extends LinearLayout {
         for (CheckBox q : hnQ) any |= q.isChecked();
         if (!any) { toast("Chọn ít nhất 1 phẩm chất"); return; }
         if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
-        if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
+        if (pbRunning) { toast("Đang chạy phó bản — dừng phó bản (📋 Daily) trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         if (partyRunning) { toast("Tab này đang ở 👥 Tổ đội — dừng bên đó trước"); return; }
-        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 👹 Boss · Ải trước"); return; }
+        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 🎪 Hoạt động trước"); return; }
         saveSoulOpts();
         hnRunning = true;
         hnRounds = -1;
@@ -4262,10 +4266,10 @@ class AccountPanel extends LinearLayout {
 
     private void onSoulDraw(int n) {
         if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
-        if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
+        if (pbRunning) { toast("Đang chạy phó bản — dừng phó bản (📋 Daily) trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         if (partyRunning) { toast("Tab này đang ở 👥 Tổ đội — dừng bên đó trước"); return; }
-        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 👹 Boss · Ải trước"); return; }
+        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 🎪 Hoạt động trước"); return; }
         if (hnRunning) { toast("Đang ghép / rút — dừng trước"); return; }
         if (!hnAlive) { toast("Chưa kết nối — bấm ⟳ Tải lại túi hồn trước"); return; }
         prefs.edit().putString("hn_times", hnTimes.getText().toString()).apply();
@@ -4282,10 +4286,10 @@ class AccountPanel extends LinearLayout {
 
     private void onSoulAuto() {
         if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
-        if (pbRunning) { toast("Đang chạy phó bản — dừng bên 🏰 Phó bản trước"); return; }
+        if (pbRunning) { toast("Đang chạy phó bản — dừng phó bản (📋 Daily) trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         if (partyRunning) { toast("Tab này đang ở 👥 Tổ đội — dừng bên đó trước"); return; }
-        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 👹 Boss · Ải trước"); return; }
+        if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 🎪 Hoạt động trước"); return; }
         if (hnRunning) { toast("Đang ghép / rút — dừng trước"); return; }
         if (!hnAlive) { toast("Chưa kết nối — bấm ⟳ Tải lại túi hồn trước"); return; }
         prefs.edit().putBoolean("hn_auto_gold", hnAutoGold.isChecked())

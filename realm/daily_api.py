@@ -195,8 +195,10 @@ def _do_step(r, key, user, pw, o):
         r.add("%s %s — %s" % ("✅" if ok else "❌", step["title"], why))
         return
     if key in ("pb_solo", "pb_team"):
+        # mặc định cố định (tab 🏰 Phó bản đã gộp vào Daily): quét trước, chưa quét được thì đánh; hết lượt thì mua
+        # tới khi server báo đã mua tối đa; thiếu vàng thì legend_pb dừng cả lượt chạy.
         opts = {"kind": "solo" if key == "pb_solo" else "team", "mode": o.get("pb_mode", "sweep"),
-                "buy": bool(o.get("pb_buy", False)), "smart": smart,
+                "buy": bool(o.get("pb_buy", True)), "smart": smart,
                 "max_gold": o.get("max_gold", ""), "max_buys": o.get("max_buys", "")}
         res = json.loads(pb_api.pb_start(r.tab, user, pw, json.dumps(opts)))
         sub, is_boss = pb_api, False

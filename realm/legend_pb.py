@@ -233,7 +233,7 @@ class Dungeon:
 
     def buy(self, did, max_price=None, timeout=8):
         """Mua 1 lượt. -> {ok, price, reason, maxed, error}."""
-        res = {"ok": False, "price": 0, "maxed": False, "error": ""}
+        res = {"ok": False, "price": 0, "maxed": False, "nogold": False, "error": ""}
         with self.c.cv:
             self.c.events = [e for e in self.c.events if e[0] not in ("us1", "us2")]
         self.ev.clear()
@@ -245,6 +245,7 @@ class Dungeon:
             return res
         if q["kind"] == 0:
             res["maxed"] = q.get("reason") == 11
+            res["nogold"] = q.get("reason") == 5
             res["error"] = "đã mua tối đa lượt hôm nay" if res["maxed"] else \
                 "server từ chối: " + L.SELL_FAIL.get(q.get("reason"), "mã lỗi %s" % q.get("reason"))
             return res
@@ -255,10 +256,16 @@ class Dungeon:
         if max_price is not None and res["price"] > max_price:
             res["error"] = "giá %d vàng vượt ngân sách còn lại %d" % (res["price"], max_price)
             return res
+        gold = getattr(self.c, "gold", None)
+        if q["kind"] != 254 and isinstance(gold, int) and res["price"] > gold:
+            res["nogold"] = True
+            res["error"] = "thiếu vàng: giá %d, còn %d" % (res["price"], gold)
+            return res
         self.c.send(0x54, 0x02, bytes([2]) + args)
         r = self.c._take("us2", timeout)
         reset = self._take("2f04", 2)
         if r is None or r["kind"] != 1 or (reset is not None and reset["code"] != 0):
+            res["nogold"] = bool(r) and r.get("reason") == 5
             res["error"] = "mua lượt thất bại (%s)" % (L.SELL_FAIL.get(r.get("reason"), r.get("reason")) if r else "không trả lời")
             return res
         res["ok"] = True
@@ -385,6 +392,8 @@ def run(client, ids=None, mode="sweep", buy=True, max_gold=None, max_buys=None, 
                     log("  ⏹ %s: %s" % (dname(did), b["error"]))
                     if left is not None and b["price"] and b["price"] > left:
                         return _done(st, log, "hết ngân sách vàng")
+                    if b.get("nogold"):
+                        return _done(st, log, "thiếu vàng — dừng")
                     break
                 buys += 1
                 row["bought"] += 1
