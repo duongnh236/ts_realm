@@ -98,8 +98,13 @@ class VpnClient(SoulClient):
 
     game_triple = None
 
+    # Hồn mới do bot ghép ra: game cũng không thêm vào túi (pcap 15/12 14:29: Quan Vũ Tím có trên server nhưng
+    # không thấy trong rương game tới khi đăng nhập lại) -> chèn thêm S:120-008 [1 hồn][nguồn 1 = như lúc đăng nhập].
+    last_new_rec = None
+
     def compound(self, triple, timeout=8):
         self.bot_compounding = True
+        self.last_new_rec = None
         try:
             new, err = super().compound(triple, timeout)
         finally:
@@ -107,11 +112,19 @@ class VpnClient(SoulClient):
         if new is not None:
             sns = [s["sn"] for s in triple]
             _to_game(LL.frame(0x78, 0x09, struct.pack("<H%dqB" % len(sns), len(sns), *sns, 0)))
+            rec = self.last_new_rec
+            if rec is not None:
+                _to_game(LL.frame(0x78, 0x08, struct.pack("<H", 1) + rec + b"\x01"))
         return new, err
 
     def on_packet(self, pkt):
+        bot = getattr(self, "bot_compounding", False)
+        if bot and len(pkt) >= 9 and pkt[6] == 0x78 and pkt[7] == 0x02:   # giữ trước khi compound() thấy kết quả
+            from .legend_soul import SOUL_REC
+            if len(pkt) >= 9 + SOUL_REC:
+                self.last_new_rec = bytes(pkt[9:9 + SOUL_REC])
         super().on_packet(pkt)
-        if len(pkt) < 9 or pkt[6] != 0x78 or getattr(self, "bot_compounding", False):
+        if len(pkt) < 9 or pkt[6] != 0x78 or bot:
             return
         if pkt[7] == 0xFF:
             self.game_triple = None
