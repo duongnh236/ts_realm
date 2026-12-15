@@ -33,7 +33,7 @@ STEPS = [
     ("boss", "👹 Boss"),
     ("world", "🌍 Boss thế giới"),
     ("bossdb", "💀 Boss đặc biệt"),
-    ("gift", "🎁 Tặng quà bạn"),
+    ("escort", "🐎 Vận tiêu (phái khiển)"),
 ]
 TITLES = dict(STEPS)
 
@@ -44,7 +44,7 @@ MISSIONS = [
     (53, "Hợp vật phẩm", 1), (54, "Vận tiêu", 1), (55, "Chiến đấu", 50),
 ]
 # việc bot chưa làm được (chưa có file quay): hiện trong danh sách để người chơi tự làm
-MANUAL = {54: "chưa có gói vận tiêu — tự làm trong game",
+MANUAL = {49: "chưa có gói tặng quà — tự làm trong game", 54: "bot làm ở bước 🐎 Vận tiêu (phái khiển)",
           50: "tự làm trong game", 52: "tự làm trong game", 53: "dùng ⚗ Hợp đồ hoặc tự làm trong game"}
 
 
@@ -106,8 +106,9 @@ def _items_before(key):
             return [{"name": m["label"] % (i - m["base"]), "state": "chưa chạy", "done": False} for i in m["ids"]]
         if key == "world":
             return [{"name": "Đánh Boss thế giới", "state": "chưa chạy", "done": False}]
-        if key == "gift":
-            return [{"name": "Tặng quà 3 bạn", "state": "chưa chạy", "done": False}]
+        if key == "escort":
+            return [{"name": "Nhận thưởng chuyến đã xong", "state": "chưa chạy", "done": False},
+                    {"name": "Phái võ tướng rảnh đi tiếp", "state": "chưa chạy", "done": False}]
         if key == "bossdb":
             return [{"name": "Đánh 1 trận Boss đặc biệt ×10", "state": "chưa chạy", "done": False}]
     except Exception:
@@ -177,12 +178,14 @@ def _do_step(r, key, user, pw, o):
     r.current = key
     r.add("▶ %s" % step["title"])
     smart = o.get("smart", True) is not False
-    if key == "gift":
-        n = _gift(r)
+    if key == "escort":
+        took, sent = _dispatch(r)
         step["state"] = "xong"
-        step["items"] = [{"name": "Tặng quà bạn", "done": True,
-                          "state": "tặng thêm %d lần" % n if n else "hôm nay hết lượt tặng / đã tặng đủ"}]
-        r.add("✅ %s — tặng %d lần" % (step["title"], n))
+        step["items"] = [{"name": "Nhận thưởng chuyến đã xong", "done": True,
+                          "state": "nhận %d chuyến" % took if took else "chưa có chuyến nào xong"},
+                         {"name": "Phái võ tướng rảnh đi tiếp", "done": True,
+                          "state": "phái %d võ tướng" % sent if sent else "không còn chỗ / võ tướng rảnh"}]
+        r.add("✅ %s — nhận %d, phái %d" % (step["title"], took, sent))
         return
     if key == "bossdb":
         ok, why = _boss_special(r, smart)
@@ -375,41 +378,75 @@ def _boss_special(r, smart=True):
         ctx.detach()
 
 
-def _gift(r):
-    """Tặng quà bạn bè (nhiệm vụ ô 3, cần 3 lần). Pcap 15/12 10:23: C:056-001 mở bảng -> S:01f-06 danh sách bạn
-    (n x 14 byte: [ô u8][mã 7 byte][u16][u32 BE, byte cuối 1 = đã tặng hôm nay]) + S:056-006 [số lần còn tặng];
-    C:056-002 [ô bạn] -> S:056-003 + S:056-002 [01 = được]."""
+def _ole_now():
+    return time.time() / 86400.0 + 25569.0          # ngày kiểu OLE (UTC), server gửi giờ dạng này
+
+
+def _dispatch(r):
+    """Vận tiêu = Phái khiển võ tướng (pcap 15/12 10:23 + 10:32): C:056-001 mở bảng -> S:01f-06 danh sách võ tướng
+    (n x 14 byte: [ô u8][mã 7 byte][u16][3 byte][đang đi u8]) + S:056-003 các chuyến đang đi
+    ([n] + n x 21 byte: [chỗ u8][bắt đầu f64][xong f64][u8][ô võ tướng u8][u16]) + S:056-006 [số chỗ];
+    xong giờ thì C:056-005 [chỗ] nhận thưởng ("Nhận 500 bạc", "Phái khiển xong: … nhận EXP"); C:056-002 [ô võ tướng]
+    = phái đi (8 tiếng). Bot không mua tăng tốc (C:054-002 loại 9, tốn 100). -> (nhận, phái)."""
     c = sess.alive(r.tab)
     if c is None:
-        r.add("❌ Tặng quà: chưa kết nối")
-        return 0
-    got, on = _listen(c, {(0x1F, 0x06), (0x56, 0x06), (0x56, 0x02)})
-    sent = 0
+        r.add("❌ Vận tiêu: chưa kết nối")
+        return 0, 0
+    got, on = _listen(c, {(0x1F, 0x06), (0x56, 0x03), (0x56, 0x06), (0x56, 0x02), (0x56, 0x05)})
+    took = sent = 0
     try:
         c.send(0x56, 0x01, b"")
-        left_b = _wait_for(got, 0, (0x56, 0x06), 4.0)
-        lst = next((b for k, b in got if k == (0x1F, 0x06) and len(b) >= 14), b"")
-        left = left_b[0] if left_b else 0
-        friends = [lst[i] for i in range(0, len(lst) - 13, 14) if lst[i + 13] == 0]
-        r.add("🎁 Tặng quà bạn: còn %d lượt, %d bạn chưa tặng hôm nay" % (left, len(friends)))
-        for idx in friends[:left]:
+        slots_b = _wait_for(got, 0, (0x56, 0x06), 4.0)
+        time.sleep(0.3)
+        heroes = next((b for k, b in got if k == (0x1F, 0x06) and len(b) >= 14), b"")
+        trips = next((b for k, b in got if k == (0x56, 0x03)), b"")
+        slots = slots_b[0] if slots_b else 0
+        busy, done = set(), []
+        n = trips[0] if trips else 0
+        for k in range(n):
+            o = 1 + 21 * k
+            if o + 21 > len(trips):
+                break
+            slot = trips[o]
+            end = struct.unpack_from("<d", trips, o + 9)[0]
+            hero = trips[o + 18]
+            if end <= 0:
+                continue
+            busy.add(hero)
+            if end <= _ole_now():
+                done.append(slot)
+            else:
+                r.add("  ⏳ chỗ %d: võ tướng ô %d còn %.0f phút" % (slot, hero, (end - _ole_now()) * 1440))
+        for slot in done:
+            n0 = len(got)
+            c.send(0x56, 0x05, bytes([slot]))
+            b = _wait_for(got, n0, (0x56, 0x05), 4.0)
+            ok = bool(b) and b[0] == 1
+            took += ok
+            r.add("  %s nhận thưởng vận tiêu chỗ %d" % ("✓" if ok else "✗", slot))
+            time.sleep(0.8)
+        free = max(0, slots - (len(busy) - len(done)))
+        idle = [heroes[i] for i in range(0, len(heroes) - 13, 14) if heroes[i + 13] == 0 and heroes[i] not in busy]
+        r.add("🐎 Vận tiêu: %d chỗ, đang đi %d, nhận %d, còn trống %d, %d võ tướng rảnh"
+              % (slots, len(busy) - len(done), took, free, len(idle)))
+        for hero in idle[:free]:
             if r.stop.is_set():
                 break
             n0 = len(got)
-            c.send(0x56, 0x02, bytes([idx]))
+            c.send(0x56, 0x02, bytes([hero]))
             b = _wait_for(got, n0, (0x56, 0x02), 4.0)
             ok = bool(b) and b[0] == 1
             sent += ok
-            r.add("  %s tặng bạn ô %d" % ("✓" if ok else "✗", idx))
+            r.add("  %s phái võ tướng ô %d đi vận tiêu" % ("✓" if ok else "✗", hero))
             time.sleep(1.0)
     except Exception as e:
-        r.add("❌ Tặng quà lỗi: %s" % e)
+        r.add("❌ Vận tiêu lỗi: %s" % e)
     finally:
         try:
             c.listeners.remove(on)
         except ValueError:
             pass
-    return sent
+    return took, sent
 
 
 def daily_claim(tab):
