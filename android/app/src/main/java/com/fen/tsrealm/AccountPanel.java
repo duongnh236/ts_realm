@@ -140,12 +140,12 @@ class AccountPanel extends LinearLayout {
 
     // ---------- giao diện ----------
     /** Các mục (tab con) của một tài khoản: chỉ hiện một mục, khỏi phải kéo dài. */
-    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👻 Hồn", "👤 Tài khoản", "🏰 Phó bản", "🗼 2K", "👹 Boss · Ải", "⚔ Đội hình & Rule", "🎒 Tủ đồ", "👥 Tổ đội", "📋 Daily"};
+    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎰 Lật ô", "👻 Hồn", "👤 Tài khoản", "🏰 Phó bản", "🗼 2K", "👹 Boss · Ải", "⚔ Đội hình & Rule", "🎒 Tủ đồ", "👥 Tổ đội", "📋 Daily", "🎡 Vòng quay"};
     private static final int SEC_RUN = 0, SEC_2K = 1, SEC_LO = 2, SEC_FIGHT = 3, SEC_CB = 4, SEC_STAGE = 5, SEC_LOHK = 6,
-            SEC_SOUL = 7, SEC_ACC = 8, SEC_PB = 9, SEC_LTK = 10, SEC_BOSS = 11, SEC_RULE = 12, SEC_INV = 13, SEC_PARTY = 14, SEC_DAILY = 15;
+            SEC_SOUL = 7, SEC_ACC = 8, SEC_PB = 9, SEC_LTK = 10, SEC_BOSS = 11, SEC_RULE = 12, SEC_INV = 13, SEC_PARTY = 14, SEC_DAILY = 15, SEC_SPIN = 16;
 
     /** Mục chỉ có ở TS Legend (Lật ô, Hồn, Phó bản, 2K, Boss · Ải). */
-    private static boolean legendOnly(int idx) { return idx == SEC_LOHK || idx == SEC_SOUL || idx == SEC_PB || idx == SEC_LTK || idx == SEC_BOSS || idx == SEC_RULE || idx == SEC_INV || idx == SEC_PARTY || idx == SEC_DAILY; }
+    private static boolean legendOnly(int idx) { return idx == SEC_LOHK || idx == SEC_SOUL || idx == SEC_PB || idx == SEC_LTK || idx == SEC_BOSS || idx == SEC_RULE || idx == SEC_INV || idx == SEC_PARTY || idx == SEC_DAILY || idx == SEC_SPIN; }
     private final LinearLayout[] secViews = new LinearLayout[SECTIONS.length];
     private final TextView[] secChips = new TextView[SECTIONS.length];
     private int curSec = -1;
@@ -215,6 +215,7 @@ class AccountPanel extends LinearLayout {
         if (idx == SEC_BOSS) pollBoss();
         if (idx == SEC_PARTY) pollParty();
         if (idx == SEC_DAILY) pollDaily();
+        if (idx == SEC_SPIN) pollSpin();
         if (idx == SEC_RULE) pollRule();
         if (idx == SEC_INV && invView != null) invView.poll();
     }
@@ -291,7 +292,7 @@ class AccountPanel extends LinearLayout {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setPadding(p, 0, p, Ui.dp(c, 6));
         // 📋 Daily đứng trước 🎰 Lật ô, 👥 Tổ đội đứng trước 🏰 Phó bản
-        final int[] chipOrder = {SEC_RUN, SEC_2K, SEC_LO, SEC_FIGHT, SEC_CB, SEC_STAGE, SEC_DAILY, SEC_LOHK, SEC_SOUL, SEC_ACC,
+        final int[] chipOrder = {SEC_RUN, SEC_2K, SEC_LO, SEC_FIGHT, SEC_CB, SEC_STAGE, SEC_DAILY, SEC_LOHK, SEC_SPIN, SEC_SOUL, SEC_ACC,
                 SEC_PARTY, SEC_PB, SEC_LTK, SEC_BOSS, SEC_RULE, SEC_INV};
         for (int k = 0; k < chipOrder.length; k++) {
             final int idx = chipOrder[k];
@@ -323,6 +324,7 @@ class AccountPanel extends LinearLayout {
             secChips[SEC_INV].setVisibility(GONE);
             secChips[SEC_PARTY].setVisibility(GONE);
             secChips[SEC_DAILY].setVisibility(GONE);
+            secChips[SEC_SPIN].setVisibility(GONE);
         }
 
         bodyScroll = new ScrollView(c);
@@ -338,7 +340,7 @@ class AccountPanel extends LinearLayout {
         LinearLayout secLohk = section(c, body, SEC_LOHK), secSoul = section(c, body, SEC_SOUL), secPb = section(c, body, SEC_PB),
                 secLtk = section(c, body, SEC_LTK), secBoss = section(c, body, SEC_BOSS),
                 secRule = section(c, body, SEC_RULE), secInv = section(c, body, SEC_INV),
-                secParty = section(c, body, SEC_PARTY), secDaily = section(c, body, SEC_DAILY);
+                secParty = section(c, body, SEC_PARTY), secDaily = section(c, body, SEC_DAILY), secSpin = section(c, body, SEC_SPIN);
 
         // đăng nhập
         loginCard = Ui.card(c, "Tài khoản");
@@ -555,6 +557,7 @@ class AccountPanel extends LinearLayout {
         buildLtk(c, secLtk);
         buildBoss(c, secBoss);
         buildDaily(c, secDaily);
+        buildSpin(c, secSpin);
         buildRule(c, secRule);
         invView = new InvView(c, tab, prefs);
         secInv.addView(invView);
@@ -1739,6 +1742,256 @@ class AccountPanel extends LinearLayout {
         dailyClaim.setAlpha(dailyClaiming ? 0.4f : 1f);
         dailyState.setTextColor(dailyRunning ? Ui.OK : Ui.DIM);
         for (CheckBox b : dailyPick) b.setEnabled(!dailyRunning);
+    }
+
+    // ---------- 🎡 Vòng Quay (TS Legend) ----------
+    private TextView spMoney, spState, spLog, spWins, spPrizeBtn;
+    private LinearLayout spBoard;
+    private EditText spBuyN, spTarget, spGold, spBuyGold;
+    private CheckBox spAuto;
+    private android.widget.RadioButton spX1, spX2, spX3;
+    private Button spGo, spStop, spBuy, spOpen;
+    private boolean spRunning, spPolling;
+    private String spBusy = "";
+    private int spNext;
+    private final java.util.ArrayDeque<String> spLines = new java.util.ArrayDeque<>();
+    private final java.util.List<String> spPrizeIds = new java.util.ArrayList<>();
+    private final java.util.List<String> spPrizeNames = new java.util.ArrayList<>();
+    private final java.util.Set<String> spWant = new java.util.HashSet<>();
+
+    private void buildSpin(Context c, LinearLayout sec) {
+        LinearLayout card = Ui.card(c, "🎡 Vòng Quay (xổ quà)");
+        card.addView(Ui.text(c, "Bảng có 16 ô, 1 ô siêu cấp. Bot làm mới bảng (3 vàng, lượt miễn phí thì không tốn) tới khi ô siêu cấp là "
+                + "quà đã chọn rồi quay theo kiểu bên dưới; quay xong bảng tự đổi thì lặp lại. Dùng chung kết nối với Lật ô / Hồn.", 12, Ui.DIM));
+        spMoney = Ui.text(c, "🎡 Xu quay: —   🪙 Xu Vàng trong túi: —   💰 Vàng: —", 15, Ui.TEXT);
+        spMoney.setTypeface(Typeface.DEFAULT_BOLD);
+        spMoney.setBackground(Ui.round(c, Ui.FIELD, 10));
+        int mp = Ui.dp(c, 10);
+        spMoney.setPadding(mp, mp, mp, mp);
+        LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(-1, -2);
+        ml.topMargin = ml.bottomMargin = Ui.dp(c, 6);
+        card.addView(spMoney, ml);
+        card.addView(label(c, "Mua xu quay (Xu Vàng trong túi trước, không có thì 9 vàng/xu)"));
+        LinearLayout br = Ui.row(c);
+        spBuyN = Ui.number(c, "trống = hết Xu Vàng trong túi", "");
+        spBuyN.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+        br.addView(spBuyN);
+        spBuy = Ui.button(c, "🪙  Mua xu", Ui.WARN);
+        spBuy.setOnClickListener(v -> {
+            String n = spBuyN.getText().toString().trim();
+            Py.call(x -> { if (!x.optBoolean("ok")) toast(x.optString("error")); pollSpin(); }, "spin_buy", tab, n, "auto");
+        });
+        br.addView(spBuy);
+        card.addView(br);
+
+        card.addView(label(c, "Quà siêu cấp cần (không chọn = siêu cấp nào cũng quay)"));
+        spPrizeBtn = Ui.text(c, "🎁 Bất kỳ quà siêu cấp  ▾", 15, Ui.TEXT);
+        spPrizeBtn.setBackground(Ui.round(c, Ui.FIELD, 8));
+        spPrizeBtn.setPadding(mp, mp, mp, mp);
+        spPrizeBtn.setOnClickListener(v -> pickSpinPrizes());
+        card.addView(spPrizeBtn, new LinearLayout.LayoutParams(-1, -2));
+        for (String s : prefs.getString("sp_want", "").split(",")) if (!s.trim().isEmpty()) spWant.add(s.trim());
+        Py.call(x -> {
+            JSONArray l = x.optJSONArray("list");
+            spPrizeIds.clear();
+            spPrizeNames.clear();
+            if (l != null) for (int i = 0; i < l.length(); i++) {
+                JSONObject o = l.optJSONObject(i);
+                spPrizeIds.add(o.optString("id"));
+                spPrizeNames.add(o.optString("name"));
+            }
+            updateSpinPrize();
+        }, "spin_prizes");
+
+        card.addView(label(c, "Ra quà siêu cấp cần thì"));
+        android.widget.RadioGroup mg = new android.widget.RadioGroup(c);
+        spX3 = radio(c, mg, "🎡×3  Quay 3 lần (6 xu)");
+        spX2 = radio(c, mg, "✖2  Nhân đôi (2 xu)");
+        spX1 = radio(c, mg, "🎡  Quay 1 lần (1 xu)");
+        String m = prefs.getString("sp_mode", "x3");
+        ("x1".equals(m) ? spX1 : "x2".equals(m) ? spX2 : spX3).setChecked(true);
+        card.addView(mg);
+        spTarget = Ui.number(c, "0 = không giới hạn", prefs.getString("sp_target", "1"));
+        spGold = Ui.number(c, "0 = tới khi hết", prefs.getString("sp_gold", "300"));
+        card.addView(pairFields(c, "Trúng siêu cấp bao nhiêu lần thì dừng", spTarget, "Vàng tối đa để làm mới", spGold));
+        spAuto = Ui.check(c, "Hết xu quay thì tự mua (Xu Vàng trong túi trước)", prefs.getBoolean("sp_auto", false));
+        spBuyGold = Ui.number(c, "0 = chỉ dùng Xu Vàng trong túi", prefs.getString("sp_buy_gold", "0"));
+        LinearLayout ao = indent(c);
+        ao.addView(label(c, "Vàng tối đa để mua xu khi tự mua (0 = không mua bằng vàng)"));
+        ao.addView(spBuyGold);
+        card.addView(spAuto);
+        card.addView(ao);
+        bindToggle(spAuto, ao);
+
+        LinearLayout r = Ui.row(c);
+        r.setPadding(0, Ui.dp(c, 8), 0, 0);
+        spGo = Ui.button(c, "🎡  Bắt đầu", Ui.OK);
+        spStop = Ui.button(c, "■  Dừng", Ui.BAD);
+        spOpen = Ui.button(c, "🔄  Xem bảng", Ui.ACCENT);
+        spGo.setOnClickListener(v -> onSpinStart());
+        spStop.setOnClickListener(v -> Py.call(x -> pollSpin(), "spin_stop", tab));
+        spOpen.setOnClickListener(v -> Py.call(x -> { if (!x.optBoolean("ok")) toast(x.optString("error")); pollSpin(); }, "spin_open", tab));
+        r.addView(spGo);
+        r.addView(spStop);
+        r.addView(spOpen);
+        card.addView(r);
+        spState = Ui.text(c, "Chưa chạy", 13, Ui.DIM);
+        spState.setTypeface(Typeface.DEFAULT_BOLD);
+        card.addView(spState);
+        spWins = Ui.text(c, "", 15, 0xFF2B2100);
+        spWins.setTypeface(Typeface.DEFAULT_BOLD);
+        spWins.setBackground(Ui.round(c, 0xFFFFC83D, 10));
+        spWins.setPadding(mp, mp, mp, mp);
+        spWins.setVisibility(GONE);
+        LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(-1, -2);
+        wl.topMargin = wl.bottomMargin = Ui.dp(c, 8);
+        card.addView(spWins, wl);
+        sec.addView(card);
+
+        LinearLayout bc = Ui.card(c, "Bảng hiện tại");
+        spBoard = new LinearLayout(c);
+        spBoard.setOrientation(LinearLayout.VERTICAL);
+        spBoard.addView(Ui.text(c, "Bấm 🔄 Xem bảng để tải.", 12, Ui.DIM));
+        bc.addView(spBoard);
+        sec.addView(bc);
+
+        LinearLayout lc = Ui.card(c, "Nhật ký Vòng Quay");
+        spLog = Ui.text(c, "", 12, Ui.TEXT);
+        spLog.setTypeface(Typeface.MONOSPACE);
+        spLog.setTextIsSelectable(true);
+        lc.addView(spLog);
+        sec.addView(lc);
+        refreshSpin();
+    }
+
+    private void updateSpinPrize() {
+        if (spPrizeBtn == null) return;
+        if (spWant.isEmpty()) { spPrizeBtn.setText("🎁 Bất kỳ quà siêu cấp  ▾"); return; }
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < spPrizeIds.size(); i++) if (spWant.contains(spPrizeIds.get(i))) {
+            if (b.length() > 0) b.append(", ");
+            b.append(spPrizeNames.get(i));
+        }
+        if (b.length() == 0) b.append(spWant.size()).append(" món");
+        spPrizeBtn.setText("🎁 " + b + "  ▾");
+    }
+
+    private void pickSpinPrizes() {
+        if (spPrizeIds.isEmpty()) { toast("Chưa có danh sách quà — bấm 🔄 Xem bảng rồi thử lại"); return; }
+        String[] names = spPrizeNames.toArray(new String[0]);
+        boolean[] on = new boolean[names.length];
+        for (int i = 0; i < on.length; i++) on[i] = spWant.contains(spPrizeIds.get(i));
+        android.app.AlertDialog ad = new android.app.AlertDialog.Builder(getContext())
+                .setTitle("Quà siêu cấp cần (bỏ trống = bất kỳ)")
+                .setMultiChoiceItems(names, on, (d, w, ch) -> on[w] = ch)
+                .setPositiveButton("Lưu", (d, w) -> {
+                    spWant.clear();
+                    for (int i = 0; i < on.length; i++) if (on[i]) spWant.add(spPrizeIds.get(i));
+                    prefs.edit().putString("sp_want", TextUtils.join(",", spWant)).apply();
+                    updateSpinPrize();
+                })
+                .setNeutralButton("Bỏ chọn hết", (d, w) -> {
+                    spWant.clear();
+                    prefs.edit().putString("sp_want", "").apply();
+                    updateSpinPrize();
+                })
+                .setNegativeButton("Huỷ", null)
+                .create();
+        overlayIfFloating(ad);
+        ad.show();
+    }
+
+    private void onSpinStart() {
+        String u = lkUser.getText().toString().trim();
+        String pw = lkPass.getText().toString();
+        if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
+        if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
+        if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
+        if (pbRunning || ltkRunning || bossRunning || dailyRunning || partyRunning) { toast("Đang chạy việc khác — dừng trước"); return; }
+        String mode = spX1.isChecked() ? "x1" : spX2.isChecked() ? "x2" : "x3";
+        prefs.edit().putString("sp_mode", mode).putString("sp_target", spTarget.getText().toString())
+                .putString("sp_gold", spGold.getText().toString()).putBoolean("sp_auto", spAuto.isChecked())
+                .putString("sp_buy_gold", spBuyGold.getText().toString()).apply();
+        JSONObject o = new JSONObject();
+        try {
+            o.put("want", new JSONArray(spWant)).put("mode", mode).put("target", spTarget.getText().toString())
+                    .put("max_gold", spGold.getText().toString()).put("auto_buy", spAuto.isChecked())
+                    .put("buy_gold", spBuyGold.getText().toString());
+        } catch (Exception ignored) {}
+        spRunning = true;
+        refreshSpin();
+        Py.call(x -> { if (!x.optBoolean("ok")) { spRunning = false; toast(x.optString("error")); refreshSpin(); } pollSpin(); },
+                "spin_start", tab, u, pw, o.toString());
+    }
+
+    private void pollSpin() {
+        if (spPolling || spLog == null) return;
+        spPolling = true;
+        Py.call(x -> {
+            spPolling = false;
+            JSONArray ls = x.optJSONArray("lines");
+            if (ls != null && ls.length() > 0) {
+                for (int i = 0; i < ls.length(); i++) {
+                    spLines.addLast(ls.optString(i));
+                    while (spLines.size() > 150) spLines.removeFirst();
+                }
+                StringBuilder sb = new StringBuilder();
+                java.util.Iterator<String> it = spLines.descendingIterator();
+                while (it.hasNext()) sb.append(it.next()).append('\n');
+                spLog.setText(sb.toString());
+            }
+            spNext = x.optInt("next", spNext);
+            spRunning = x.optBoolean("running");
+            spBusy = x.optString("busy");
+            spMoney.setText("🎡 Xu quay: " + (x.isNull("coins") ? "—" : x.optInt("coins"))
+                    + "   🪙 Xu Vàng trong túi: " + (x.isNull("bag") ? "—" : x.optInt("bag"))
+                    + "   💰 Vàng: " + (x.isNull("gold") ? "—" : x.optInt("gold")));
+            JSONArray bd = x.optJSONArray("board");
+            Context c = getContext();
+            if (bd != null && bd.length() > 0) {
+                spBoard.removeAllViews();
+                for (int i = 0; i < bd.length(); i++) {
+                    JSONObject e = bd.optJSONObject(i);
+                    int t = e.optInt("tier");
+                    boolean top = t == 1, want = top && (spWant.isEmpty() || spWant.contains(e.optString("id")));
+                    String tag = t == 1 ? "⭐ Siêu cấp" : t == 2 ? "◆ Cao" : t == 5 ? "● Khá" : "· Thường";
+                    spBoard.addView(Ui.text(c, String.format("%2d  %s — %s x%d%s", e.optInt("pos"), tag, e.optString("name"),
+                            e.optInt("qty"), top ? (want ? "  ✅ đúng quà cần" : "  ✗ chưa phải quà cần") : ""),
+                            top ? 15 : 13, top ? (want ? Ui.OK : Ui.WARN) : t == 2 ? Ui.ACCENT : Ui.DIM));
+                }
+            }
+            JSONArray wins = x.optJSONArray("wins");
+            if (wins != null && wins.length() > 0) {
+                StringBuilder w = new StringBuilder("🌟 Trúng siêu cấp " + wins.length() + " lần:");
+                for (int i = 0; i < wins.length(); i++) {
+                    JSONObject o = wins.optJSONObject(i);
+                    w.append("\n").append(o.optString("time")).append("  ").append(o.optString("name"))
+                            .append(" (").append(o.optString("mode")).append(")");
+                }
+                spWins.setText(w.toString());
+                spWins.setVisibility(VISIBLE);
+            }
+            String st = spRunning ? "● Đang chạy · làm mới " + x.optInt("resets") + " lần · quay " + x.optInt("spins") + " lần"
+                    : !spBusy.isEmpty() ? "● Đang " + spBusy
+                    : !x.optString("reason").isEmpty() ? "■ " + x.optString("reason") : spLines.isEmpty() ? "Chưa chạy" : "● Đã dừng";
+            spState.setText(st);
+            refreshSpin();
+            if (legend && spRunning && !lgIn) setLegendIn(true);
+        }, "spin_status", tab, spNext);
+    }
+
+    private void refreshSpin() {
+        if (spGo == null) return;
+        boolean busy = spRunning || !spBusy.isEmpty();
+        spGo.setEnabled(!busy);
+        spGo.setAlpha(busy ? 0.4f : 1f);
+        spStop.setEnabled(spRunning);
+        spStop.setAlpha(spRunning ? 1f : 0.4f);
+        spBuy.setEnabled(!busy);
+        spBuy.setAlpha(busy ? 0.4f : 1f);
+        spOpen.setEnabled(!busy);
+        spOpen.setAlpha(busy ? 0.4f : 1f);
+        spState.setTextColor(spRunning ? Ui.OK : Ui.DIM);
     }
 
     private void buildBoss(Context c, LinearLayout sec) {
@@ -5129,6 +5382,7 @@ class AccountPanel extends LinearLayout {
             if (bossRunning || curSec == SEC_BOSS) pollBoss();
             if (partyRunning || curSec == SEC_PARTY) pollParty();
             if (dailyRunning || curSec == SEC_DAILY) pollDaily();
+            if (spRunning || !spBusy.isEmpty() || curSec == SEC_SPIN) pollSpin();
             if (ruleDeploying || (curSec == SEC_RULE && ++ruleTick % 3 == 0)) pollRule();   // xem đội hình đổi trong game
             if (curSec == SEC_INV && invView != null && ++invTick % 2 == 0) invView.poll();
             return;
