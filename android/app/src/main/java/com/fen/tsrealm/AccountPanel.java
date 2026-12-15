@@ -3254,7 +3254,7 @@ class AccountPanel extends LinearLayout {
         int m0 = qMask(ids.get(0));
         boolean[] on = new boolean[4];
         for (int q = 0; q < 4; q++) on[q] = (m0 >> q & 1) != 0;
-        new android.app.AlertDialog.Builder(getContext())
+        android.app.AlertDialog ad = new android.app.AlertDialog.Builder(getContext())
                 .setTitle("Giữ \"" + name + "\" khi hồn màu:")
                 .setMultiChoiceItems(HN_Q_NAMES, on, (d, w, ch) -> on[w] = ch)
                 .setPositiveButton("Lưu", (d, w) -> {
@@ -3265,7 +3265,9 @@ class AccountPanel extends LinearLayout {
                     saveKeep();
                 })
                 .setNegativeButton("Huỷ", null)
-                .show();
+                .create();
+        overlayIfFloating(ad);             // bảng nổi trên game (Game thật): hộp thoại thường không hiện được
+        ad.show();
     }
 
     private View keepRow(Context c, View icon, String name, String sub, int color, View.OnClickListener remove) {
