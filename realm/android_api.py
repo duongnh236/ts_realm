@@ -651,6 +651,7 @@ from .ltk_api import ltk_go, ltk_start, ltk_status, ltk_stop, ltk_tabs  # noqa: 
 from .boss_api import boss_start, boss_status, boss_stop  # noqa: E402,F401  (tab Boss / Ải TS Legend)
 from .party_api import party_go, party_start, party_status, party_stop  # noqa: E402,F401  (tab 👥 Tổ đội TS Legend)
 from .daily_api import daily_claim, daily_start, daily_status, daily_stop  # noqa: E402,F401  (tab 📋 Daily TS Legend)
+from .legend_gifts import gift_auto, gift_now, gift_status  # noqa: E402,F401  (🎁 quà bạn bè + thư, tab 📋 Daily)
 from .event_schedule import event_schedule  # noqa: E402,F401  (📆 lịch sự kiện từ wiki TS Legend)
 from .spin_api import spin_buy, spin_open, spin_prizes, spin_start, spin_status, spin_stop  # noqa: E402,F401  (🎡 Vòng Quay TS Legend)
 from .rules_api import lg_deploy, lg_live_set, lg_roster, lg_rules_set  # noqa: E402,F401  (đội hình + rule AUTO TS Legend)

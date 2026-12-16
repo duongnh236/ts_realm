@@ -232,7 +232,7 @@ class AccountPanel extends LinearLayout {
         if (idx == SEC_LTK) pollLtk();
         if (idx == SEC_BOSS) { pollBoss(); renderEventCal(); pollEventCal(false); }
         if (idx == SEC_PARTY) pollParty();
-        if (idx == SEC_DAILY) pollDaily();
+        if (idx == SEC_DAILY) { pollDaily(); pollGift(); }
         if (idx == SEC_LOHK && xqTab == 1) pollSpin();
         if (idx == SEC_RULE) pollRule();
         if (idx == SEC_INV && invView != null) invView.poll();
@@ -1586,7 +1586,10 @@ class AccountPanel extends LinearLayout {
     private TextView dailyState, dailyLog, missionsHead;
     private LinearLayout missionsBody;
     private Button dailyGo, dailyStop, dailyClaim;
-    private CheckBox dailyAutoClaim;
+    private CheckBox dailyAutoClaim, giftAuto;
+    private TextView giftState;
+    private Button giftNow;
+    private boolean giftPolling;
     private boolean dailyRunning, dailyPolling, dailyClaiming;
     private int dailyNext;
     private final java.util.ArrayDeque<String> dailyLines = new java.util.ArrayDeque<>();
@@ -1679,6 +1682,28 @@ class AccountPanel extends LinearLayout {
         dcr.addView(dailyClaim);
         mc.addView(dcr);
         sec.addView(mc);
+
+        // 🎁 Quà bạn bè (realm/legend_gifts.py): tự nhận + tặng sau khi vào game, nút nhận hết ngay (kèm đồ trong thư)
+        LinearLayout gc = Ui.card(c, "🎁 Quà bạn bè");
+        gc.addView(Ui.text(c, "Bật thì vài giây sau khi vào game bot nhận hết quà bạn tặng, tặng quà cho mọi bạn chưa tặng "
+                + "và lấy đồ đính kèm trong thư; trong ngày bạn nào tặng thêm thì tự nhận tiếp.", 12, Ui.DIM));
+        giftAuto = Ui.check(c, "🎁 Tự nhận + tặng quà bạn bè", prefs.getBoolean("gift_auto", true));
+        giftAuto.setOnCheckedChangeListener((b, on) -> {
+            prefs.edit().putBoolean("gift_auto", on).apply();
+            Py.call(this::renderGift, "gift_auto", tab, String.valueOf(on));
+        });
+        gc.addView(giftAuto);
+        giftState = Ui.text(c, "Chưa kết nối", 13, Ui.TEXT);
+        giftState.setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 4));
+        gc.addView(giftState);
+        giftNow = Ui.button(c, "🎁  Nhận hết quà", Ui.ACCENT);
+        giftNow.setOnClickListener(v -> Py.call(x -> { if (!x.optBoolean("ok")) toast(x.optString("error")); pollGift(); },
+                "gift_now", tab));
+        LinearLayout gr = Ui.row(c);
+        gr.addView(giftNow);
+        gc.addView(gr);
+        sec.addView(gc);
+        Py.call(this::renderGift, "gift_auto", tab, String.valueOf(giftAuto.isChecked()));
 
         LinearLayout lc = Ui.card(c, "Nhật ký Daily");
         dailyLog = Ui.text(c, "", 12, Ui.DIM);
@@ -1783,6 +1808,28 @@ class AccountPanel extends LinearLayout {
             refreshDaily();
             if (legend && dailyRunning && !lgIn) setLegendIn(true);
         }, "daily_status", tab, dailyNext);
+    }
+
+    private void pollGift() {
+        if (giftPolling || giftState == null) return;
+        giftPolling = true;
+        Py.call(x -> { giftPolling = false; renderGift(x); }, "gift_status", tab);
+    }
+
+    private void renderGift(JSONObject x) {
+        if (giftState == null) return;
+        boolean busy = x.optBoolean("busy");
+        String st;
+        if (!x.optBoolean("connected")) st = "Chưa kết nối";
+        else if (!x.optBoolean("known")) st = "Chưa có danh sách bạn (vào game lại để bot đọc)";
+        else st = x.optInt("friends") + " bạn · đã tặng " + x.optInt("gave") + " · đã nhận " + x.optInt("got")
+                + " · chờ nhận " + x.optInt("pending") + (x.optInt("mails") > 0 ? " · thư có quà " + x.optInt("mails") : "");
+        if (busy) st = "● Đang nhận / tặng…\n" + st;
+        String last = x.optString("last");
+        if (!last.isEmpty()) st += "\n" + last;
+        giftState.setText(st);
+        giftNow.setEnabled(!busy);
+        giftNow.setAlpha(busy ? 0.4f : 1f);
     }
 
     private void refreshDaily() {
@@ -5680,6 +5727,7 @@ class AccountPanel extends LinearLayout {
             if (bossRunning || curSec == SEC_BOSS) pollBoss();
             if (partyRunning || curSec == SEC_PARTY) pollParty();
             if (dailyRunning || curSec == SEC_DAILY) pollDaily();
+            if (curSec == SEC_DAILY) pollGift();
             if (spRunning || !spBusy.isEmpty() || (curSec == SEC_LOHK && xqTab == 1)) pollSpin();
             if (ruleDeploying || (curSec == SEC_RULE && ++ruleTick % 3 == 0)) pollRule();   // xem đội hình đổi trong game
             if (curSec == SEC_INV && invView != null && ++invTick % 2 == 0) invView.poll();

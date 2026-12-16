@@ -220,6 +220,7 @@ class Tap:
 
     def _reset_client(self):
         self.c = _Client()
+        self.c.tab = TAB
         self.fighter = None
         self.turn_id = 0
         self.user_acted = False
@@ -335,6 +336,8 @@ class Tap:
                 self.c.pos = struct.unpack_from("<HH", pkt, 10)   # game tự đi: giữ vị trí cho bot (Boss thế giới)
             except Exception:
                 pass
+        if d == "C" and not bot and (op, sub) not in ((0x06, 0x01), (0x0A, 0x00)):
+            self.c.last_game_act = time.time()       # người chơi đang thao tác: 🎁 quà bạn bè đợi rồi mới chèn gói
         if d == "C" and not bot and (op, sub) == (0x14, 0x06):
             self.c._game_next = time.time()          # game tự bấm "đi tiếp" (vd sau khi bot chạm OK hộp thoại)
         if d == "C" and not bot and (op, sub) == (0x78, 0x02) and len(pkt) >= 33:
