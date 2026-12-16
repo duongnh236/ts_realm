@@ -27,6 +27,7 @@ def connect(tab, user, pw, log=print):
     """Đăng nhập mới (đóng kết nối cũ của tab nếu có)."""
     close(tab)
     c = S.SoulClient(log=log)
+    c.tab = str(tab)                 # 🎁 quà bạn bè tự chạy theo cài đặt của tab (legend_gifts)
     c.connect(user, pw)
     c.user = user
     try:

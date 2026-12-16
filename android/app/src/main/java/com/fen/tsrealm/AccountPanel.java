@@ -232,7 +232,7 @@ class AccountPanel extends LinearLayout {
         if (idx == SEC_LTK) pollLtk();
         if (idx == SEC_BOSS) { pollBoss(); renderEventCal(); pollEventCal(false); }
         if (idx == SEC_PARTY) pollParty();
-        if (idx == SEC_DAILY) pollDaily();
+        if (idx == SEC_DAILY) { pollDaily(); pollGift(); }
         if (idx == SEC_LOHK && xqTab == 1) pollSpin();
         if (idx == SEC_RULE) pollRule();
         if (idx == SEC_INV && invView != null) invView.poll();
@@ -1586,7 +1586,10 @@ class AccountPanel extends LinearLayout {
     private TextView dailyState, dailyLog, missionsHead;
     private LinearLayout missionsBody;
     private Button dailyGo, dailyStop, dailyClaim;
-    private CheckBox dailyAutoClaim;
+    private CheckBox dailyAutoClaim, giftAuto;
+    private TextView giftState;
+    private Button giftNow;
+    private boolean giftPolling;
     private boolean dailyRunning, dailyPolling, dailyClaiming;
     private int dailyNext;
     private final java.util.ArrayDeque<String> dailyLines = new java.util.ArrayDeque<>();
@@ -1679,6 +1682,28 @@ class AccountPanel extends LinearLayout {
         dcr.addView(dailyClaim);
         mc.addView(dcr);
         sec.addView(mc);
+
+        // 🎁 Quà bạn bè (realm/legend_gifts.py): tự nhận + tặng sau khi vào game, nút nhận hết ngay (kèm đồ trong thư)
+        LinearLayout gc = Ui.card(c, "🎁 Quà bạn bè");
+        gc.addView(Ui.text(c, "Bật thì vài giây sau khi vào game bot nhận hết quà bạn tặng, tặng quà cho mọi bạn chưa tặng "
+                + "và lấy đồ đính kèm trong thư; trong ngày bạn nào tặng thêm thì tự nhận tiếp.", 12, Ui.DIM));
+        giftAuto = Ui.check(c, "🎁 Tự nhận + tặng quà bạn bè", prefs.getBoolean("gift_auto", true));
+        giftAuto.setOnCheckedChangeListener((b, on) -> {
+            prefs.edit().putBoolean("gift_auto", on).apply();
+            Py.call(this::renderGift, "gift_auto", tab, String.valueOf(on));
+        });
+        gc.addView(giftAuto);
+        giftState = Ui.text(c, "Chưa kết nối", 13, Ui.TEXT);
+        giftState.setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 4));
+        gc.addView(giftState);
+        giftNow = Ui.button(c, "🎁  Nhận hết quà", Ui.ACCENT);
+        giftNow.setOnClickListener(v -> Py.call(x -> { if (!x.optBoolean("ok")) toast(x.optString("error")); pollGift(); },
+                "gift_now", tab));
+        LinearLayout gr = Ui.row(c);
+        gr.addView(giftNow);
+        gc.addView(gr);
+        sec.addView(gc);
+        Py.call(this::renderGift, "gift_auto", tab, String.valueOf(giftAuto.isChecked()));
 
         LinearLayout lc = Ui.card(c, "Nhật ký Daily");
         dailyLog = Ui.text(c, "", 12, Ui.DIM);
@@ -1783,6 +1808,28 @@ class AccountPanel extends LinearLayout {
             refreshDaily();
             if (legend && dailyRunning && !lgIn) setLegendIn(true);
         }, "daily_status", tab, dailyNext);
+    }
+
+    private void pollGift() {
+        if (giftPolling || giftState == null) return;
+        giftPolling = true;
+        Py.call(x -> { giftPolling = false; renderGift(x); }, "gift_status", tab);
+    }
+
+    private void renderGift(JSONObject x) {
+        if (giftState == null) return;
+        boolean busy = x.optBoolean("busy");
+        String st;
+        if (!x.optBoolean("connected")) st = "Chưa kết nối";
+        else if (!x.optBoolean("known")) st = "Chưa có danh sách bạn (vào game lại để bot đọc)";
+        else st = x.optInt("friends") + " bạn · đã tặng " + x.optInt("gave") + " · đã nhận " + x.optInt("got")
+                + " · chờ nhận " + x.optInt("pending") + (x.optInt("mails") > 0 ? " · thư có quà " + x.optInt("mails") : "");
+        if (busy) st = "● Đang nhận / tặng…\n" + st;
+        String last = x.optString("last");
+        if (!last.isEmpty()) st += "\n" + last;
+        giftState.setText(st);
+        giftNow.setEnabled(!busy);
+        giftNow.setAlpha(busy ? 0.4f : 1f);
     }
 
     private void refreshDaily() {
@@ -2609,9 +2656,9 @@ class AccountPanel extends LinearLayout {
     private static final String[] RULE_HELP = {
             "Như cũ: hồi sinh → hồi máu → giải → khống chế → buff → đánh skill dame cao nhất.",
             "Chỉ đánh. Chọn vài skill dame bên dưới: bot tự đổi theo tình huống (đông quái đánh lan, ít quái đòn đơn). Không chọn = dùng hết skill dame.",
-            "Gây hiệu ứng trước (không khống chế lại con đang dính, hụt nhiều lần thì bỏ con đó), xong thì đánh bằng skill dame đã chọn.",
-            "Lo cho phe mình: hồi sinh, hồi máu dưới ngưỡng, giải, khiên / buff chưa có. Không ai cần thì đánh bằng skill đã chọn.",
-            "Chỉ dùng skill bạn chọn bên dưới, theo thứ tự ①②③ (hồi máu chỉ khi có người dưới ngưỡng). Không skill nào dùng được thì đánh thường."};
+            "Gây hiệu ứng trước (không khống chế lại con đang dính, hụt nhiều lần thì bỏ con đó), xong thì đánh bằng skill dame mạnh nhất.",
+            "Lo cho phe mình: hồi sinh, hồi máu dưới ngưỡng, giải, khiên / buff lần lượt cho người chưa có. Không ai cần thì đánh bằng skill dame mạnh nhất.",
+            "Chỉ dùng skill bạn chọn bên dưới, bot chọn theo tình huống mỗi lượt (đông quái đánh lan, 1 con / boss đòn đơn mạnh nhất, khống chế con chưa dính, buff người chưa có). Thứ tự ①② chỉ để ưu tiên khi ngang nhau."};
     private LinearLayout ruleList;
     private TextView ruleState, ruleDeployLog, ruleSummary;
     private Button ruleLoad, ruleDeploy;
@@ -2735,6 +2782,7 @@ class AccountPanel extends LinearLayout {
         ruleDeployLog = Ui.text(c, "", 12, 0xFFC9CED6);
         ruleDeployLog.setTypeface(Typeface.MONOSPACE);
         card.addView(ruleDeployLog);
+        card.addView(teamBox(c));
         sec.addView(card);
         ruleList = new LinearLayout(c);
         ruleList.setOrientation(LinearLayout.VERTICAL);
@@ -2955,7 +3003,10 @@ class AccountPanel extends LinearLayout {
             android.graphics.drawable.GradientDrawable g = Ui.round(c, sel ? RULE_COLORS[i] : (RULE_COLORS[i] & 0x00FFFFFF) | 0x22000000, 99);
             ch.setBackground(g);
             ch.setOnClickListener(v -> {
-                try { rule.put("mode", mk); } catch (Exception ignored) {}
+                try {
+                    rule.put("mode", mk);
+                    pruneSel(rule, mk, u.optJSONArray("skills"));
+                } catch (Exception ignored) {}
                 pushRules();
                 renderRule();
             });
@@ -2985,8 +3036,7 @@ class AccountPanel extends LinearLayout {
             }
             box.addView(fl);
             if (order.isEmpty())
-                box.addView(Ui.text(c, "⚠ Chưa chọn skill nào: bấm chip để chọn (thứ tự bấm = thứ tự ưu tiên)", 12, Ui.WARN));
-            box.addView(hpRow(c, rule));
+                box.addView(Ui.text(c, "⚠ Chưa chọn skill nào: bấm chip để chọn (thứ tự bấm = ưu tiên khi ngang nhau)", 12, Ui.WARN));
             return box;
         }
         if ("smart".equals(mode)) {                       // chỉ xem: bot tự lo hết
@@ -2994,21 +3044,18 @@ class AccountPanel extends LinearLayout {
             for (JSONObject s : all) fl.addView(skillChip(c, s, null, false, false,
                     v -> toast("Chọn rule 💥 / 🌀 / 💚 / 🎯 để tự chọn skill")));
             box.addView(fl);
-            box.addView(hpRow(c, rule));
             return box;
         }
-        // Sức Mạnh / Hiệu Ứng / Hỗ Trợ: ô skill của rule (đúng nhóm) + skill đánh dùng khi rảnh
+        // Sức Mạnh / Hiệu Ứng / Hỗ Trợ: chỉ skill đúng nhóm của rule (rảnh thì bot tự đánh bằng skill dame mạnh nhất)
         JSONObject selAll = rule.optJSONObject("sel");
         JSONArray sel = selAll == null ? null : selAll.optJSONArray(mode);
         java.util.Set<Integer> chosen = new java.util.HashSet<>();
         if (sel != null) for (int i = 0; i < sel.length(); i++) chosen.add(sel.optInt(i));
-        String mainCat = mode;                          // power | effect | support
-        java.util.List<JSONObject> main = new java.util.ArrayList<>(), extra = new java.util.ArrayList<>();
-        for (JSONObject s : all) {
-            String cat = s.optString("cat");
-            if (cat.equals(mainCat)) main.add(s);
-            else if (!"power".equals(mode) && "power".equals(cat)) extra.add(s);
-        }
+        String mainCat = mode;                          // power | effect | support: chỉ hiện skill đúng nhóm
+        java.util.List<JSONObject> main = new java.util.ArrayList<>();
+        java.util.Set<Integer> mainIds = new java.util.HashSet<>();
+        for (JSONObject s : all) if (s.optString("cat").equals(mainCat)) { main.add(s); mainIds.add(s.optInt("id")); }
+        chosen.retainAll(mainIds);                      // chip cũ khác nhóm (bản trước) không tính
         final String selKey = mode;
         int ruleCol = RULE_COLORS[mi];
         TextView h1 = Ui.text(c, ("power".equals(mode) ? "💥 Skill dame (kể cả đốt / độc)" : "effect".equals(mode)
@@ -3022,28 +3069,15 @@ class AccountPanel extends LinearLayout {
         }
         if (main.isEmpty()) f1.addView(Ui.text(c, "Đơn vị này không có skill thuộc nhóm này", 12, Ui.DIM));
         box.addView(f1);
-        if (!extra.isEmpty()) {
-            TextView h2 = Ui.text(c, "effect".equals(mode) ? "💥 Đánh sau khi đã khống chế xong (tuỳ chọn)"
-                    : "💥 Không ai cần hỗ trợ thì đánh bằng (tuỳ chọn)", 12, 0xFFFF8A3D);
-            h2.setPadding(0, gap * 2, 0, gap / 2);
-            box.addView(h2);
-            Flow f2 = new Flow(c, gap);
-            for (JSONObject s : extra) {
-                boolean y = chosen.contains(s.optInt("id"));
-                f2.addView(skillChip(c, s, y ? "✓" : null, y, !y, v -> toggleSel(rule, selKey, s.optInt("id"))));
-            }
-            box.addView(f2);
-        }
         String how;
         switch (mode) {
-            case "power": how = "Mỗi lượt tính dame từng skill đã chọn × số con trúng: quái đông → đánh lan, còn ít → đòn đơn mạnh nhất."; break;
-            case "effect": how = "Khống chế / làm yếu con chưa bị dính trước; con nào cũng dính rồi thì dùng skill đánh đã chọn (không chọn = đánh thường)."; break;
-            default: how = "Hồi sinh → hồi máu khi có người dưới ngưỡng → giải khống chế → buff / khiên chưa có (đã có thì không buff lại) → rảnh thì đánh.";
+            case "power": how = "Mỗi lượt tính dame từng skill đã chọn × số con trúng: quái đông → đánh lan, còn ít / boss → đòn đơn mạnh nhất (skill chưa đo dame thì thỉnh thoảng đánh thử để so số thật)."; break;
+            case "effect": how = "Khống chế / làm yếu con chưa bị dính trước; con nào cũng dính rồi thì đánh bằng skill dame mạnh nhất của đơn vị."; break;
+            default: how = "Hồi sinh → hồi máu khi có người dưới ngưỡng → giải khống chế → buff / khiên lần lượt cho người chưa có (ưu tiên người đánh dame) → ai cũng có rồi thì đánh bằng skill dame mạnh nhất.";
         }
         TextView hw = Ui.text(c, how, 11, Ui.DIM);
         hw.setPadding(0, gap, 0, 0);
         box.addView(hw);
-        if ("support".equals(mode)) box.addView(hpRow(c, rule));
         return box;
     }
 
@@ -3182,7 +3216,7 @@ class AccountPanel extends LinearLayout {
         }
         wbBody.addView(fl);
         wbBody.addView(Ui.text(c, order.isEmpty() ? "⚠ Bấm chip để chọn (thứ tự bấm = thứ tự ưu tiên ①②)"
-                : "Mỗi lượt dùng skill đầu tiên đủ SP theo thứ tự ①②; hết SP thì đánh thường.", 11, order.isEmpty() ? Ui.WARN : Ui.DIM));
+                : "Mỗi lượt chọn theo tình huống trong các skill đã chọn (boss: đòn mạnh nhất theo dame đo thật, ①② ưu tiên khi ngang); hết SP thì đánh thường.", 11, order.isEmpty() ? Ui.WARN : Ui.DIM));
     }
 
     /** Chip 1 skill: tên + VK / Hồn, vai · SP · hệ số. ``mark`` hiện trước tên (①, ✓). */
@@ -3264,15 +3298,55 @@ class AccountPanel extends LinearLayout {
         renderRule();
     }
 
-    /** Ngưỡng hồi máu / buff hồi theo lượt / hồi mana (rule Tự động / Hỗ Trợ / Skill chọn). */
-    private View hpRow(Context c, JSONObject rule) {
+    /** Ngưỡng chung cả đội (rules._team). Lần đầu lấy ngưỡng cũ đặt ở nhân vật. */
+    private JSONObject teamRule() {
+        JSONObject t = rules().optJSONObject("_team");
+        if (t == null) {
+            t = new JSONObject();
+            JSONObject nv = rules().optJSONObject("nv");
+            try {
+                t.put("auto", true).put("hp", nv == null ? 60 : nv.optInt("hp", 60))
+                        .put("regen", nv == null ? 90 : nv.optInt("regen", 90)).put("mp", nv == null ? 40 : nv.optInt("mp", 40));
+                rules().put("_team", t);
+            } catch (Exception ignored) {}
+        }
+        return t;
+    }
+
+    /** Tự buff máu / mana cho cả đội: 1 công tắc + 1 bộ ngưỡng chung cho mọi đơn vị, mọi rule. */
+    private View teamBox(Context c) {
+        final JSONObject t = teamRule();
         LinearLayout box = new LinearLayout(c);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.addView(pctRow(c, rule, "hp", "❤ Hồi máu khi có người dưới (%)", 60, 5, 95));
-        box.addView(pctRow(c, rule, "regen", "🌧 Buff hồi máu theo lượt (Cam Lâm, Thanh Lưu…) khi dưới (%)", 90, 5, 100));
-        box.addView(pctRow(c, rule, "mp", "💧 Hồi mana (SP) khi có người dưới (%)", 40, 5, 95));
-        box.addView(Ui.text(c, "100% ở dòng 🌧 = luôn giữ buff hồi theo lượt trên cả đội.", 11, Ui.DIM));
+        box.setPadding(0, Ui.dp(c, 10), 0, 0);
+        CheckBox on = Ui.check(c, "💚 Tự buff máu / mana cho cả đội — đơn vị nào có skill hồi máu, hồi theo lượt (Cam Lâm, "
+                + "Thanh Lưu, Miêu Thủy…), hồi SP, hồi sinh cũng tự dùng cho người dưới ngưỡng (thấp nhất trước), ở mọi rule, "
+                + "không cần chọn skill từng đơn vị", t.optBoolean("auto", true));
+        on.setOnCheckedChangeListener((b, y) -> {
+            try { t.put("auto", y); } catch (Exception ignored) {}
+            pushRules();
+        });
+        box.addView(on);
+        box.addView(pctRow(c, t, "hp", "❤ Hồi máu khi có người dưới (%)", 60, 5, 95));
+        box.addView(pctRow(c, t, "regen", "🌧 Buff hồi máu theo lượt (Cam Lâm, Thanh Lưu…) khi dưới (%)", 90, 5, 100));
+        box.addView(pctRow(c, t, "mp", "💧 Hồi mana (SP) khi có người dưới (%)", 40, 5, 95));
+        box.addView(Ui.text(c, "Ngưỡng chung cho cả đội. 100% ở dòng 🌧 = luôn giữ buff hồi theo lượt trên cả đội.", 11, Ui.DIM));
         return box;
+    }
+
+    /** Đổi rule: bỏ các skill đã tick không còn hợp nhóm của rule mới (Sức Mạnh / Hiệu Ứng / Hỗ Trợ). */
+    private void pruneSel(JSONObject rule, String mode, JSONArray skills) throws Exception {
+        JSONObject sel = rule.optJSONObject("sel");
+        JSONArray cur = sel == null ? null : sel.optJSONArray(mode);
+        if (cur == null || skills == null || !("power".equals(mode) || "effect".equals(mode) || "support".equals(mode))) return;
+        java.util.Map<Integer, String> cat = new java.util.HashMap<>();
+        for (int i = 0; i < skills.length(); i++) {
+            JSONObject s = skills.optJSONObject(i);
+            if (s != null) cat.put(s.optInt("id"), s.optString("cat"));
+        }
+        JSONArray nx = new JSONArray();
+        for (int i = 0; i < cur.length(); i++) if (mode.equals(cat.get(cur.optInt(i)))) nx.put(cur.optInt(i));
+        sel.put(mode, nx);
     }
 
     private View pctRow(Context c, JSONObject rule, String key, String label, int def, int lo, int hi) {
@@ -3309,6 +3383,7 @@ class AccountPanel extends LinearLayout {
             case "dispel": return 0xFFFF8AD8;    // xoá khiên địch: hồng
             case "effect": return 0xFFFF8AD8;    // làm yếu / đòn kèm hiệu ứng
             case "sp": return 0xFF6FB6FF;        // hồi SP
+            case "regen": return 0xFF5EE3C8;     // hồi theo lượt
             default: return 0xFF9AA0AA;          // đánh thường / dự phòng
         }
     }
@@ -3325,6 +3400,7 @@ class AccountPanel extends LinearLayout {
             case "dispel": return "xoá khiên";
             case "effect": return "hiệu ứng";
             case "sp": return "hồi SP";
+            case "regen": return "hồi theo lượt";
             default: return why;
         }
     }
@@ -5680,6 +5756,7 @@ class AccountPanel extends LinearLayout {
             if (bossRunning || curSec == SEC_BOSS) pollBoss();
             if (partyRunning || curSec == SEC_PARTY) pollParty();
             if (dailyRunning || curSec == SEC_DAILY) pollDaily();
+            if (curSec == SEC_DAILY) pollGift();
             if (spRunning || !spBusy.isEmpty() || (curSec == SEC_LOHK && xqTab == 1)) pollSpin();
             if (ruleDeploying || (curSec == SEC_RULE && ++ruleTick % 3 == 0)) pollRule();   // xem đội hình đổi trong game
             if (curSec == SEC_INV && invView != null && ++invTick % 2 == 0) invView.poll();

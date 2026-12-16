@@ -111,7 +111,7 @@ final class GameOverlay {
     private final WindowManager wm;
     private final WindowManager.LayoutParams lp;
     private final LinearLayout root, body;
-    private final TextView bubble, title, info, log, autoBtn, bossBtn, legendBtn, towerBtn, worldBtn;
+    private final TextView bubble, title, info, log, autoBtn, bossBtn, legendBtn, towerBtn, worldBtn, giftBtn;
     private boolean expanded = true, autoOn, bossRunning, polling;
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -211,6 +211,11 @@ final class GameOverlay {
         btns.addView(legendBtn);
         btns.addView(towerBtn);
         btns.addView(worldBtn);
+        giftBtn = small(c, "🎁");                     // nhận + tặng hết quà bạn bè, lấy đồ trong thư (legend_gifts)
+        giftBtn.setOnClickListener(v -> Py.call(x -> {
+            info.setText(x.optBoolean("ok") ? "🎁 Đang nhận + tặng quà bạn bè…" : "🎁 " + x.optString("error"));
+        }, "gift_now", "VPN"));
+        btns.addView(giftBtn);
         body.addView(btns);
         log = Ui.text(c, "", 10, Ui.DIM);
         log.setPadding(0, p / 2, 0, 0);
@@ -346,6 +351,7 @@ final class GameOverlay {
         legendBtn.setVisibility(bossRunning ? View.GONE : View.VISIBLE);
         towerBtn.setVisibility(bossRunning ? View.GONE : View.VISIBLE);
         worldBtn.setVisibility(bossRunning ? View.GONE : View.VISIBLE);
+        giftBtn.setVisibility(bossRunning ? View.GONE : View.VISIBLE);
         if (bs != null && (bossRunning || bs.optInt("fights") > 0)) {
             sb.append("\n").append(bs.optString("title")).append(": ").append(bs.optString("state"))
                     .append("\n").append(bs.optInt("fights")).append(" trận · thắng ").append(bs.optInt("wins"))

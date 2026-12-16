@@ -44,7 +44,7 @@ MISSIONS = [
     (53, "Hợp vật phẩm", 1), (54, "Vận tiêu", 1), (55, "Chiến đấu", 50),
 ]
 # việc bot chưa làm được (chưa có file quay): hiện trong danh sách để người chơi tự làm
-MANUAL = {49: "chưa có gói tặng quà — tự làm trong game", 54: "bot làm ở bước 🐎 Vận tiêu (phái khiển)",
+MANUAL = {49: "bot tự tặng (🎁 Quà bạn bè bên dưới)", 54: "bot làm ở bước 🐎 Vận tiêu (phái khiển)",
           50: "tự làm trong game", 52: "tự làm trong game", 53: "dùng ⚗ Hợp đồ hoặc tự làm trong game"}
 
 

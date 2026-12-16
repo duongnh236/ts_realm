@@ -120,6 +120,11 @@ def category(sid):
     effect  = bất lợi cho địch mà không có dame chính (trói, khống chế, choáng, ngủ, hỗn loạn, mất lượt, làm yếu);
     power   = skill dame, kể cả dame kèm thiêu đốt / độc / hiệu ứng phụ."""
     s = AI.skill(sid) or {}
+    w = s.get("w")
+    if w in EFFECT_W and not (s.get("heal") or s.get("buff") or s.get("shield")):
+        return "effect"
+    if w in SUPPORT_W and not s.get("atk"):
+        return "support"
     if is_revive(sid) or s.get("heal") or s.get("sprec") or s.get("shield") or s.get("guard") \
             or ((s.get("buff") or s.get("cleanse")) and not s.get("atk")):
         return "support"
@@ -130,6 +135,10 @@ def category(sid):
     if (s.get("hcc") or s.get("scc") or s.get("taunt")) and power(sid) < 0.9:   # khống chế, dame chỉ là phụ
         return "effect"
     return "power"
+
+
+EFFECT_W = (3, 15, 16, 21)                       # Skill_C "w": khống chế, làm yếu, xoá khiên địch, khiêu khích
+SUPPORT_W = (4, 5, 6, 7, 8, 9, 14, 17, 18, 19)    # buff / khiên, giải, hồi SP, hồi máu, hồi sinh, hồi theo lượt…
 
 
 def card(sid, tag=""):
@@ -350,10 +359,28 @@ _RULES = {}
 _LOCK = threading.Lock()
 
 
+def _team(v, nv=None):
+    """Ngưỡng chung cả đội: {"auto": bật tự hồi máu / mana cho cả đội, "hp", "regen", "mp" (%)}. Rule cũ (ngưỡng
+    từng đơn vị) -> lấy của nhân vật."""
+    v = v if isinstance(v, dict) else {}
+    nv = nv if isinstance(nv, dict) else {}
+
+    def pct(key, d, lo, hi):
+        try:
+            x = v.get(key)
+            return max(lo, min(hi, int(x if x is not None else (nv.get(key) or d))))
+        except (TypeError, ValueError):
+            return d
+    return {"auto": v.get("auto", True) is not False, "hp": pct("hp", 60, 5, 95), "regen": pct("regen", 90, 5, 100),
+            "mp": pct("mp", 40, 5, 95)}
+
+
 def set_rules(tab, rules, client=None):
     clean = {}
-    for k, v in (rules or {}).items():
-        if not isinstance(v, dict):
+    rules = rules or {}
+    clean["_team"] = _team(rules.get("_team"), rules.get("nv"))
+    for k, v in rules.items():
+        if not isinstance(v, dict) or k == "_team":
             continue
         mode = v.get("mode") if v.get("mode") in MODES else "smart"
         sks = []
@@ -372,13 +399,7 @@ def set_rules(tab, rules, client=None):
                     pass
             if m in MODES and ids:
                 sel[m] = ids
-        def pct(key, d, lo, hi):
-            try:
-                return max(lo, min(hi, int(v.get(key) or d)))
-            except (TypeError, ValueError):
-                return d
-        clean[str(k)] = {"mode": mode, "skills": sks, "sel": sel, "hp": pct("hp", 60, 5, 95),
-                         "regen": pct("regen", 90, 5, 100), "mp": pct("mp", 40, 5, 95)}
+        clean[str(k)] = {"mode": mode, "skills": sks, "sel": sel}
     with _LOCK:
         _RULES[str(tab)] = clean
     if client is not None:
