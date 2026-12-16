@@ -393,6 +393,62 @@ def describe(e) -> str:
 KEEP_LAST = {(0x08, 0x0D), (0x0F, 0x08)}
 
 
+def track_marks(c, pkt):
+    """Bước nhiệm vụ (MarkManager của client, op 24 = 0x18). Phó bản dùng mã "dayilyFlag" của Dungeon_C.dat:
+    bước >= số lượt/ngày (1) = lượt miễn phí hôm nay đã đi (pcap VPN 14-16/12).
+      S:18-06 lúc đăng nhập ``u32 n, n x (u8 idx, u16 mã, u8 bước)``; S:18-01 ``u16 mã, u8 +bước``;
+      S:18-02 ``u16 mã, u8 -bước``; S:18-04 ``u16 mã`` xoá (mua thêm lượt PB -> server xoá cờ ngày)."""
+    b = bytes(pkt[9:])
+    sub = pkt[7]
+    if sub == 0x06 and len(b) >= 4:
+        n = struct.unpack_from("<I", b)[0]
+        m = {}
+        for i in range(n):
+            o = 4 + 4 * i
+            if len(b) < o + 4:
+                break
+            _idx, mid, step = struct.unpack_from("<BHB", b, o)
+            m[mid] = step
+        c.marks = m
+        c.marks_at = time.time()
+        return
+    if c.marks is None or len(b) < 2:
+        return
+    mid = struct.unpack_from("<H", b)[0]
+    if sub == 0x01 and len(b) >= 3:
+        c.marks[mid] = min(255, c.marks.get(mid, 0) + b[2])
+    elif sub == 0x02:
+        left = c.marks.get(mid, 0) - (b[2] if len(b) >= 3 else 255)
+        if left > 0:
+            c.marks[mid] = left
+        else:
+            c.marks.pop(mid, None)
+    elif sub == 0x04:
+        c.marks.pop(mid, None)
+
+
+def parse_jiugongge(pkt):
+    """S:05b-01 lúc đăng nhập: ``u8 số nhóm``, mỗi nhóm ``u16 nhóm, u8 ?, 9 x (u16 mã, u32 ?, u8 đã nhận quà)``.
+    Nhóm 1 = 9 nhiệm vụ hằng ngày (mã 47..55). -> {mã: bool} của nhóm 1 hoặc None."""
+    b = bytes(pkt[9:])
+    if not b:
+        return None
+    o = 1
+    for _ in range(b[0]):
+        if len(b) < o + 3 + 9 * 7:
+            return None
+        grp = struct.unpack_from("<H", b, o)[0]
+        o += 3
+        rows = {}
+        for _k in range(9):
+            mid, _x, flag = struct.unpack_from("<HIB", b, o)
+            rows[mid] = bool(flag)
+            o += 7
+        if grp == 1:
+            return rows
+    return None
+
+
 class LegendClient:
     def __init__(self, host=HOST, port=PORT, log=print):
         self.host, self.port, self.log = host, port, log
@@ -414,6 +470,10 @@ class LegendClient:
         self.pos = None
         self.char_name = None     # tên nhân vật (S:03-00 của chính mình)
         self.last_pkts = {}       # (op, sub) -> gói cuối (KEEP_LAST): skill nhân vật, võ tướng mang theo…
+        self.level = None         # cấp nhân vật (S:03-00 của chính mình, byte Lv)
+        self.marks = None         # bước nhiệm vụ server gửi lúc đăng nhập (S:18-06) + cập nhật 18-01/02/04: mã -> bước
+        self.marks_at = None      # lúc nhận S:18-06 (đăng nhập)
+        self.jgg = None           # bảng nhiệm vụ hằng ngày S:05b-01: mã nhiệm vụ -> đã nhận quà (bool)
 
     # mạng
     def connect(self, account, password, timeout=15, auto_version=True):
@@ -551,6 +611,13 @@ class LegendClient:
                     and struct.unpack_from("<q", pkt, 9)[0] == self.player_id:
                 n = pkt[53]
                 self.char_name = bytes(pkt[54:54 + n]).decode("utf-8", "replace") or self.char_name
+                self.level = pkt[20]
+            if pkt[6] == 0x18:
+                track_marks(self, pkt)
+            if (pkt[6], pkt[7]) == (0x5B, 0x01):
+                j = parse_jiugongge(pkt)
+                if j is not None:
+                    self.jgg = j
             if pkt[6] in (0x0F, 0x13) or (pkt[6] == 0x0B and pkt[7] in (0xFA, 0x00)):   # đội hình (legend_rules)
                 try:
                     from . import legend_rules
