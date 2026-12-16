@@ -11,6 +11,10 @@ Giao thức (capture PCAPdroid 11/12/2026 12:08, cổng 6613):
   * Hết trận: S:0b-00 rồi S:49-03 ``u8 mục, u32 giá trị``: 1 = dame trận này, 2 = dame cao nhất hôm nay,
     3 = tổng dame hôm nay, 4 = hạng (+ u32 nữa, chưa rõ). Đạt mốc tổng dame thì quà gửi thư sau 00:00.
   * Chọn võ tướng = cho con đó dẫn đầu đội ra trận (C:19-001 bật / tắt từng con, con bật trước đứng đầu).
+  * Đang ở map khác: bay về thành chính bằng Thiên Hành (UITeleport.SendUseWarp) C:44-01 ``u16 scene, u8 số`` =
+    ``e1 2e 00`` -> S:07-00 tới 12001 (310, 1530) + S:44-01 ``00`` (capture VPN 14/12 4028s; game cấm khi đang đánh /
+    có tổ đội / map 10701). Bay không được thì đi bộ qua cửa: 12003 -> cửa 1 -> 12002 (130, 370) -> cửa 2 ->
+    12001 (110, 910) (capture VPN 16/12 1545s, fen tự chạy).
 """
 from __future__ import annotations
 
@@ -24,6 +28,14 @@ CITY = 0x2EE1
 NPC = 45
 NPC_POS = (1877, 1191)
 CMD = "/บอสพิเศษ บอสโลก"
+WARP_NO = 0                        # C:44-01 e1 2e 00: Thiên Hành về thành chính
+# Đi bộ dự phòng: map -> (đường tới cửa, id cửa). 12003: ngược CITY_ROUTE của legend_party (cửa 6 -> cửa 1).
+DOOR_ROUTE = {
+    0x2EE3: ([(318, 172), (344, 203), (383, 282), (449, 339), (533, 375), (614, 409), (691, 459), (763, 509),
+              (838, 562), (913, 615), (987, 669), (1061, 723), (1135, 778), (1187, 834)], 1),
+    0x2EE2: ([(133, 370), (225, 371), (313, 370), (400, 376), (492, 370), (580, 370), (671, 370), (751, 404),
+              (837, 437), (916, 475), (997, 499), (1087, 481), (1171, 503)], 2),
+}
 _EL = {"ดิน": "Thổ", "น้ำ": "Thủy", "ไฟ": "Hỏa", "ลม": "Phong", "แสง": "Quang", "มืด": "Ám"}
 
 
@@ -60,6 +72,8 @@ class _Watch:
             self.ev.append(("start", None))
         elif op == 0x0B and sub == 0x00:
             self.ev.append(("end", None))
+        elif op == 0x44 and sub == 0x01 and len(b) >= 1:
+            self.ev.append(("warp", b[0]))
         elif op == 0x49 and sub == 0x04 and len(b) >= 5:
             self.dmg, self.left = struct.unpack_from("<I", b)[0], b[4]
         elif op == 0x49 and sub == 0x03 and len(b) >= 5:
@@ -168,28 +182,94 @@ def run(client, pet=0, rules=None, max_fights=0, goal=0, smart=True, log=print, 
         p = getattr(client, "pos", None)
         return p is not None and math.hypot(p[0] - NPC_POS[0], p[1] - NPC_POS[1]) < 260
 
-    def walk():
-        """Đi bộ tới NPC như người (bước ~90, 0,4s). VPN: bot cho nhân vật trong game tự đi (legend_walk)."""
-        from . import legend_walk as W
-        if getattr(client, "scene", None) not in (None, CITY):
-            if vpn:
-                log("🚶 Fen đưa nhân vật về thành chính, tới NPC Boss Thế Giới — bot đợi (tối đa 2 phút)")
-            else:
-                log("⚠️ nhân vật không ở thành chính (map %s) — về thành chính rồi chạy lại"
-                    % hex(getattr(client, "scene", 0) or 0))
+    def scene():
+        return getattr(client, "scene", None)
+
+    def entered(timeout):
+        end = time.time() + timeout
+        while time.time() < end and client.alive and not should_stop():
+            if scene() == CITY:
+                if not vpn:                               # bot tự đăng nhập: báo đổi map xong như client
+                    sleep(random.uniform(0.6, 1.2))
+                    client.send(0x0C, 0x01)
+                    client.send(0x07, 0x01)
+                sleep(random.uniform(1.0, 2.0))
+                return True
+            sleep(0.2)
+        return scene() == CITY
+
+    def fly():
+        """Thiên Hành về thành chính (C:44-01). -> True nếu đã sang 12001."""
+        w.ev = [e for e in w.ev if e[0] != "warp"]
+        log("✈️ Bay về thành chính (Thiên Hành) tới NPC Boss Thế Giới…")
+        client.send(0x44, 0x01, struct.pack("<HB", CITY, WARP_NO))
+        r = w.take("warp", 4)
+        if entered(4 if r is None or r[1] == 0 else 0.5):
+            return True
+        log("⚠️ Bay không được%s — đi bộ qua cửa" % (" (server trả mã %d: đang có tổ đội / đang đánh?)" % r[1]
+                                                    if r is not None and r[1] else ""))
+        return False
+
+    def by_door():
+        """Đi bộ qua cửa 12003 -> 12002 -> 12001 (đường quay từ capture)."""
+        from . import legend_party as PT
+        for _ in range(3):
+            sc = scene()
+            if sc == CITY:
+                return True
+            if sc not in DOOR_ROUTE or not client.alive or should_stop():
                 return False
-        if vpn:
-            end = time.time() + 120
-            while getattr(client, "scene", None) not in (None, CITY) and time.time() < end and client.alive \
-                    and not should_stop():
+            pts, door = DOOR_ROUTE[sc]
+            p = getattr(client, "pos", None)
+            if p:
+                k = min(range(len(pts)), key=lambda i: math.dist(pts[i], p))
+                pts = pts[k:]
+            log("🚶 Đi bộ tới cửa %d (map %d)…" % (door, sc))
+            PT.walk(client, pts, should_stop, sleep=sleep, log=log, warped=lambda s0=sc: scene() != s0)
+            game_walks = vpn and not getattr(client, "_walk_fallback", False)
+            if not (game_walks and PT._wait(client, lambda s0=sc: scene() != s0, 2.5, should_stop, sleep)):
+                client.send(0x14, 0x08, struct.pack("<H", door))
+                PT._wait(client, lambda s0=sc: scene() != s0, 6.0, should_stop, sleep)
+            if scene() == sc:
+                return False
+            if not vpn:
+                sleep(random.uniform(0.6, 1.2))
+                client.send(0x0C, 0x01)
+                client.send(0x07, 0x01)
+            sleep(random.uniform(1.0, 2.0))
+        return scene() == CITY
+
+    def walk():
+        """Về thành chính (bay Thiên Hành, không được thì đi bộ qua cửa) rồi đi bộ tới NPC như người (bước ~90,
+        0,4s). VPN: bot cho nhân vật trong game tự đi (legend_walk)."""
+        from . import legend_walk as W
+        if scene() is None:
+            if not vpn:
+                client.send(0x0C, 0x01)
+                client.send(0x07, 0x01)
+            end = time.time() + 4
+            while scene() is None and time.time() < end and client.alive:
+                sleep(0.2)
+        if scene() is not None and scene() != CITY:
+            st["state"] = "Đang bay về thành chính"
+            if not fly() and not by_door():
+                if not vpn:
+                    log("⚠️ không về được thành chính (map %s) — về thành chính rồi chạy lại" % scene())
+                    return False
+                log("🚶 Bot chưa tự về được thành chính (map %s) — fen đưa nhân vật về thành chính, bot đợi (tối đa "
+                    "2 phút)" % scene())
+                end = time.time() + 120
+                while scene() != CITY and time.time() < end and client.alive and not should_stop():
+                    sleep(0.5)
+                if scene() != CITY:
+                    return False
+        if vpn and getattr(client, "pos", None) is None:
+            log("🚶 Chưa biết vị trí nhân vật — fen bấm đi 1 bước trong game để bot thấy (đợi tối đa 1 phút)")
+            end = time.time() + 60
+            while getattr(client, "pos", None) is None and time.time() < end and not should_stop():
                 sleep(0.5)
             if getattr(client, "pos", None) is None:
-                log("🚶 Chưa biết vị trí nhân vật — fen bấm đi 1 bước trong game để bot thấy (đợi tối đa 1 phút)")
-                end = time.time() + 60
-                while getattr(client, "pos", None) is None and time.time() < end and not should_stop():
-                    sleep(0.5)
-                if getattr(client, "pos", None) is None:
-                    return True
+                return True
         p = getattr(client, "pos", None)
         if p is None or near():
             return True
