@@ -73,6 +73,47 @@ RESULT = {0: "thành công", 1: "không có phó bản này", 2: "không đúng 
           9: "chưa có dấu quét (phải đánh qua 1 lần)", 10: "thiếu cấp VIP"}
 SKIP_DUNGEON = (1, 2, 5)        # PB này không dành cho nhân vật -> bỏ qua
 
+# Cờ ngày (dayilyFlag của Dungeon_C.dat, = missionFlag + 2) -> bước nhiệm vụ server gửi lúc đăng nhập (S:18-06,
+# legend_lohk.track_marks). Bước >= 1 = lượt miễn phí hôm nay đã đi. 4 PB cùng tên (4 khung cấp) dùng chung 1 cờ.
+# pcap VPN 15/12 08:35: quét PB 4 -> 18-01 12336, PB 8 -> 12344, PB 12 -> 12360, PB 1 -> 12334, PB 14 -> 12454,
+# PB 15 -> 12458; đánh PB 16 -> 12462, PB 17 -> 12505 (16/12). Mua lượt -> 18-04 xoá cờ.
+# PB 38, 61: server trả "không có phó bản này" (log 16/12) -> không có cờ, Daily bỏ qua khi đã biết dữ liệu server.
+DAILY_FLAG = {1: 12334, 14: 12454, 15: 12458, 16: 12462, 17: 12505}
+for _i in range(2, 6):
+    DAILY_FLAG[_i] = 12336
+for _i in range(6, 10):
+    DAILY_FLAG[_i] = 12344
+for _i in range(10, 14):
+    DAILY_FLAG[_i] = 12360
+
+
+def fits_level(client, did):
+    """Đúng khung cấp của PB? Chưa biết cấp nhân vật thì coi như đúng. Byte Lv của S:03-00 tối đa 200; nhân vật
+    chuyển sinh 3 thì cấp thật = Lv + 200 (Role.playerMaxLv, Logic/Dungeon.lua) mà gói này không cho biết -> nhận cả 2."""
+    lv = getattr(client, "level", None)
+    d = DUNGEONS.get(did)
+    if not lv or not d:
+        return True
+    return any(d["lv"][0] <= x <= d["lv"][1] for x in (lv, lv + 200))
+
+
+def daily_used(client, ids=None, one_per_flag=False):
+    """{id: True (lượt miễn phí hôm nay đã đi) / False (chưa đi)} theo dữ liệu server lúc đăng nhập, chỉ các PB
+    đúng cấp nhân vật. None khi chưa có dữ liệu (đăng nhập trước khi bot / VPN chạy).
+    ``one_per_flag``: mỗi cờ chỉ 1 PB (khung cấp thấp nhất hợp) — để hiện, khỏi lặp PB cùng tên khác khung cấp."""
+    marks = getattr(client, "marks", None)
+    at = getattr(client, "marks_at", None)
+    if marks is None or (at and time.strftime("%Y%m%d", time.localtime(at)) != time.strftime("%Y%m%d")):
+        return None                       # chưa có / đăng nhập từ hôm qua (qua ngày server làm mới lượt)
+    out, seen = {}, set()
+    for did in sorted(ids if ids is not None else ids_for("all")):
+        flag = DAILY_FLAG.get(did)
+        if flag is None or not fits_level(client, did) or (one_per_flag and flag in seen):
+            continue
+        seen.add(flag)
+        out[did] = marks.get(flag, 0) >= 1
+    return out
+
 
 def dname(did):
     d = DUNGEONS.get(did)
@@ -341,6 +382,21 @@ def run(client, ids=None, mode="sweep", buy=True, max_gold=None, max_buys=None, 
             order.insert(0, here)
     except Exception:
         here = None
+    used = daily_used(client, order)
+    if used is not None:
+        lv = getattr(client, "level", None)
+        order = [x for x in order if x in used or x == here]
+        order.sort(key=lambda x: (x != here, used.get(x, False)))        # chưa đi lên trước
+        show = daily_used(client, order, one_per_flag=True) or {}
+        done_n = [dname(x) for x in order if x in show and show[x]]
+        todo_n = [dname(x) for x in order if x in show and not show[x]]
+        log("📋 Theo server lúc đăng nhập%s: chưa đi %d PB%s · đã đi %d PB%s" % (
+            (" (nhân vật cấp %d)" % lv) if lv else "", len(todo_n), (": " + ", ".join(todo_n)) if todo_n else "",
+            len(done_n), (" — " + ("mua thêm lượt" if buy else "bỏ qua")) if done_n else ""))
+        for x in order:
+            if used.get(x):
+                st["dungeons"][x] = {"name": dname(x), "swept": 0, "fought": 0, "bought": 0, "gold": 0,
+                                     "note": "đã đi hôm nay", "used": True}
     try:
         for did in order:
             if should_stop():
@@ -349,8 +405,16 @@ def run(client, ids=None, mode="sweep", buy=True, max_gold=None, max_buys=None, 
                                                   "gold": 0, "note": ""})
             buys = 0
             fight_ok = True
+            free_used = bool(used and used.get(did)) and did != here
+            if free_used and not buy:
+                log("  ✓ %s: đã đi hôm nay -> bỏ qua" % dname(did))
+                continue
             while not should_stop():
-                code, res = _one_run(d, did, mode if fight_ok else "sweep", log, should_stop)
+                if free_used:                      # lượt miễn phí đã đi (server) -> khỏi quét thử, mua luôn
+                    free_used = False
+                    code, res = 4, {}
+                else:
+                    code, res = _one_run(d, did, mode if fight_ok else "sweep", log, should_stop)
                 if code == 0:
                     row["swept" if res.get("swept") else "fought"] += 1
                     st["runs"] += 1

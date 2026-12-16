@@ -11,7 +11,8 @@ Boss thế giới) bằng chính pb_api / boss_api, theo dõi từng việc + t�
 Nhiệm vụ hằng ngày (bảng 9 ô, JiugonggeMission_C.dat nhóm 101, tên ở TextData_C.dat 21345..21353):
   C:05b-02 [n][n x (nhóm u16 = 1, ô 1..9, mã u16 47..55)] = nhận quà ("nhận hết")  ->  S:05b-02 [01][01 00][ô] mỗi ô
   nhận được (pcap 15/12 10:23). C:05b-03 [01 00][ô][mã] cũng có trả lời cùng dạng (09:54), nghĩa chưa rõ.
-  S:05b-01 lúc đăng nhập: nhóm 1 = 9 x [mã u16][u32][cờ u8] (cờ chưa rõ nghĩa: đã nhận quà?).
+  S:05b-01 lúc đăng nhập: nhóm 1 = 9 x [mã u16][u32][cờ u8], cờ 1 = đã nhận quà (pcap VPN 14-16/12) -> hiện ngay khi
+  đăng nhập (legend_lohk.parse_jiugongge). PB đơn / đội đã đi hôm nay: S:18-06 (legend_pb.daily_used).
 """
 from __future__ import annotations
 
@@ -121,8 +122,9 @@ def _pb_items(st):
     for did, row in sorted((st.get("dungeons") or {}).items()):
         n = row.get("swept", 0) + row.get("fought", 0)
         note = row.get("note") or ""
-        out.append({"name": row.get("name") or str(did), "done": n > 0,
+        out.append({"name": row.get("name") or str(did), "done": n > 0 or bool(row.get("used")),
                     "state": ("✓ xong: quét %d, đánh %d" % (row.get("swept", 0), row.get("fought", 0)) if n
+                              else "✓ đã đi hôm nay (trước khi bot chạy)" if row.get("used")
                               else (note or "không đánh được"))
                              + ((", mua %d lượt" % row["bought"]) if row.get("bought") else "")})
     return out
@@ -463,6 +465,31 @@ def daily_claim(tab):
     return _j({"ok": True})
 
 
+SERVER_IDLE = ("chưa chạy", "đã đi hết hôm nay")
+
+
+def _server_view(r, c):
+    """Trước khi chạy: điền trạng thái PB đơn / đội theo dữ liệu server lúc đăng nhập (S:18-06, legend_pb.daily_used),
+    để đăng nhập máy mới vẫn thấy PB nào hôm nay đã đi (trước đây chỉ nhớ trong app -> máy mới hiện chưa đi hết)."""
+    if c is None or r.running:
+        return
+    from . import legend_pb as P
+    for key, kind in (("pb_solo", "solo"), ("pb_team", "team")):
+        step = r.steps.get(key)
+        if step is None or step["state"] not in SERVER_IDLE:
+            continue
+        used = P.daily_used(c, P.ids_for(kind), one_per_flag=True)
+        if not used:
+            continue
+        step["items"] = [{"name": P.dname(i), "done": u, "state": "✓ đã đi hôm nay" if u else "chưa đi"}
+                         for i, u in used.items()]
+        n = sum(1 for u in used.values() if u)
+        step["state"] = "đã đi hết hôm nay" if n == len(used) else "chưa chạy"
+        lv = getattr(c, "level", None)
+        step["note"] = "Theo server lúc đăng nhập%s: đã đi %d/%d PB — bấm ▶ thì bot chỉ đi PB chưa đi, PB đã đi thì " \
+                       "chỉ mua thêm lượt" % ((" (nhân vật cấp %d)" % lv) if lv else "", n, len(used))
+
+
 def daily_status(tab, since=0):
     tab = str(tab)
     r = _run(tab)
@@ -470,7 +497,14 @@ def daily_status(tab, since=0):
     with _LOCK:
         lines = r.lines[max(0, since - r.base):]
         nxt = r.base + len(r.lines)
+    c = sess.get(tab)
+    try:
+        _server_view(r, c)
+    except Exception:
+        pass
     ok = set(r.claim.get("ok", []))
+    jgg = getattr(c, "jgg", None) or {}
+    ok |= {mid for mid, got in jgg.items() if got}         # ô đã nhận quà (server gửi lúc đăng nhập, S:05b-01)
     missions = [{"id": mid, "name": name, "need": n, "claimed": mid in ok, "manual": MANUAL.get(mid, "")}
                 for mid, name, n in MISSIONS]
     return _j({"running": r.running, "claiming": r.claiming, "current": r.current, "next": nxt, "lines": lines,
