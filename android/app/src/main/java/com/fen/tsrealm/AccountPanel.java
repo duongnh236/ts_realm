@@ -3328,6 +3328,13 @@ class AccountPanel extends LinearLayout {
             pushRules();
         });
         box.addView(on);
+        CheckBox it = Ui.check(c, "🧪 Dùng vật phẩm khi không có skill hồi — cả đội không ai dùng được skill hồi máu / hồi SP "
+                + "thì nhân vật dùng thuốc trong túi (món nhỏ nhất đủ bù) cho người dưới ngưỡng", t.optBoolean("item", true));
+        it.setOnCheckedChangeListener((b, y) -> {
+            try { t.put("item", y); } catch (Exception ignored) {}
+            pushRules();
+        });
+        box.addView(it);
         box.addView(pctRow(c, t, "hp", "❤ Hồi máu khi có người dưới (%)", 60, 5, 95));
         box.addView(pctRow(c, t, "mp", "💧 Hồi mana (SP) khi có người dưới (%)", 40, 5, 95));
         box.addView(Ui.text(c, "Ngưỡng chung cho cả đội. Cam Lâm, Thanh Lưu, Miêu Thủy hồi HP + SP cả đội ngay: dùng khi có người dưới ❤ hoặc dưới 💧.", 11, Ui.DIM));
@@ -3385,6 +3392,7 @@ class AccountPanel extends LinearLayout {
             case "sp": return 0xFF6FB6FF;        // hồi SP
             case "hồi": return 0xFF5EE39B;       // hồi máu
             case "hồi SP": return 0xFF6FB6FF;    // hồi SP
+            case "item": return 0xFFE0A0FF;      // dùng vật phẩm
             default: return 0xFF9AA0AA;          // đánh thường / dự phòng
         }
     }
@@ -3402,6 +3410,7 @@ class AccountPanel extends LinearLayout {
             case "effect": return "hiệu ứng";
             case "sp": return "hồi SP";
             case "hồi": return "hồi máu";
+            case "item": return "thuốc";
             default: return why;
         }
     }

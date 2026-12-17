@@ -360,7 +360,8 @@ _LOCK = threading.Lock()
 
 
 def _team(v, nv=None):
-    """Ngưỡng chung cả đội: {"auto": bật tự hồi máu / mana cho cả đội, "hp", "mp" (%)}. Rule cũ (ngưỡng
+    """Ngưỡng chung cả đội: {"auto": bật tự hồi máu / mana cho cả đội, "item": hết skill hồi thì
+    nhân vật dùng thuốc trong túi, "hp", "mp" (%)}. Rule cũ (ngưỡng
     từng đơn vị) -> lấy của nhân vật."""
     v = v if isinstance(v, dict) else {}
     nv = nv if isinstance(nv, dict) else {}
@@ -371,7 +372,8 @@ def _team(v, nv=None):
             return max(lo, min(hi, int(x if x is not None else (nv.get(key) or d))))
         except (TypeError, ValueError):
             return d
-    return {"auto": v.get("auto", True) is not False, "hp": pct("hp", 60, 5, 95), "mp": pct("mp", 40, 5, 95)}
+    return {"auto": v.get("auto", True) is not False, "item": v.get("item", True) is not False,
+            "hp": pct("hp", 60, 5, 95), "mp": pct("mp", 40, 5, 95)}
 
 
 def set_rules(tab, rules, client=None):

@@ -513,6 +513,8 @@ class SmartAI:
         self.cfg.update(config or {})
         self.team = {}                 # ngưỡng chung cả đội (rules["_team"]): auto, hp, mp
         self.raw = None                # hàm(đơn vị, skill, bump) -> (số lần, dame / mục tiêu) đo thật, hoặc None
+        self.potion = None             # hàm("hp"|"sp", thiếu) -> (mã đồ, tên, lượng hồi) thuốc trong túi, hoặc None
+        self.can = {"hp": True, "sp": True}   # lượt này đội có đơn vị dùng được skill hồi máu / hồi SP không
         self.reset()
 
     def reset(self):
@@ -888,9 +890,43 @@ class SmartAI:
             return got[0], got[1], _why_sp(got[1])
         return None
 
+    def item_care(self, me, units):
+        """Không đơn vị nào của mình dùng được skill hồi máu / hồi SP lượt này -> nhân vật dùng thuốc trong túi lên
+        người thấp nhất dưới ngưỡng (máu trước). -> (("item", mã, tên), đích, lý do) hoặc None."""
+        if self.potion is None:
+            return None
+        allies = [u for u in units if u.ally and u.alive]
+        for kind in ("hp", "sp"):
+            if self.can.get(kind):
+                continue
+            if kind == "hp":
+                low = [u for u in allies if u.pct < self.cfg["heal_hp"] and not self._claimed(u.pos, "heal")]
+                key = lambda u: u.pct
+            else:
+                low = [u for u in allies if u.maxsp and u.sp / float(u.maxsp) < self.th_mp
+                       and not self._claimed(u.pos, "mp")]
+                key = lambda u: u.sp / float(u.maxsp or 1)
+            if not low:
+                continue
+            tgt = min(low, key=key)
+            need = (tgt.maxhp - tgt.hp) if kind == "hp" else (tgt.maxsp - tgt.sp)
+            got = self.potion(kind, need)
+            if not got:
+                continue
+            iid, name, _amt = got
+            self.claim[(tgt.pos, "heal" if kind == "hp" else "mp")] = self.turn
+            why = ("item·%s HP %d%%" % (_short(tgt), round(tgt.pct * 100))) if kind == "hp" else \
+                ("item·%s SP %d%%" % (_short(tgt), round(tgt.sp * 100.0 / (tgt.maxsp or 1))))
+            return ("item", iid, name), tgt, why
+        return None
+
     def _decide(self, me, sks, units, rule, mode, auto):
         if auto or mode == "smart":
             got = self.team_care(me, sks, units)
+            if got:
+                return got
+        if auto and me.main and (self.team or {}).get("item", True) is not False:
+            got = self.item_care(me, units)
             if got:
                 return got
         if mode == "pick":
@@ -1423,6 +1459,36 @@ class Fighter:
             return 0, 0.0, T.get(key, 0)
         return row[0], row[1] / float(row[2]), T.get(key, 0)
 
+    def potion(self, kind, need):
+        """Thuốc ``kind`` ("hp" / "sp") trong túi (legend_items) -> (mã, tên, lượng hồi): món nhỏ nhất đủ bù ``need``,
+        không món nào đủ thì món hồi nhiều nhất. Chỉ đồ ăn / thuốc (kd 17/18, thuộc tính HP / SP), không đụng đồ khác."""
+        inv = getattr(self.c, "inv", None) or {}
+        bag = inv.get("bag") or {}
+        if not bag:
+            return None
+        try:
+            from .legend_items import _json
+            from .realm_login import potion_heal
+            from .legend_lohk import item_name
+        except Exception:
+            return None
+        data = _json("items_gamedata.json") or {}
+        used = getattr(self, "_used_items", {})
+        cand = {}
+        for it in list(bag.values()):
+            iid = it.get("id")
+            if not iid or (it.get("qty") or 0) - used.get(iid, 0) <= 0:
+                continue
+            h = potion_heal(data.get(hex(iid)) or {})
+            amt = (h or (0, 0))[0 if kind == "hp" else 1]
+            if amt > 0:
+                cand[iid] = amt
+        if not cand:
+            return None
+        ok = [i for i, a in cand.items() if a >= need]
+        iid = min(ok, key=lambda i: cand[i]) if ok else max(cand, key=lambda i: cand[i])
+        return iid, item_name(iid), cand[iid]
+
     def extras_of(self, u):
         """{skill: "VK" | "Hồn"} thêm cho võ tướng ``u`` (vũ khí chuyên dụng + hồn đang gắn), chỉ skill bấm được."""
         if u.main or not u.mine:
@@ -1474,6 +1540,18 @@ class Fighter:
         self.ai.turn = self.turns
         self.ai.team = (getattr(self.c, "rules", None) or {}).get("_team") or {}
         self.ai.raw = self.raw
+        self.ai.potion = self.potion
+        self.ai.can = {"hp": False, "sp": False}
+        for u in mine:                      # đội có ai dùng được skill hồi máu / hồi SP lượt này (không thì dùng thuốc)
+            for k in self.skills_of(u):
+                sd = skill(k) or {}
+                if sd.get("sp", 0) > u.sp:
+                    continue
+                if sd.get("heal"):
+                    self.ai.can["hp"] = True
+                if sd.get("sprec") or _hpsp(sd):
+                    self.ai.can["sp"] = True
+        self._used_items = {}
         for u in units:                     # đơn vị đánh dame: buff / khiên ưu tiên trước
             if u.ally:
                 r = self.rule_of(u) if u.mine else None
@@ -1496,6 +1574,16 @@ class Fighter:
                 except Exception as e:                   # bất kỳ lỗi nào: đánh thường
                     self.errors += 1
                     sid, tgt, why = ATTACK, foes[0], "lỗi AI: %s" % e
+            if isinstance(sid, tuple):              # ("item", mã đồ, tên): nhân vật dùng thuốc trong túi
+                _k, iid, name = sid
+                self._used_items[iid] = self._used_items.get(iid, 0) + 1
+                # C:32-02 dùng đồ trong trận: cùng bố cục C:32-01, mã đồ thay mã skill. Suy từ TS Realm (capture 27/11
+                # "02 00 nguồn đích mã đồ đuôi"), CHƯA có capture TS Legend.
+                self.c.send(0x32, 0x02, bytes(me.pos) + bytes(tgt.pos) + struct.pack("<H", iid)
+                            + bytes([self.rnd.randint(1, 220), self.rnd.randint(0, 255)]))
+                self._say("[L%d] %s -> dùng vật phẩm %s cho %s (%s) @%s" % (self.turns, self._who(me), name,
+                                                                         _short(tgt), why, tgt.pos))
+                continue
             self.sent[me.pos] = sid
             self.c.send(0x32, 0x01, bytes(me.pos) + bytes(tgt.pos) + struct.pack("<H", sid)
                         + bytes([self.rnd.randint(1, 220), self.rnd.randint(0, 255)]))
