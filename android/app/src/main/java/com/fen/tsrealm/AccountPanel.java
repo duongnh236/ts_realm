@@ -3306,10 +3306,11 @@ class AccountPanel extends LinearLayout {
             JSONObject nv = rules().optJSONObject("nv");
             try {
                 t.put("auto", true).put("hp", nv == null ? 60 : nv.optInt("hp", 60))
-                        .put("regen", nv == null ? 90 : nv.optInt("regen", 90)).put("mp", nv == null ? 40 : nv.optInt("mp", 40));
+                        .put("mp", nv == null ? 40 : nv.optInt("mp", 40));
                 rules().put("_team", t);
             } catch (Exception ignored) {}
         }
+        t.remove("regen");                              // bản cũ: Cam Lâm… tưởng là hồi theo lượt (thật ra hồi HP + SP ngay)
         return t;
     }
 
@@ -3319,7 +3320,7 @@ class AccountPanel extends LinearLayout {
         LinearLayout box = new LinearLayout(c);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(0, Ui.dp(c, 10), 0, 0);
-        CheckBox on = Ui.check(c, "💚 Tự buff máu / mana cho cả đội — đơn vị nào có skill hồi máu, hồi theo lượt (Cam Lâm, "
+        CheckBox on = Ui.check(c, "💚 Tự buff máu / mana cho cả đội — đơn vị nào có skill hồi máu, hồi HP + SP (Cam Lâm, "
                 + "Thanh Lưu, Miêu Thủy…), hồi SP, hồi sinh cũng tự dùng cho người dưới ngưỡng (thấp nhất trước), ở mọi rule, "
                 + "không cần chọn skill từng đơn vị", t.optBoolean("auto", true));
         on.setOnCheckedChangeListener((b, y) -> {
@@ -3328,9 +3329,8 @@ class AccountPanel extends LinearLayout {
         });
         box.addView(on);
         box.addView(pctRow(c, t, "hp", "❤ Hồi máu khi có người dưới (%)", 60, 5, 95));
-        box.addView(pctRow(c, t, "regen", "🌧 Buff hồi máu theo lượt (Cam Lâm, Thanh Lưu…) khi dưới (%)", 90, 5, 100));
         box.addView(pctRow(c, t, "mp", "💧 Hồi mana (SP) khi có người dưới (%)", 40, 5, 95));
-        box.addView(Ui.text(c, "Ngưỡng chung cho cả đội. 100% ở dòng 🌧 = luôn giữ buff hồi theo lượt trên cả đội.", 11, Ui.DIM));
+        box.addView(Ui.text(c, "Ngưỡng chung cho cả đội. Cam Lâm, Thanh Lưu, Miêu Thủy hồi HP + SP cả đội ngay: dùng khi có người dưới ❤ hoặc dưới 💧.", 11, Ui.DIM));
         return box;
     }
 
@@ -3383,7 +3383,8 @@ class AccountPanel extends LinearLayout {
             case "dispel": return 0xFFFF8AD8;    // xoá khiên địch: hồng
             case "effect": return 0xFFFF8AD8;    // làm yếu / đòn kèm hiệu ứng
             case "sp": return 0xFF6FB6FF;        // hồi SP
-            case "regen": return 0xFF5EE3C8;     // hồi theo lượt
+            case "hồi": return 0xFF5EE39B;       // hồi máu
+            case "hồi SP": return 0xFF6FB6FF;    // hồi SP
             default: return 0xFF9AA0AA;          // đánh thường / dự phòng
         }
     }
@@ -3400,7 +3401,7 @@ class AccountPanel extends LinearLayout {
             case "dispel": return "xoá khiên";
             case "effect": return "hiệu ứng";
             case "sp": return "hồi SP";
-            case "regen": return "hồi theo lượt";
+            case "hồi": return "hồi máu";
             default: return why;
         }
     }

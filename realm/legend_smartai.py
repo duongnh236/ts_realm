@@ -33,16 +33,18 @@ import time
 ATTACK = 10000          # Đấu Vật (đánh thường, 0 SP)
 DEFEND = 17001          # phòng thủ
 HP, SP, MAXHP, MAXSP = 25, 26, 205, 206
-def _regen(s):
-    """Hồi máu theo lượt (Cam Lâm, Thanh Lưu, Miêu Thủy, Quang Tuyền Quán Chú: Npc_C w=14): dùng như buff, đặt
-    trước lên đồng đội chưa có, không đợi máu thấp."""
+def _hpsp(s):
+    """Hồi HP + SP ngay (Skill_C w=14: Cam Lâm, Thanh Lưu, Miêu Thủy, Quang Tuyền Quán Chú). Pcap 15–16/12: 1 lần
+    dùng S:32-01 cộng HP (+ SP) cho CẢ phe mình cùng lúc, không hồi theo lượt."""
     return bool(s) and s.get("w") == 14
 
 
+def _team_heal(s):
+    return bool(s) and (_hpsp(s) or s.get("n", 1) >= 3)
+
+
 def _slot(s):
-    """Ô hiệu ứng của skill hỗ trợ trên đích: khiên / kính (biến hoá 222), cường (225), hồi theo lượt."""
-    if _regen(s):
-        return "regen"
+    """Ô hiệu ứng của skill hỗ trợ trên đích: khiên / kính (biến hoá 222), cường (225)."""
     return "vary" if (s.get("shield") or s.get("guard")) else "strong"
 
 
@@ -62,6 +64,14 @@ def _short(u):
         d = npc_info(u.npc)
         n = d[4] if d and len(d) > 4 and d[4] else ""
     return (n[:12] if n else "ô %s" % (getattr(u, "pos", ""),))
+
+
+def _why_hp(u):
+    return "hồi·%s HP %d%%" % (_short(u), round(u.pct * 100))
+
+
+def _why_sp(u):
+    return "hồi SP·%s %d%%" % (_short(u), round(u.sp * 100.0 / (u.maxsp or 1)))
 
 
 def _pct(v, d):
@@ -501,7 +511,7 @@ class SmartAI:
     def __init__(self, config=None):
         self.cfg = dict(CONFIG)
         self.cfg.update(config or {})
-        self.team = {}                 # ngưỡng chung cả đội (rules["_team"]): auto, hp, regen, mp
+        self.team = {}                 # ngưỡng chung cả đội (rules["_team"]): auto, hp, mp
         self.raw = None                # hàm(đơn vị, skill, bump) -> (số lần, dame / mục tiêu) đo thật, hoặc None
         self.reset()
 
@@ -514,8 +524,6 @@ class SmartAI:
         self.cc_fail, self.last_cc, self.buff_turn = {}, {}, {}
         self.buffed = {}               # (ô đích, skill) -> lượt đã buff; (None, skill) = buff cả đội
         self.claim = {}                # (ô đích, ô hiệu ứng) -> lượt: đơn vị khác của mình đã chọn buff ô đó lượt này
-        self.regen_at = {}             # ô đồng đội -> lượt được hồi theo lượt (Cam Lâm…)
-        self.th_regen = 0.9            # rule "regen": buff hồi theo lượt khi đồng đội dưới mức máu này (1.0 = luôn)
         self.th_mp = 0.4               # rule "mp": hồi mana khi đồng đội dưới mức SP này
 
     # ---- đánh giá
@@ -602,32 +610,33 @@ class SmartAI:
                 return r, dead
 
     def heal(self, me, sks, units):
-        """Hồi máu (1 lượt 2 đơn vị của mình không hồi cùng 1 người: claim "heal")."""
-        low, lowest = [], None
-        for u in units:
-            if not (u.ally and u.alive) or self._claimed(u.pos, "heal"):
-                continue
-            if u.pct < self.cfg["group_heal_hp"]:
-                low.append(u)
-            th = self.cfg["heal_main_hp"] if u.main else self.cfg["heal_hp"]
-            if u.pct < th and (lowest is None or u.pct < lowest.pct):
-                lowest = u
-        if len(low) >= self.cfg["group_heal_n"]:
-            g = self._pick(sks, lambda s, i: s.get("heal") and not _regen(s) and s.get("n", 1) >= 3
-                           and self.can_pay(me, i) and s["n"])
-            if g:
-                for u in low:
-                    self.claim[(u.pos, "heal")] = self.turn
-                return g, lowest or min(low, key=lambda u: u.pct)
-        if lowest:
-            one = self._pick(sks, lambda s, i: s.get("heal") and self.can_pay(me, i)
-                             and not (_regen(s) and (self._has_regen(lowest) or self._claimed(lowest.pos, "regen")))
-                             and (10 - s.get("sp", 0) / 20.0) - (5 if _regen(s) else 0))
-            if one:
-                self.claim[(lowest.pos, "heal")] = self.turn
-                if _regen(skill(one)):
-                    self._mark_regen(lowest)
-                return one, lowest
+        """Hồi máu người dưới ngưỡng ❤ (thấp nhất trước). Skill hồi cả đội (Cam Lâm… / n >= 3) khi >= 2 người thấp
+        hoặc không có skill hồi 1 người. 1 lượt 2 đơn vị của mình không hồi cùng 1 người (claim "heal")."""
+        allies = [u for u in units if u.ally and u.alive]
+        low = [u for u in allies if u.pct < self.cfg["group_heal_hp"] and not self._claimed(u.pos, "heal")]
+        lowest = min((u for u in low if u.pct < (self.cfg["heal_main_hp"] if u.main else self.cfg["heal_hp"])),
+                     key=lambda u: u.pct, default=None)
+        if lowest is None:
+            return None
+        team = self._pick(sks, lambda s, i: s.get("heal") and _team_heal(s) and self.can_pay(me, i)
+                          and 10 - s.get("sp", 0) / 20.0)
+        one = self._pick(sks, lambda s, i: s.get("heal") and not _team_heal(s) and self.can_pay(me, i)
+                         and 10 - s.get("sp", 0) / 20.0)
+        sid = team if team and (len(low) >= self.cfg["group_heal_n"] or not one) else one
+        if not sid:
+            return None
+        self._claim_heal(sid, lowest, allies)
+        return sid, lowest
+
+    def _claim_heal(self, sid, tgt, allies):
+        s = skill(sid) or {}
+        if _team_heal(s):
+            for u in allies:                       # hồi cả đội: đơn vị khác không hồi trùng lượt này
+                self.claim[(u.pos, "heal")] = self.turn
+                if _hpsp(s):
+                    self.claim[(u.pos, "mp")] = self.turn
+        else:
+            self.claim[(tgt.pos, "heal")] = self.turn
 
     @staticmethod
     def _cures(s, st):
@@ -662,7 +671,7 @@ class SmartAI:
                     return d, u
 
     def _buffable(self, s):
-        return bool(s) and (s.get("shield") or s.get("buff") or s.get("guard")) and not s.get("atk") and not _regen(s)
+        return bool(s) and (s.get("shield") or s.get("buff") or s.get("guard")) and not s.get("atk") and not s.get("heal")
 
     def _buff_target(self, me, sid, units):
         """Đích tốt nhất cho buff / khiên ``sid``: đồng đội CHƯA có (theo trạng thái server + đã buff 3 lượt gần đây +
@@ -836,8 +845,8 @@ class SmartAI:
     def decide(self, me, sks, units, rule=None):
         """-> (skill, đơn vị đích, lý do). Không có địch nào -> (DEFEND, me, "def").
         ``rule`` {"mode": smart|power|effect|support|pick, "skills": [...], "sel": {...}} (legend_rules).
-        Ngưỡng hồi máu / hồi theo lượt / hồi mana là CHUNG cả đội (``self.team`` = rules["_team"]); bật "auto" thì
-        đơn vị nào có skill hồi máu / hồi theo lượt / hồi SP / hồi sinh cũng tự lo cho đồng đội dưới ngưỡng, ở mọi rule."""
+        Ngưỡng hồi máu ❤ / hồi mana 💧 là CHUNG cả đội (``self.team`` = rules["_team"]); bật "auto" thì
+        đơn vị nào có skill hồi máu / hồi HP+SP (Cam Lâm…) / hồi SP / hồi sinh cũng tự lo cho đồng đội dưới ngưỡng, ở mọi rule."""
         for u in units:
             if not u.ally:
                 u.threat = self.threat(u)
@@ -847,7 +856,6 @@ class SmartAI:
         team = self.team or {}
         auto = team.get("auto", True) is not False
         th = _pct(team.get("hp"), 60)
-        self.th_regen = _pct(team.get("regen"), 90)
         self.th_mp = _pct(team.get("mp"), 40)
         self.keep = 0
         low = any(u.ally and u.alive and u.pct < max(th, self.cfg.get("keep_heal_below", 1.0)) for u in units) or \
@@ -865,27 +873,24 @@ class SmartAI:
         finally:
             self.cfg["heal_hp"], self.cfg["heal_main_hp"], self.cfg["group_heal_hp"] = old
 
-    def team_care(self, me, sks, units, regen=True):
-        """Lo máu / mana cả đội bằng mọi skill của đơn vị: hồi sinh -> hồi máu dưới ngưỡng ❤ -> hồi SP dưới 💧 ->
-        hồi theo lượt (Cam Lâm…) dưới 🌧. Người thấp nhất trước; 2 đơn vị của mình không cùng lo 1 người 1 lượt."""
+    def team_care(self, me, sks, units):
+        """Lo máu / mana cả đội bằng mọi skill của đơn vị: hồi sinh -> hồi máu dưới ngưỡng ❤ -> hồi SP dưới 💧
+        (Cam Lâm… hồi cả HP lẫn SP nên dùng cho cả 2). Người thấp nhất trước; 2 đơn vị của mình không cùng lo 1 người
+        1 lượt."""
         got = self.revive(me, sks, units)
         if got:
             return got[0], got[1], "revive·" + _short(got[1])
         got = self.heal(me, sks, units)
         if got:
-            return got[0], got[1], "heal·%s %d%%" % (_short(got[1]), round(got[1].pct * 100))
+            return got[0], got[1], _why_hp(got[1])
         got = self.mana(me, sks, units)
         if got:
-            return got[0], got[1], "sp·%s %d%%" % (_short(got[1]), round(got[1].sp * 100.0 / (got[1].maxsp or 1)))
-        if regen:
-            got = self.regen(me, sks, units)
-            if got:
-                return got[0], got[1], "regen·%s %d%%" % (_short(got[1]), round(got[1].pct * 100))
+            return got[0], got[1], _why_sp(got[1])
         return None
 
     def _decide(self, me, sks, units, rule, mode, auto):
         if auto or mode == "smart":
-            got = self.team_care(me, sks, units, regen=mode != "smart")
+            got = self.team_care(me, sks, units)
             if got:
                 return got
         if mode == "pick":
@@ -915,7 +920,10 @@ class SmartAI:
                 return got[0], got[1], "revive·" + _short(got[1])
             got = self.heal(me, pool, units)
             if got:
-                return got[0], got[1], "heal·%s %d%%" % (_short(got[1]), round(got[1].pct * 100))
+                return got[0], got[1], _why_hp(got[1])
+            got = self.mana(me, pool, units)
+            if got:
+                return got[0], got[1], _why_sp(got[1])
             got = self.cleanse(me, pool, units)
             if got:
                 return got[0], got[1], "cleanse·" + _short(got[1])
@@ -924,13 +932,11 @@ class SmartAI:
                 return got
             # không ai cần hỗ trợ: đánh bằng skill dame mạnh nhất của đơn vị (không đứng Đấu Vật khi còn skill + SP)
             return self._attack(me, dmg_all, units, plain=True)
-        for name in ("cleanse", "dispel", "control", "buff", "regen"):
+        for name in ("cleanse", "dispel", "control", "buff"):
             got = getattr(self, name)(me, sks, units)
             if got:
                 if name == "buff":
                     return got[0], got[1], "buff·" + _short(got[1])
-                if name == "regen":
-                    return got[0], got[1], "regen·%s %d%%" % (_short(got[1]), round(got[1].pct * 100))
                 return got[0], got[1], name
         return self._attack(me, sks, units)
 
@@ -1003,46 +1009,19 @@ class SmartAI:
 
     def support(self, me, sks, units):
         """Rule Hỗ Trợ: khiên / buff cho đồng đội chưa có (lần lượt từng người, ưu tiên đơn vị đánh dame), buff cả
-        đội, hồi SP, hồi theo lượt."""
-        allies = [u for u in units if u.ally and u.alive]
+        đội. (Hồi máu / SP: heal / mana.)"""
         best = None
         for sid in sks:
             s = skill(sid) or {}
-            if not self.can_pay(me, sid):
-                continue
-            if s.get("sprec"):
-                low = [u for u in allies if u.maxsp and u.sp / float(u.maxsp) < self.th_mp
-                       and not self._claimed(u.pos, "mp")]
-                if low:
-                    tgt = min(low, key=lambda u: u.sp / float(u.maxsp or 1))
-                    sc = 3.0
-                    if best is None or sc > best[0]:
-                        best = (sc, sid, tgt, "sp")
-                continue
-            if _regen(s):
-                got = self.regen(me, [sid], units, mark=False)
-                if got:
-                    sc = 2.5 + (1 - got[1].pct)
-                    if best is None or sc > best[0]:
-                        best = (sc, sid, got[1], "regen")
-                continue
-            if not (s.get("shield") or s.get("buff") or s.get("guard")):
+            if not (self.can_pay(me, sid) and self._buffable(s)):
                 continue
             got = self._buff_target(me, sid, units)
             if got and (best is None or got[1] > best[0]):
-                best = (got[1], sid, got[0], "buff")
+                best = (got[1], sid, got[0])
         if best is None:
             return None
-        if best[3] == "buff":
-            self._mark_buff(best[1], best[2])
-        elif best[3] == "regen":
-            self._mark_regen(best[2])
-        elif best[3] == "sp":
-            self.claim[(best[2].pos, "mp")] = self.turn
-        u = best[2]
-        why = "sp·%s %d%%" % (_short(u), round(u.sp * 100.0 / (u.maxsp or 1))) if best[3] == "sp" else \
-            "%s·%s" % (best[3], _short(u)) + (" %d%%" % round(u.pct * 100) if best[3] == "regen" else "")
-        return best[1], u, why
+        self._mark_buff(best[1], best[2])
+        return best[1], best[2], "buff·" + _short(best[2])
 
     def _fresh(self, pos, sid):
         """Đích (hoặc cả đội khi pos None) vừa được buff skill ``sid`` trong 3 lượt gần đây (kể cả lượt này)."""
@@ -1062,48 +1041,27 @@ class SmartAI:
     def _claimed(self, pos, slot):
         return self.claim.get((pos, slot)) == self.turn
 
-    def _has_regen(self, u):
-        t = self.regen_at.get(u.pos)
-        return t is not None and self.turn - t < 3
-
-    def _mark_regen(self, u):
-        self.regen_at[u.pos] = self.turn
-        self.claim[(u.pos, "regen")] = self.turn
-
-    def regen(self, me, sks, units, only=None, mark=True):
-        """Hồi theo lượt (Cam Lâm…) lên đồng đội chưa có, dưới ngưỡng 🌧 (máu thấp nhất trước). ``only``: chỉ xét
-        đơn vị này."""
-        cand = [x for x in sks if _regen(skill(x)) and self.can_pay(me, x)]
-        if not cand:
-            return None
-        allies = [only] if only is not None else [u for u in units if u.ally and u.alive]
-        free = [u for u in allies if u.alive and not self._has_regen(u) and not self._claimed(u.pos, "regen")
-                and not self._claimed(u.pos, "heal")
-                and (u.pct < self.th_regen or self.th_regen >= 1.0 or only is not None)]
-        if not free:
-            return None
-        tgt = min(free, key=lambda u: (u.pct, not u.main))
-        sid = max(cand, key=lambda x: (skill(x) or {}).get("n", 1))
-        if mark:
-            self._mark_regen(tgt)
-        return sid, tgt
-
     def mana(self, me, sks, units):
-        """Hồi SP cho đồng đội dưới ngưỡng 💧 (ít SP nhất trước)."""
-        cand = [x for x in sks if (skill(x) or {}).get("sprec") and self.can_pay(me, x)]
+        """Hồi SP cho đồng đội dưới ngưỡng 💧 (ít SP nhất trước): skill hồi SP, hoặc Cam Lâm… (hồi cả HP + SP)."""
+        cand = [x for x in sks if ((skill(x) or {}).get("sprec") or _hpsp(skill(x))) and self.can_pay(me, x)]
         if not cand:
             return None
-        low = [u for u in units if u.ally and u.alive and u.maxsp and u.sp / float(u.maxsp) < self.th_mp
+        allies = [u for u in units if u.ally and u.alive]
+        low = [u for u in allies if u.maxsp and u.sp / float(u.maxsp) < self.th_mp
                and not self._claimed(u.pos, "mp")]
         if not low:
             return None
         tgt = min(low, key=lambda u: (u.sp / float(u.maxsp or 1), not u.main))
-        self.claim[(tgt.pos, "mp")] = self.turn
-        return max(cand, key=lambda x: (skill(x) or {}).get("n", 1)), tgt
+        sid = max(cand, key=lambda x: (bool((skill(x) or {}).get("sprec")), (skill(x) or {}).get("n", 1)))
+        if _hpsp(skill(sid)):
+            self._claim_heal(sid, tgt, allies)
+        else:
+            self.claim[(tgt.pos, "mp")] = self.turn
+        return sid, tgt
 
     def pick(self, me, sks, units):
         """Skill chọn sẵn: mỗi lượt chọn THEO TÌNH HUỐNG trong các skill đã chọn (thứ tự chỉ để ưu tiên khi ngang):
-        hồi sinh / hồi máu / hồi SP / hồi theo lượt khi có người dưới ngưỡng -> giải -> khống chế con nguy hiểm chưa
+        hồi sinh / hồi máu / hồi SP khi có người dưới ngưỡng -> giải -> khống chế con nguy hiểm chưa
         dính -> xoá khiên địch -> buff người chưa có -> đánh: đông quái thì đánh lan (trúng nhiều nhất), 1 con / boss
         thì đòn đơn mạnh nhất (đo dame thật). Không skill nào dùng được thì đánh thường."""
         es = [u for u in units if not u.ally and u.alive and self.targetable(u)]
