@@ -103,6 +103,12 @@ CONFIG = {
     "extra_bonus": 1.1,           # skill vũ khí chuyên dụng: hơi ưu tiên khi ngang dame (hồn: không cộng)
     "keep_heal_below": 0.6,       # chỉ chừa SP hồi máu khi phe mình có người dưới mức máu này
     "keep_heal_sp": True,         # có skill hồi máu / hồi sinh thì skill khác phải chừa đủ SP cho nó
+    # Chia dame trong lượt (như combat_rules.spread của TS Realm): đơn vị sau của mình biết dame đơn vị trước đã
+    # "hẹn" vào con nào, không đánh dồn vào con đã đủ chết; con hạ được hẳn bằng đòn này thì được cộng thêm.
+    "spread_damage": True, "finish_bonus": 0.5,
+    # Trận dễ: dame cả đội đo được (dmg_learn) hạ hết địch trong chừng ấy lượt, không boss, không con nào nguy hiểm
+    # quá easy_max_threat -> bỏ bước khống chế / buff, đánh luôn. Chưa đo đủ dame thì giữ thứ tự cũ.
+    "easy_skip": True, "easy_turns": 1.5, "easy_max_threat": 4.5,
 }
 
 _DB = None
@@ -559,6 +565,9 @@ class SmartAI:
         self.buffed = {}               # (ô đích, skill) -> lượt đã buff; (None, skill) = buff cả đội
         self.claim = {}                # (ô đích, ô hiệu ứng) -> lượt: đơn vị khác của mình đã chọn buff ô đó lượt này
         self.th_mp = 0.4               # rule "mp": hồi mana khi đồng đội dưới mức SP này
+        self.booked = {}               # ô địch -> dame đơn vị của mình đã hẹn đánh vào lượt này
+        self.booked_turn = None
+        self.team_dmg = None           # dame cả đội / lượt ước từ số đo thật (Fighter đặt mỗi lượt), None = chưa đủ
 
     # ---- đánh giá
     def threat(self, u):
@@ -605,29 +614,87 @@ class SmartAI:
                 best, score = sid, v
         return best
 
-    def _hit_value(self, s, el_att, units, tgt):
+    def _left(self, u):
+        """Máu còn lại của ``u`` sau dame đơn vị khác của mình đã hẹn lượt này."""
+        if not self.cfg.get("spread_damage", True):
+            return u.hp
+        return u.hp - self.booked.get(u.pos, 0)
+
+    def _el_factor(self, s, el_att, u):
+        el = s["el"] if s.get("el") and s["el"] != 5 else el_att
+        f = 1.0
+        if BEATS.get(el) == u.el:
+            f *= self.cfg["element_bonus"]
+        if BEATS.get(u.el) == el:
+            f /= self.cfg["element_bonus"]
+        return f
+
+    def _hit_value(self, s, el_att, units, tgt, est=None):
+        """Giá trị nhắm ``tgt`` bằng skill ``s``. ``est``: dame đo thật / mục tiêu (None = chưa đo): có thì tính theo máu
+        THẬT còn lại (trừ dame đồng đội đã hẹn) — phần máu đòn này lấy được, hạ hẳn thì cộng ``finish_bonus``; con đã
+        đủ chết vì đồng đội thì không tính. Chưa đo thì như cũ (con dưới 30% máu coi như hạ được)."""
         v = kills = hits = 0
         at = {u.pos: u for u in units}
         for cell in cells_for(s.get("a", 1), tgt.col, tgt.row):
             u = at.get(cell)
             if u is None or u.ally or not self.targetable(u):
                 continue
-            w = u.threat or 1
-            el = s["el"] if s.get("el") and s["el"] != 5 else el_att
-            if BEATS.get(el) == u.el:
-                w *= self.cfg["element_bonus"]
-            if BEATS.get(u.el) == el:
-                w /= self.cfg["element_bonus"]
+            left = self._left(u)
+            if left <= 0:
+                continue
+            f = self._el_factor(s, el_att, u)
+            w = (u.threat or 1) * f
             if u.vary in REFLECT and s.get("phys"):
                 w *= 0.2
             if u.vary in BARRIER and not s.get("phys"):
                 w *= 0.2
-            if u.pct < 0.3:
-                kills += 1
-                w *= 1.5
+            if est:
+                hit = est * f
+                w *= 0.5 + min(1.0, hit / float(left))
+                if hit >= left:
+                    kills += 1
+                    w *= 1 + self.cfg.get("finish_bonus", 0.5)
+            else:
+                w *= 1 + 0.3 * (1 - left / float(u.maxhp or left))     # ngang nhau: con còn ít máu hơn trước
+                if left < 0.3 * (u.maxhp or left):
+                    kills += 1
+                    w *= 1.5
             v += w
             hits += 1
         return v, hits, kills
+
+    def _est(self, me, sid):
+        """Dame đo thật / mục tiêu của ``sid`` cho ``me`` trong loại trận này, hoặc None nếu chưa đo."""
+        if self.raw is None:
+            return None
+        try:
+            n, avg = self.raw(me, sid)[:2]
+        except Exception:
+            return None
+        return avg if n >= 1 and avg > 0 else None
+
+    def _book(self, me, sid, tgt, units):
+        """Ghi dame ``me`` sẽ gây bằng ``sid`` lên các ô trúng khi nhắm ``tgt`` (đơn vị sau của mình đọc lại)."""
+        if not self.cfg.get("spread_damage", True) or tgt is None:
+            return
+        est = self._est(me, sid)
+        if not est:
+            return
+        s = skill(sid) or {}
+        at = {u.pos: u for u in units}
+        for cell in cells_for(s.get("a", 1), tgt.col, tgt.row):
+            u = at.get(cell)
+            if u is not None and not u.ally and u.alive:
+                self.booked[cell] = self.booked.get(cell, 0) + est * self._el_factor(s, me.el, u)
+
+    def easy(self, units):
+        """Trận dễ (xem CONFIG easy_*): bỏ khống chế / buff, đánh luôn."""
+        if not self.cfg.get("easy_skip", True) or not self.team_dmg:
+            return False
+        es = [u for u in units if not u.ally and u.alive]
+        if not es or any(u.kind in BOSS_KINDS or (u.threat or 1) >= self.cfg["easy_max_threat"] for u in es):
+            return False
+        return sum(max(0, self._left(u)) for u in es) <= self.team_dmg * self.cfg["easy_turns"]
 
     # ---- từng loại
     def revive(self, me, sks, units):
@@ -818,20 +885,25 @@ class SmartAI:
                     cand = new[:1]
                     self.explored = True
                     self.raw(me, cand[0], True)
-        best = bt = bv = None
+        if self.cfg.get("spread_damage", True) and es and all(self._left(u) <= 0 for u in es if self.targetable(u)):
+            self.booked = {}                     # đồng đội đã hẹn đủ chết hết: bỏ hẹn, đánh như thường
+        best = bt = bv = bh = None
         for sid in cand:
             s = skill(sid)
             aoe = s.get("n", 1) >= 3
             pw = pws[sid]
+            est = self._est(me, sid)
             for u in es:
                 if not self.targetable(u):
                     continue
-                v, hits, kills = self._hit_value(s, me.el, units, u)
+                v, hits, kills = self._hit_value(s, me.el, units, u, est)
+                if not hits:
+                    continue
                 v *= pw
                 if alive <= self.cfg["finish_max_enemies"]:
                     if aoe and hits <= 1:
                         v *= 0.6
-                    v += pw * 0.5 + (1 - u.pct)
+                    v += pw * 0.5 + (1 - max(0, self._left(u)) / float(u.maxhp or u.hp or 1))
                 else:
                     if aoe and hits >= self.cfg["aoe_min"]:
                         v = v * 1.2 + hits
@@ -845,13 +917,20 @@ class SmartAI:
                 if prefer == sid:
                     v += 100
                 if bv is None or v > bv:
-                    best, bt, bv = sid, u, v
+                    best, bt, bv, bh = sid, u, v, hits
+        self._best_hits = bh if best is not None else None     # số con trúng (trước khi tự ghi hẹn) cho log
         if best is None:
             t = None
             for u in es:
-                if self.targetable(u) and (t is None or u.pct * 2 - (u.threat or 1) < t.pct * 2 - (t.threat or 1)):
+                if self.targetable(u) and self._left(u) > 0 and \
+                        (t is None or u.pct * 2 - (u.threat or 1) < t.pct * 2 - (t.threat or 1)):
                     t = u
+            if t is None:
+                t = next((u for u in es if self.targetable(u)), None)
+            if t:
+                self._book(me, ATTACK, t, units)
             return (ATTACK, t) if t else None
+        self._book(me, best, bt, units)
         return best, bt
 
     def pw(self, me, sid):
@@ -884,6 +963,8 @@ class SmartAI:
         for u in units:
             if not u.ally:
                 u.threat = self.threat(u)
+        if self.booked_turn != self.turn:
+            self.booked, self.booked_turn = {}, self.turn
         self._allies = [u for u in units if u.ally and u.alive]
         rule = rule or {}
         mode = rule.get("mode") or "smart"
@@ -1000,7 +1081,10 @@ class SmartAI:
                 return got
             # không ai cần hỗ trợ: đánh bằng skill dame mạnh nhất của đơn vị (không đứng Đấu Vật khi còn skill + SP)
             return self._attack(me, dmg_all, units, plain=True)
+        easy = self.easy(units)
         for name in ("cleanse", "dispel", "control", "buff"):
+            if easy and name in ("control", "buff"):
+                continue
             got = getattr(self, name)(me, sks, units)
             if got:
                 if name == "buff":
@@ -1035,7 +1119,10 @@ class SmartAI:
         if getattr(self, "explored", False):
             return "dmg·thử đo dame"
         if s.get("n", 1) >= 3:
-            return "aoe·trúng %d/%d" % (self._hit_value(s, me.el, units, tgt)[1], n)
+            hits = getattr(self, "_best_hits", None)
+            if hits is None:
+                hits = self._hit_value(s, me.el, units, tgt)[1]
+            return "aoe·trúng %d/%d" % (hits, n)
         if n == 1 and (tgt.kind in BOSS_KINDS or (tgt.threat or 0) >= 5):
             return "dmg·boss"
         if n <= self.cfg["finish_max_enemies"]:
@@ -1557,6 +1644,24 @@ class Fighter:
                 self._listed[u.npc] = line
                 self._say("📋 %s: %s" % (self._who(u), line))
 
+    def _team_dmg(self, mine, foes):
+        """Dame cả đội / lượt ước từ số đo thật: mỗi đơn vị lấy skill dame đo được mạnh nhất còn đủ SP (dame /
+        mục tiêu x số mục tiêu). Đơn vị nào chưa đo skill nào -> None (chưa biết)."""
+        total = 0.0
+        for u in mine:
+            best = 0.0
+            for sid in self.skills_of(u) + [ATTACK]:
+                s = skill(sid) or {}
+                if not s.get("atk") or s.get("sp", 0) > u.sp:
+                    continue
+                n, avg = self.raw(u, sid)[:2]
+                if n >= 1 and avg > 0:
+                    best = max(best, avg * min(max(1, s.get("n", 1)), len(foes)))
+            if best <= 0:
+                return None
+            total += best
+        return total or None
+
     def _turn(self):
         self.turns += 1
         units = list(self.units.values())
@@ -1585,6 +1690,7 @@ class Fighter:
                         self.ai.can["hp"] = True
                     if kind == "sp" and (sd.get("sprec") or _hpsp(sd)):
                         self.ai.can["sp"] = True
+        self.ai.team_dmg = self._team_dmg(mine, foes)
         self._used_items = {}
         for u in units:                     # đơn vị đánh dame: buff / khiên ưu tiên trước
             if u.ally:
