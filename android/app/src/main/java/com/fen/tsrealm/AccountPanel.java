@@ -2131,7 +2131,7 @@ class AccountPanel extends LinearLayout {
 
     /** 📆 Bảng hoạt động giống "Bảng nhiệm vụ › Hoạt động" trong game: tab T2…CN, Theo giờ + Cả ngày, nút Đi ngay. */
     private void buildEventCal(Context c, LinearLayout sec) {
-        LinearLayout card = Ui.card(c, "📆 Hoạt động (lịch wiki TS Legend)");
+        LinearLayout card = Ui.card(c, "📆 Lịch hoạt động · Đi ngay");
         LinearLayout hr = Ui.row(c);
         evCalHead = Ui.text(c, "", 13, Ui.TEXT);
         evCalHead.setTypeface(Typeface.DEFAULT_BOLD);
@@ -2170,7 +2170,7 @@ class AccountPanel extends LinearLayout {
         card.addView(evCalCols);
         LinearLayout row = Ui.row(c);
         row.setPadding(0, Ui.dp(c, 8), 0, 0);
-        TextView hint = Ui.text(c, "Đi ngay = bot chạy event đó luôn", 11, Ui.DIM);
+        TextView hint = Ui.text(c, "Đi ngay: xem lại setting rồi bot chạy event đó", 11, Ui.DIM);
         TextView reload = Ui.text(c, "⟳ Tải lại", 12, 0xFF8FC1FF);
         TextView open = Ui.text(c, "🌐 Wiki", 12, 0xFF8FC1FF);
         row.addView(hint, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -2264,8 +2264,7 @@ class AccountPanel extends LinearLayout {
         if (r.canGo()) {
             st.setPadding(p + p / 2, p - 2, p + p / 2, p - 2);
             st.setBackground(Ui.round(c, Ui.ACCENT, 99));
-            st.setOnClickListener(v -> goEvent(r.mode, r.name));
-            t.setOnClickListener(v -> goEvent(r.mode, r.name));
+            st.setOnClickListener(v -> goEvent(r.mode, r.name));    // chỉ nút Đi ngay; chạm / vuốt dòng không chạy gì
         } else {
             st.setTextColor(r.kind == EventBoard.OPEN ? Ui.OK : r.kind == EventBoard.WAIT ? Ui.WARN : Ui.DIM);
         }
@@ -2512,33 +2511,117 @@ class AccountPanel extends LinearLayout {
         refreshBoss();
     }
 
-    /** Nút Đi ngay trên bảng 📆 Hoạt động: chạy luôn event đó (như chọn chế độ rồi bấm ⚔ Bắt đầu / ▶ Chạy). */
+    private LinearLayout numRow(Context c, String text, EditText field) {
+        LinearLayout r = Ui.row(c);
+        r.addView(label(c, text), new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(c, 96), -2);
+        lp.leftMargin = Ui.dp(c, 8);
+        r.addView(field, lp);
+        return r;
+    }
+
+    /**
+     * Nút Đi ngay trên bảng 📆 Lịch hoạt động: hiện đủ setting của event đó (giống khung 🎪 Hoạt động · Event / 🗼 2K /
+     * 📋 Daily, điền sẵn giá trị đang lưu), bấm ▶ Chạy thì ghi setting về khung đó rồi chạy đúng như nút Bắt đầu.
+     */
     private void goEvent(String mode, String name) {
         if (mode == null) return;
         if (bossRunning || ltkRunning || dailyRunning) { toast("Đang chạy việc khác — bấm Dừng trước rồi Đi ngay lại"); return; }
-        switch (mode) {
-            case "2k":                                   // Nhị Kiều = 2K: bay tới tháp và leo (mục 🗼 2K)
+        boolean ltk = "2k".equals(mode), daily = "world".equals(mode) || "bossdb".equals(mode);
+        if (!ltk && !daily && evRadio.get(mode) == null) { toast(name + ": bot chưa làm được"); return; }
+        Context c = getContext();
+        LinearLayout box = Ui.card(c, "▶ Đi ngay: " + name);
+        box.addView(Ui.text(c, "Setting dưới đây là của khung " + (ltk ? "🗼 2K" : "🎪 Hoạt động · Event")
+                + " — sửa ở đây cũng lưu luôn bên đó.", 12, Ui.DIM));
+        CheckBox smart = Ui.check(c, "🧠 AUTO thông minh", ltk ? ltkSmart.isChecked() : bossSmart.isChecked());
+        box.addView(smart);
+        EditText loss = null, floor = null, fails = null, goal = null;
+        CheckBox cart = null;
+        android.widget.RadioButton[] el = null;
+        if (ltk) {
+            cart = Ui.check(c, "Đội ≥ 3 người: cất hết pet vào xe ngựa", ltkCart.isChecked());
+            box.addView(cart);
+            fails = Ui.number(c, "10", ltkFails.getText().toString());
+            box.addView(numRow(c, "Thua liền bao nhiêu lần thì đứng tại chỗ", fails));
+        } else {
+            loss = Ui.number(c, "3", bossMaxLoss.getText().toString());
+            box.addView(numRow(c, "Số lần thua tối đa (0 = không giới hạn)", loss));
+        }
+        if ("tower".equals(mode)) {
+            box.addView(label(c, "🗼 Hệ quái trong tháp (tự chọn = hệ \"đánh yếu\" hôm nay)"));
+            android.widget.RadioGroup eg = new android.widget.RadioGroup(c);
+            eg.setOrientation(android.widget.RadioGroup.HORIZONTAL);
+            el = new android.widget.RadioButton[towerEl.length];
+            for (int i = 0; i < towerEl.length; i++) {
+                el[i] = radio(c, eg, towerEl[i].getText().toString());
+                if (towerEl[i].isChecked()) el[i].setChecked(true);
+            }
+            box.addView(eg);
+        }
+        if ("tower".equals(mode) || "vucsau".equals(mode)) {
+            floor = Ui.number(c, "100", towerTo.getText().toString());
+            box.addView(numRow(c, "Leo tới tầng (tối đa 100)", floor));
+        }
+        if ("world".equals(mode)) {
+            goal = Ui.number(c, "0 = đánh hết lượt", lgGoal.getText().toString());
+            box.addView(numRow(c, "🎯 Dừng khi tổng dame hôm nay đạt (0 = hết lượt)", goal));
+        }
+        if ("bcdb".equals(mode) || "tamgioi".equals(mode))
+            box.addView(Ui.text(c, "Đi theo tổ đội: lập đội trước ở 👥 Tổ đội, rồi bấm Chạy ở tab đội trưởng.", 12, 0xFF8FC1FF));
+        if (daily) box.addView(Ui.text(c, "Chạy ở 📋 Daily, chỉ làm đúng việc này.", 12, 0xFF8FC1FF));
+        LinearLayout br = Ui.row(c);
+        br.setPadding(0, Ui.dp(c, 8), 0, 0);
+        Button run = Ui.button(c, "▶  Chạy", Ui.OK);
+        Button cancel = Ui.button(c, "Huỷ", Ui.LINE);
+        br.addView(cancel);
+        br.addView(run);
+        box.addView(br);
+        android.app.Dialog d = popup(box);
+        cancel.setOnClickListener(v -> d.dismiss());
+        final EditText fLoss = loss, fFloor = floor, fFails = fails, fGoal = goal;
+        final CheckBox fCart = cart;
+        final android.widget.RadioButton[] fEl = el;
+        run.setOnClickListener(v -> {
+            d.dismiss();
+            // ghi về khung gốc trước, để lần sau / nút Bắt đầu dùng đúng setting vừa chọn
+            if (ltk) {
+                ltkSmart.setChecked(smart.isChecked());
+                if (fCart.isChecked()) ltkCart.setChecked(true);
+                else if (ltkCart.getParent() instanceof android.widget.RadioGroup) {
+                    android.widget.RadioGroup g = (android.widget.RadioGroup) ltkCart.getParent();
+                    for (int i = 0; i < g.getChildCount(); i++)
+                        if (g.getChildAt(i) != ltkCart && g.getChildAt(i) instanceof android.widget.RadioButton)
+                            ((android.widget.RadioButton) g.getChildAt(i)).setChecked(true);
+                }
+                ltkFails.setText(fFails.getText().toString().trim());
                 showSection(SEC_LTK);
                 onLtkRun();
                 return;
-            case "world":                                // Boss thế giới / Boss đặc biệt chạy ở 📋 Daily: chỉ làm đúng việc đó
-            case "bossdb":
+            }
+            bossSmart.setChecked(smart.isChecked());
+            bossMaxLoss.setText(fLoss.getText().toString().trim());
+            if (fEl != null) for (int i = 0; i < fEl.length; i++) if (fEl[i].isChecked()) towerEl[i].setChecked(true);
+            if (fFloor != null) towerTo.setText(fFloor.getText().toString().trim());
+            if (fGoal != null) lgGoal.setText(fGoal.getText().toString().trim());
+            int el2 = 0;
+            for (int i = 0; i < towerEl.length; i++) if (towerEl[i].isChecked()) el2 = i;
+            prefs.edit().putBoolean("boss_smart", smart.isChecked()).putString("boss_max_loss", bossMaxLoss.getText().toString())
+                    .putInt("tower_el", el2).putString("tower_to", towerTo.getText().toString())
+                    .putString("lg_wb_goal", lgGoal.getText().toString()).apply();
+            if (daily) {                                 // Boss thế giới / Boss đặc biệt: 📋 Daily chỉ làm đúng việc đó
                 showSection(SEC_DAILY);
                 onDailyStart(new String[]{mode});
                 return;
-            default:
-                android.widget.RadioButton rb = evRadio.get(mode);
-                if (rb == null) { toast(name + ": bot chưa làm được"); return; }
-                rb.setChecked(true);
-                toast("Đi ngay: " + name);
-                onBossStart();
-                if (bossRunning && bossGo != null && bodyScroll != null)    // kéo xuống thẻ trạng thái để xem bot chạy
-                    bodyScroll.post(() -> {
-                        int y = 0;
-                        for (View v = bossGo; v != null && v != bodyScroll; v = v.getParent() instanceof View ? (View) v.getParent() : null) y += v.getTop();
-                        bodyScroll.smoothScrollTo(0, Math.max(0, y - Ui.dp(getContext(), 80)));
-                    });
-        }
+            }
+            evRadio.get(mode).setChecked(true);
+            onBossStart();
+            if (bossRunning && bossGo != null && bodyScroll != null)    // kéo xuống thẻ trạng thái để xem bot chạy
+                bodyScroll.post(() -> {
+                    int y = 0;
+                    for (View w = bossGo; w != null && w != bodyScroll; w = w.getParent() instanceof View ? (View) w.getParent() : null) y += w.getTop();
+                    bodyScroll.smoothScrollTo(0, Math.max(0, y - Ui.dp(getContext(), 80)));
+                });
+        });
     }
 
     private void onBossStart() {
