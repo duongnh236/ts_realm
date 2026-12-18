@@ -1711,7 +1711,10 @@ class AccountPanel extends LinearLayout {
         sec.addView(lc);
     }
 
-    private void onDailyStart() {
+    private void onDailyStart() { onDailyStart(null); }
+
+    /** only = các việc Daily cần chạy (null = theo ô tick); Đi ngay Boss TG / Boss đặc biệt chỉ chạy đúng việc đó. */
+    private void onDailyStart(String[] only) {
         String u = lkUser.getText().toString().trim();
         String pw = lkPass.getText().toString();
         if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
@@ -1724,7 +1727,8 @@ class AccountPanel extends LinearLayout {
         JSONObject o = new JSONObject();
         try {
             JSONArray st = new JSONArray();
-            for (int i = 0; i < DAILY_STEPS.length; i++) if (dailyPick[i].isChecked()) st.put(DAILY_STEPS[i][0]);
+            if (only != null) for (String k : only) st.put(k);
+            else for (int i = 0; i < DAILY_STEPS.length; i++) if (dailyPick[i].isChecked()) st.put(DAILY_STEPS[i][0]);
             if (st.length() == 0) { toast("Chọn ít nhất 1 việc"); return; }
             prefs.edit().putBoolean("daily_claim", dailyAutoClaim.isChecked()).apply();
             o.put("steps", st).put("claim", dailyAutoClaim.isChecked())
@@ -2099,7 +2103,10 @@ class AccountPanel extends LinearLayout {
     private static final String[] WEEKDAY = {"Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật"};
     private static final String WIKI_URL = "https://cdn.tsmth.org/wiki/vi.html#events-schedule";
     private JSONArray evCal = new JSONArray();
-    private LinearLayout evCalToday, evCalWeek;
+    private LinearLayout evCalTimed, evCalAllDay, evCalCols;
+    private Flow evCalDays;
+    private TextView evCalTimedHead;
+    private int evDay = -1, evDayOf = -1;   // tab ngày đang chọn (Thứ 2 = 0) · ngày lúc chọn
     private TextView evCalHead, evCalSrc;
     private boolean evCalPolling;
     private final java.util.Map<String, android.widget.RadioButton> evRadio = new java.util.HashMap<>();
@@ -2122,39 +2129,61 @@ class AccountPanel extends LinearLayout {
         return a.isEmpty() ? "cả ngày" : a + "–" + e.optString("end");
     }
 
+    /** 📆 Bảng hoạt động giống "Bảng nhiệm vụ › Hoạt động" trong game: tab T2…CN, Theo giờ + Cả ngày, nút Đi ngay. */
     private void buildEventCal(Context c, LinearLayout sec) {
-        LinearLayout card = Ui.card(c, "📆 Lịch sự kiện (wiki TS Legend)");
+        LinearLayout card = Ui.card(c, "📆 Hoạt động (lịch wiki TS Legend)");
+        LinearLayout hr = Ui.row(c);
         evCalHead = Ui.text(c, "", 13, Ui.TEXT);
         evCalHead.setTypeface(Typeface.DEFAULT_BOLD);
-        card.addView(evCalHead);
-        evCalToday = new LinearLayout(c);
-        evCalToday.setOrientation(LinearLayout.VERTICAL);
-        card.addView(evCalToday);
+        hr.addView(evCalHead, new LinearLayout.LayoutParams(0, -2, 1f));
+        hr.addView(Ui.text(c, "Giờ GMT+7", 11, Ui.DIM));
+        card.addView(hr);
+        evCalDays = new Flow(c, Ui.dp(c, 6));
+        evCalDays.setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 4));
+        card.addView(evCalDays);
+        // điện thoại dọc: 2 cột xếp chồng; màn rộng (ngang / tablet) thì đứng cạnh nhau như trong game
+        boolean wide = getResources().getConfiguration().screenWidthDp >= 600;
+        evCalCols = new LinearLayout(c);
+        evCalCols.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        LinearLayout left = new LinearLayout(c), right = new LinearLayout(c);
+        left.setOrientation(LinearLayout.VERTICAL);
+        right.setOrientation(LinearLayout.VERTICAL);
+        evCalTimedHead = label(c, "Theo giờ");
+        left.addView(evCalTimedHead);
+        evCalTimed = new LinearLayout(c);
+        evCalTimed.setOrientation(LinearLayout.VERTICAL);
+        left.addView(evCalTimed);
+        right.addView(label(c, "Cả ngày · trạng thái hôm nay"));
+        evCalAllDay = new LinearLayout(c);
+        evCalAllDay.setOrientation(LinearLayout.VERTICAL);
+        right.addView(evCalAllDay);
+        if (wide) {
+            LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, -2, 1.2f), l2 = new LinearLayout.LayoutParams(0, -2, 1f);
+            l1.rightMargin = Ui.dp(c, 6);
+            l2.leftMargin = Ui.dp(c, 6);
+            evCalCols.addView(left, l1);
+            evCalCols.addView(right, l2);
+        } else {
+            evCalCols.addView(left, new LinearLayout.LayoutParams(-1, -2));
+            evCalCols.addView(right, new LinearLayout.LayoutParams(-1, -2));
+        }
+        card.addView(evCalCols);
         LinearLayout row = Ui.row(c);
-        row.setPadding(0, Ui.dp(c, 6), 0, 0);
-        TextView more = Ui.text(c, "▸ Cả tuần", 12, 0xFF8FC1FF);
+        row.setPadding(0, Ui.dp(c, 8), 0, 0);
+        TextView hint = Ui.text(c, "Đi ngay = bot chạy event đó luôn", 11, Ui.DIM);
         TextView reload = Ui.text(c, "⟳ Tải lại", 12, 0xFF8FC1FF);
         TextView open = Ui.text(c, "🌐 Wiki", 12, 0xFF8FC1FF);
-        row.addView(more, new LinearLayout.LayoutParams(0, -2, 1f));
+        row.addView(hint, new LinearLayout.LayoutParams(0, -2, 1f));
         row.addView(reload);
         LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(-2, -2);
         olp.leftMargin = Ui.dp(c, 16);
         row.addView(open, olp);
-        evCalWeek = new LinearLayout(c);
-        evCalWeek.setOrientation(LinearLayout.VERTICAL);
-        evCalWeek.setVisibility(GONE);
-        more.setOnClickListener(v -> {
-            boolean on = evCalWeek.getVisibility() != VISIBLE;
-            evCalWeek.setVisibility(on ? VISIBLE : GONE);
-            more.setText(on ? "▾ Cả tuần" : "▸ Cả tuần");
-        });
         reload.setOnClickListener(v -> pollEventCal(true));
         open.setOnClickListener(v -> {
             try { getContext().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(WIKI_URL))); }
             catch (Exception ex) { toast("Không mở được trình duyệt"); }
         });
         card.addView(row);
-        card.addView(evCalWeek);
         evCalSrc = Ui.text(c, "", 11, Ui.DIM);
         card.addView(evCalSrc);
         sec.addView(card);
@@ -2180,89 +2209,111 @@ class AccountPanel extends LinearLayout {
         }, "event_schedule", force);
     }
 
-    /** Vẽ lại lịch: sự kiện hôm nay sáng lên (đang mở / lát nữa / đã hết), radio chế độ bot ghi "hôm nay" hay thứ mở. */
+    /** Mỗi phút vẽ lại khi đang mở tab này: "Còn 3 giờ" tự đếm, tới giờ thì hiện Đi ngay. */
+    private final Runnable evTick = new Runnable() {
+        @Override public void run() {
+            if (curSec != SEC_BOSS) return;
+            renderEventCal();
+            postDelayed(this, 60_000);
+        }
+    };
+
+    private List<EventBoard.Ev> evList() {
+        List<EventBoard.Ev> out = new ArrayList<>();
+        for (int i = 0; i < evCal.length(); i++) {
+            JSONObject e = evCal.optJSONObject(i);
+            if (e == null) continue;
+            out.add(new EventBoard.Ev(e.optString("name"), e.optInt("mask"), e.optString("start"), e.optString("end"),
+                    e.optString("note"), e.isNull("mode") ? null : e.optString("mode", null)));
+        }
+        return out;
+    }
+
+    /** Một dòng của bảng: giờ | tên + ghi chú | Đi ngay hoặc trạng thái (Còn x giờ / Còn n ngày / Đã hết). */
+    private View evRowView(Context c, EventBoard.Row r, boolean timed) {
+        boolean dim = r.kind == EventBoard.DONE;
+        int p = Ui.dp(c, 8);
+        LinearLayout t = new LinearLayout(c);
+        t.setOrientation(LinearLayout.HORIZONTAL);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setBackground(Ui.round(c, Ui.FIELD, 10));
+        t.setPadding(p, p, p, p);
+        if (timed) {
+            StringBuilder h = new StringBuilder();
+            for (String s : r.hours) h.append(h.length() > 0 ? "\n" : "").append(s);
+            TextView hv = Ui.text(c, h.toString(), 12, dim ? Ui.OFF : Ui.TEXT);
+            hv.setTypeface(Typeface.DEFAULT_BOLD);
+            t.addView(hv, new LinearLayout.LayoutParams(Ui.dp(c, 88), -2));
+        }
+        LinearLayout mid = new LinearLayout(c);
+        mid.setOrientation(LinearLayout.VERTICAL);
+        mid.setPadding(timed ? p / 2 : 0, 0, p, 0);
+        TextView nm = Ui.text(c, r.name, 14, dim ? Ui.DIM : 0xFFFFFFFF);
+        nm.setTypeface(Typeface.DEFAULT_BOLD);
+        mid.addView(nm);
+        if (!r.note.isEmpty()) {
+            TextView nt = Ui.text(c, r.note, 11, dim ? Ui.OFF : Ui.DIM);
+            nt.setMaxLines(2);
+            nt.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            mid.addView(nt);
+        }
+        t.addView(mid, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView st = Ui.text(c, r.status, 12, 0xFFFFFFFF);
+        st.setTypeface(Typeface.DEFAULT_BOLD);
+        st.setGravity(Gravity.CENTER);
+        if (r.canGo()) {
+            st.setPadding(p + p / 2, p - 2, p + p / 2, p - 2);
+            st.setBackground(Ui.round(c, Ui.ACCENT, 99));
+            st.setOnClickListener(v -> goEvent(r.mode, r.name));
+            t.setOnClickListener(v -> goEvent(r.mode, r.name));
+        } else {
+            st.setTextColor(r.kind == EventBoard.OPEN ? Ui.OK : r.kind == EventBoard.WAIT ? Ui.WARN : Ui.DIM);
+        }
+        t.addView(st);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = Ui.dp(c, 5);
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    /** Vẽ lại bảng: tab ngày, cột Theo giờ của ngày đang chọn, cột Cả ngày của hôm nay; radio chế độ ghi trạng thái hôm nay. */
     private void renderEventCal() {
-        if (evCalToday == null) return;
+        if (evCalTimed == null) return;
         Context c = getContext();
         java.util.Calendar now = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
         int wd = (now.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7;   // Thứ 2 = 0 … CN = 6
         int min = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE);
+        if (evDay < 0 || evDay > 6 || evDayOf != wd) { evDay = wd; evDayOf = wd; }   // qua ngày mới thì về Hôm nay
         evCalHead.setText(String.format(Locale.US, "Hôm nay %s %02d/%02d", WEEKDAY[wd],
                 now.get(java.util.Calendar.DAY_OF_MONTH), now.get(java.util.Calendar.MONTH) + 1));
-        evCalToday.removeAllViews();
-        if (evCal.length() == 0) evCalToday.addView(Ui.text(c, "Chưa có lịch — cần mạng để tải từ wiki.", 12, Ui.DIM));
-        @SuppressWarnings("unchecked") List<JSONObject>[] rows = new List[]{new ArrayList<>(), new ArrayList<>(), new ArrayList<>()};
-        for (int i = 0; i < evCal.length(); i++) {
-            JSONObject e = evCal.optJSONObject(i);
-            if (e == null || (e.optInt("mask") >> wd & 1) == 0) continue;
-            int a = hm(e.optString("start"));
-            int rank = evOpen(e, min) ? 0 : min < a ? 1 : 2;     // đang mở → lát nữa → đã hết
-            rows[rank].add(e);
-        }
-        for (int rank = 0; rank < 3; rank++) for (JSONObject e : rows[rank]) {
-            String pill, sub;
-            int col;
-            if (rank == 0) { pill = "ĐANG MỞ"; col = Ui.OK; sub = hm(e.optString("start")) < 0 ? "cả ngày" : "tới " + e.optString("end"); }
-            else if (rank == 1) { pill = "MỞ " + e.optString("start"); col = Ui.WARN; sub = evHours(e); }
-            else { pill = "ĐÃ HẾT"; col = Ui.LINE; sub = evHours(e); }
-            String note = e.optString("note");
-            if (!note.isEmpty() && note.length() <= 40) sub += " · " + note;
-            String mode = e.isNull("mode") ? null : e.optString("mode", null);
-            boolean tap = mode != null && evRadio.containsKey(mode);
-            LinearLayout t = new LinearLayout(c);
-            t.setOrientation(LinearLayout.HORIZONTAL);
-            t.setGravity(Gravity.CENTER_VERTICAL);
-            t.setBackground(Ui.round(c, Ui.FIELD, 10));
-            int p = Ui.dp(c, 8);
-            t.setPadding(p, p, p, p);
-            TextView pl = Ui.text(c, pill, 11, rank == 2 ? Ui.DIM : 0xFF111318);
-            pl.setTypeface(Typeface.DEFAULT_BOLD);
-            pl.setGravity(Gravity.CENTER);
-            pl.setPadding(p, p / 3, p, p / 3);
-            pl.setBackground(Ui.round(c, col, 99));
-            t.addView(pl, new LinearLayout.LayoutParams(Ui.dp(c, 76), -2));
-            LinearLayout mid = new LinearLayout(c);
-            mid.setOrientation(LinearLayout.VERTICAL);
-            mid.setPadding(p + p / 2, 0, p, 0);
-            TextView nm = Ui.text(c, e.optString("name"), 14, rank == 2 ? Ui.DIM : 0xFFFFFFFF);
-            nm.setTypeface(Typeface.DEFAULT_BOLD);
-            mid.addView(nm);
-            mid.addView(Ui.text(c, sub, 12, rank == 2 ? Ui.OFF : 0xFFC9CED6));
-            t.addView(mid, new LinearLayout.LayoutParams(0, -2, 1f));
-            if (tap) {
-                TextView go = Ui.text(c, "▶", 16, Ui.ACCENT);
-                go.setTypeface(Typeface.DEFAULT_BOLD);
-                t.addView(go);
-                t.setOnClickListener(v -> {
-                    android.widget.RadioButton rb = evRadio.get(mode);
-                    if (rb != null && rb.isEnabled()) { rb.setChecked(true); toast("Đã chọn " + e.optString("name") + " — bấm ⚔ Bắt đầu bên dưới"); }
-                });
-            }
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-            lp.topMargin = Ui.dp(c, 5);
-            evCalToday.addView(t, lp);
-        }
-        evCalWeek.removeAllViews();
-        StringBuilder daily = new StringBuilder();
-        for (int i = 0; i < evCal.length(); i++) {
-            JSONObject e = evCal.optJSONObject(i);
-            if (e != null && e.optInt("mask") == 0x7f)
-                daily.append(daily.length() > 0 ? "\n" : "").append("   ").append(e.optString("name")).append("  ").append(evHours(e));
-        }
-        if (daily.length() > 0) evCalWeek.addView(Ui.text(c, "Hằng ngày\n" + daily, 12, Ui.DIM));
+        evCalDays.removeAllViews();
         for (int d = 0; d < 7; d++) {
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < evCal.length(); i++) {
-                JSONObject e = evCal.optJSONObject(i);
-                if (e == null || e.optInt("mask") == 0x7f || (e.optInt("mask") >> d & 1) == 0) continue;
-                sb.append(sb.length() > 0 ? "\n" : "").append("   ").append(e.optString("name")).append("  ").append(evHours(e));
-            }
-            TextView t = Ui.text(c, (d == wd ? "▶ " : "") + WEEKDAY[d] + (sb.length() > 0 ? "\n" + sb : "  —"), 12,
-                    d == wd ? Ui.OK : Ui.DIM);
-            if (d == wd) t.setTypeface(Typeface.DEFAULT_BOLD);
-            t.setPadding(0, Ui.dp(c, 4), 0, 0);
-            evCalWeek.addView(t);
+            final int day = d;
+            boolean sel = d == evDay;
+            TextView chip = Ui.text(c, EventBoard.dayLabel(d, wd), 13, sel ? 0xFFFFFFFF : (d == wd ? Ui.ACCENT : Ui.DIM));
+            chip.setTypeface(Typeface.DEFAULT_BOLD);
+            int p = Ui.dp(c, 7);
+            chip.setPadding(p + p / 2, p / 2 + 1, p + p / 2, p / 2 + 1);
+            chip.setBackground(Ui.round(c, sel ? Ui.ACCENT : Ui.FIELD, 99));
+            chip.setOnClickListener(v -> { evDay = day; renderEventCal(); });
+            evCalDays.addView(chip);
         }
+        List<EventBoard.Ev> all = evList();
+        evCalTimedHead.setText("Theo giờ · " + EventBoard.DAY_SHORT[evDay]);
+        evCalTimed.removeAllViews();
+        evCalAllDay.removeAllViews();
+        if (all.isEmpty()) {
+            evCalTimed.addView(Ui.text(c, "Chưa có lịch — cần mạng để tải từ wiki.", 12, Ui.DIM));
+        } else {
+            List<EventBoard.Row> tr = EventBoard.timed(all, evDay, wd, min);
+            if (tr.isEmpty()) evCalTimed.addView(Ui.text(c, "Không có hoạt động theo giờ.", 12, Ui.DIM));
+            for (EventBoard.Row r : tr) evCalTimed.addView(evRowView(c, r, true));
+            List<EventBoard.Row> ar = EventBoard.allDay(all, wd, min);
+            if (ar.isEmpty()) evCalAllDay.addView(Ui.text(c, "Không có.", 12, Ui.DIM));
+            for (EventBoard.Row r : ar) evCalAllDay.addView(evRowView(c, r, false));
+        }
+        removeCallbacks(evTick);
+        if (curSec == SEC_BOSS) postDelayed(evTick, 60_000);
         for (java.util.Map.Entry<String, android.widget.RadioButton> en : evRadio.entrySet()) {
             JSONObject e = null;
             for (int i = 0; i < evCal.length(); i++) {        // nhiều dòng cùng chế độ (Thiên / Địa): ưu tiên dòng hôm nay
@@ -2313,6 +2364,10 @@ class AccountPanel extends LinearLayout {
         evRadioText.put("tamgioi", bossModeTg.getText().toString());
         evRadio.put("thiengioi", bossModeTt);
         evRadioText.put("thiengioi", bossModeTt.getText().toString());
+        evRadio.put("vucsau", bossModeVs);
+        evRadioText.put("vucsau", bossModeVs.getText().toString());
+        evRadio.put("bcdb", bossModeBc);
+        evRadioText.put("bcdb", bossModeBc.getText().toString());
         String bm = prefs.getString("boss_mode", "boss");
         ("tower".equals(bm) ? bossModeTower : "vucsau".equals(bm) ? bossModeVs
                 : "bcdb".equals(bm) ? bossModeBc : "loidai".equals(bm) ? bossModeLd : "tamgioi".equals(bm) ? bossModeTg
@@ -2455,6 +2510,35 @@ class AccountPanel extends LinearLayout {
         sec.addView(card);
         applyBoss(null);
         refreshBoss();
+    }
+
+    /** Nút Đi ngay trên bảng 📆 Hoạt động: chạy luôn event đó (như chọn chế độ rồi bấm ⚔ Bắt đầu / ▶ Chạy). */
+    private void goEvent(String mode, String name) {
+        if (mode == null) return;
+        if (bossRunning || ltkRunning || dailyRunning) { toast("Đang chạy việc khác — bấm Dừng trước rồi Đi ngay lại"); return; }
+        switch (mode) {
+            case "2k":                                   // Nhị Kiều = 2K: bay tới tháp và leo (mục 🗼 2K)
+                showSection(SEC_LTK);
+                onLtkRun();
+                return;
+            case "world":                                // Boss thế giới / Boss đặc biệt chạy ở 📋 Daily: chỉ làm đúng việc đó
+            case "bossdb":
+                showSection(SEC_DAILY);
+                onDailyStart(new String[]{mode});
+                return;
+            default:
+                android.widget.RadioButton rb = evRadio.get(mode);
+                if (rb == null) { toast(name + ": bot chưa làm được"); return; }
+                rb.setChecked(true);
+                toast("Đi ngay: " + name);
+                onBossStart();
+                if (bossRunning && bossGo != null && bodyScroll != null)    // kéo xuống thẻ trạng thái để xem bot chạy
+                    bodyScroll.post(() -> {
+                        int y = 0;
+                        for (View v = bossGo; v != null && v != bodyScroll; v = v.getParent() instanceof View ? (View) v.getParent() : null) y += v.getTop();
+                        bodyScroll.smoothScrollTo(0, Math.max(0, y - Ui.dp(getContext(), 80)));
+                    });
+        }
     }
 
     private void onBossStart() {

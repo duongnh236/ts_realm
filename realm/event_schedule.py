@@ -22,9 +22,12 @@ MAX_AGE = 3 * 3600
 _LOCK = threading.Lock()
 _STATE = {"refreshing": False, "error": ""}
 
-# Tên sự kiện trên wiki -> chế độ bot (bấm vào là chọn chế độ đó ở tab 👹 Boss)
-_MODES = (("40 NPC", "loidai"), ("Boss TG", "world"), ("Tam Giới", "tamgioi"), ("Luân Hồi", "tower"),
-          ("Thiên Giới", "thiengioi"))
+# Tên sự kiện trên wiki -> chế độ bot đã làm được: có chế độ thì bảng 📆 Hoạt động hiện nút "Đi ngay" (hôm nay, đang
+# mở) và bấm là chạy luôn — loidai/tower/vucsau/tamgioi/thiengioi/bcdb ở 🎪 Hoạt động, world/bossdb ở 📋 Daily, 2k ở 🗼 2K.
+# Sự kiện chưa có chế độ (Đại Chiến Nuốt Chửng, Đấu Trường Đỉnh Cao, Loạn Đấu, …) chỉ hiện giờ / trạng thái.
+_MODES = (("40 NPC", "loidai"), ("Boss TG", "world"), ("Boss thế giới", "world"), ("Boss Đặc Biệt", "bossdb"),
+          ("Tam Giới", "tamgioi"), ("Luân Hồi", "tower"), ("Vực Sâu", "vucsau"), ("Thiên Giới", "thiengioi"),
+          ("Bách Chiến", "bcdb"), ("Nhị Kiều", "2k"))
 
 # Có trong bảng Hoạt động của game (ảnh chụp 15/12 14:53) mà wiki chưa ghi: thêm vào nếu wiki không có tên chứa khoá.
 # (khoá, tên, mask, giờ mở, giờ đóng, ghi chú) — "" = cả ngày; 2 khung giờ = 2 dòng.
@@ -136,7 +139,8 @@ def _refresh():
 
 
 def event_schedule(force=False):
-    """Trả ngay bản đã lưu; cũ quá MAX_AGE (hoặc force) thì tải lại ở luồng nền — gọi lại sau vài giây để lấy bản mới."""
+    """Trả ngay bản đã lưu; cũ quá MAX_AGE (hoặc force) thì tải lại ở luồng nền — gọi lại sau vài giây để lấy bản mới.
+    Chế độ bot tính lại theo _MODES hiện tại (bản lưu cũ từ app cũ cũng có nút Đi ngay mới)."""
     c = _load_cache() or {}
     stale = force in (True, 1, "1", "true") or time.time() - float(c.get("fetched_at") or 0) > MAX_AGE
     with _LOCK:
@@ -145,5 +149,5 @@ def event_schedule(force=False):
             threading.Thread(target=_refresh, name="event-schedule", daemon=True).start()
         refreshing = _STATE["refreshing"]
     return json.dumps({"ok": bool(c.get("events")), "updated": c.get("updated", ""), "fetched_at": c.get("fetched_at", 0),
-                       "refreshing": refreshing, "error": _STATE["error"], "events": merge_extra([e for e in c.get("events", []) if not e.get("extra")])},
+                       "refreshing": refreshing, "error": _STATE["error"], "events": merge_extra([dict(e, mode=_mode(e.get("name", ""))) for e in c.get("events", []) if not e.get("extra")])},
                       ensure_ascii=False)
