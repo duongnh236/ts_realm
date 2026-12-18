@@ -1568,6 +1568,8 @@ class AccountPanel extends LinearLayout {
     private CheckBox bossSmart;
     private EditText bossMaxLoss;
     private Button bossGo, bossStop;
+    private LinearLayout manualBox;                      // 🎪 "▸ Chạy tay": chọn event + setting, đóng sẵn
+    private boolean manualOpen() { return manualBox != null && manualBox.getVisibility() == VISIBLE; }
     private TextView bossTitle, bossStats, bossLine, bossItems, bossAi, bossLog;
     private LinearLayout bossStages;
     private android.widget.ProgressBar bossBar;
@@ -2332,7 +2334,23 @@ class AccountPanel extends LinearLayout {
 
     private void buildBoss(Context c, LinearLayout sec) {
         buildEventCal(c, sec);
-        LinearLayout card = Ui.card(c, "🎪 Hoạt động · Event");
+        LinearLayout outer = Ui.card(c, "🎪 Hoạt động · Event");
+        // Bình thường chạy bằng Đi ngay ở 📆 Lịch hoạt động (đủ setting); khung này còn trạng thái / nhật ký / Dừng.
+        // Phần chọn event + setting gói vào "▸ Chạy tay" đóng sẵn (cần cho event không có trên lịch, vd Bách Chiến).
+        TextView manT = Ui.text(c, "▸ Chạy tay (chọn event + setting)", 13, 0xFF8FC1FF);
+        manT.setTypeface(Typeface.DEFAULT_BOLD);
+        manT.setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 4));
+        outer.addView(manT);
+        LinearLayout card = new LinearLayout(c);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setVisibility(GONE);
+        outer.addView(card, new LinearLayout.LayoutParams(-1, -2));
+        manT.setOnClickListener(v -> {
+            boolean on = !manualOpen();
+            manualBox.setVisibility(on ? VISIBLE : GONE);
+            manT.setText(on ? "▾ Chạy tay (chọn event + setting)" : "▸ Chạy tay (chọn event + setting)");
+        });
+        manualBox = card;
         card.addView(Ui.text(c, "Tháp Luân Hồi, Vực Sâu Địa Tầng và các event (PB tuần đặc biệt, 40 NPC, Tam Giới, Đường Thiên Giới 40 ải). Boss, Ải truyền thuyết, Boss thế giới "
                 + "nằm bên 📋 Daily. Thua đủ số lần cài bên dưới thì dừng. "
                 + "Dùng chung kết nối với Lật ô / Hồn / Daily / 2K (chạy cái này thì các mục đó phải dừng).", 12, Ui.DIM));
@@ -2454,8 +2472,12 @@ class AccountPanel extends LinearLayout {
         bossGo.setOnClickListener(v -> onBossStart());
         bossStop.setOnClickListener(v -> Py.call(x -> pollBoss(), "boss_stop", tab));
         r.addView(bossGo);
-        r.addView(bossStop);
         card.addView(r);
+        card = outer;                                    // từ đây: phần luôn hiện (Dừng + trạng thái + nhật ký)
+        LinearLayout sr = Ui.row(c);
+        sr.setPadding(0, Ui.dp(c, 4), 0, 0);
+        sr.addView(bossStop);
+        card.addView(sr);
         int gap = Ui.dp(c, 6);
         // --- thẻ trạng thái
         LinearLayout box = new LinearLayout(c);
@@ -2615,10 +2637,10 @@ class AccountPanel extends LinearLayout {
             }
             evRadio.get(mode).setChecked(true);
             onBossStart();
-            if (bossRunning && bossGo != null && bodyScroll != null)    // kéo xuống thẻ trạng thái để xem bot chạy
+            if (bossRunning && bossStop != null && bodyScroll != null)  // kéo xuống thẻ trạng thái để xem bot chạy
                 bodyScroll.post(() -> {
                     int y = 0;
-                    for (View w = bossGo; w != null && w != bodyScroll; w = w.getParent() instanceof View ? (View) w.getParent() : null) y += w.getTop();
+                    for (View w = bossStop; w != null && w != bodyScroll; w = w.getParent() instanceof View ? (View) w.getParent() : null) y += w.getTop();
                     bodyScroll.smoothScrollTo(0, Math.max(0, y - Ui.dp(getContext(), 80)));
                 });
         });
