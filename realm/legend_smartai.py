@@ -470,6 +470,38 @@ def _revives(s, sid):
         return False
 
 
+def _care_kinds(sid):
+    """Loại lo đội của skill: "revive" (hồi sinh), "hp" (hồi máu), "sp" (hồi SP)."""
+    s = skill(sid) or {}
+    out = set()
+    if _revives(s, sid):
+        out.add("revive")
+    if s.get("heal") or _hpsp(s):
+        out.add("hp")
+    if s.get("sprec") or _hpsp(s):
+        out.add("sp")
+    return out
+
+
+def ticked(rule):
+    """Mọi skill người dùng đã tick trong rule (ô "skills" + mọi ô của "sel")."""
+    rule = rule or {}
+    out = set(rule.get("skills") or [])
+    for v in (rule.get("sel") or {}).values():
+        if isinstance(v, (list, tuple, set)):
+            out.update(v)
+    return out
+
+
+def care_pool(sks, rule, kind):
+    """Skill dùng để lo ``kind`` (revive / hp / sp): đã tick skill nào loại đó thì CHỈ dùng skill đã tick của loại
+    đó (skill loại khác giữ nguyên); chưa tick skill nào loại đó thì mọi skill như cũ."""
+    t = ticked(rule)
+    if not any(kind in _care_kinds(x) for x in t):
+        return list(sks)
+    return [x for x in sks if kind not in _care_kinds(x) or x in t]
+
+
 # ---------------------------------------------------------------- vùng đánh
 def cells_for(area, c, r):
     oc = c + 1 if c % 2 == 0 else c - 1
@@ -875,17 +907,17 @@ class SmartAI:
         finally:
             self.cfg["heal_hp"], self.cfg["heal_main_hp"], self.cfg["group_heal_hp"] = old
 
-    def team_care(self, me, sks, units):
+    def team_care(self, me, sks, units, rule=None):
         """Lo máu / mana cả đội bằng mọi skill của đơn vị: hồi sinh -> hồi máu dưới ngưỡng ❤ -> hồi SP dưới 💧
         (Cam Lâm… hồi cả HP lẫn SP nên dùng cho cả 2). Người thấp nhất trước; 2 đơn vị của mình không cùng lo 1 người
         1 lượt."""
-        got = self.revive(me, sks, units)
+        got = self.revive(me, care_pool(sks, rule, "revive"), units)
         if got:
             return got[0], got[1], "revive·" + _short(got[1])
-        got = self.heal(me, sks, units)
+        got = self.heal(me, care_pool(sks, rule, "hp"), units)
         if got:
             return got[0], got[1], _why_hp(got[1])
-        got = self.mana(me, sks, units)
+        got = self.mana(me, care_pool(sks, rule, "sp"), units)
         if got:
             return got[0], got[1], _why_sp(got[1])
         return None
@@ -922,7 +954,7 @@ class SmartAI:
 
     def _decide(self, me, sks, units, rule, mode, auto):
         if auto or mode == "smart":
-            got = self.team_care(me, sks, units)
+            got = self.team_care(me, sks, units, rule=rule)
             if got:
                 return got
         if auto and me.main and (self.team or {}).get("item", True) is not False:
@@ -1189,6 +1221,7 @@ class Fighter:
         self.sent = {}                  # ô -> skill đã gửi lượt này
         self.refused = {}               # (đơn vị, skill) -> số lần server không dùng skill mình gửi
         self.refused_now = set()        # bị từ chối trong trận này: không gửi lại tới hết trận
+        self.fizzled = {}               # (đơn vị, skill dame) -> số lượt liền dùng mà không trúng ai
         self.banned = set()
         self.errors = 0
         self.lines = []                 # nhật ký quyết định gần nhất (cho app)
@@ -1296,6 +1329,7 @@ class Fighter:
         self.started_at = time.time()
         self.sent = {}
         self.refused_now = set()
+        self.fizzled = {}
         self.ai.reset()
         if self.smart:
             try:
@@ -1384,6 +1418,17 @@ class Fighter:
             forced = sk in (ATTACK, DEFEND) and (att.faint in SOFT_BAD or att.seal in HARD or any(
                 self.units.get((dc, dr)) is not None and self.units[(dc, dr)].ally == att.ally
                 for dc, dr, _r, _a in targets if (dc, dr) != (sc, sr)))
+            key = (att.npc or "nv", sk)
+            if want and sk == want and sk not in (ATTACK, DEFEND) and not targets and (s or {}).get("atk"):
+                # skill dame dùng được nhưng không trúng ai (Boss đặc biệt: đích không nhận skill đó) -> 2 lượt liền
+                # thì trận này đổi skill khác (trước cứ gửi mãi, pet đứng yên)
+                self.fizzled[key] = self.fizzled.get(key, 0) + 1
+                if self.fizzled[key] >= 2 and key not in self.refused_now:
+                    self.refused_now.add(key)
+                    self._say("⚠️ %s dùng %s nhưng không trúng ai 2 lượt liền -> trận này đổi skill khác"
+                              % (self._who(att), skill_name(sk)))
+            elif targets:
+                self.fizzled.pop(key, None)
             if forced and want and sk != want:
                 # hỗn loạn / phản bội (pcap 16/12 09:19: Nhị Lang Thần dính hỗn loạn, server cho Đấu Vật vào đồng đội):
                 # không phải server từ chối skill -> không cấm skill
@@ -1543,14 +1588,16 @@ class Fighter:
         self.ai.potion = self.potion
         self.ai.can = {"hp": False, "sp": False}
         for u in mine:                      # đội có ai dùng được skill hồi máu / hồi SP lượt này (không thì dùng thuốc)
-            for k in self.skills_of(u):
-                sd = skill(k) or {}
-                if sd.get("sp", 0) > u.sp:
-                    continue
-                if sd.get("heal"):
-                    self.ai.can["hp"] = True
-                if sd.get("sprec") or _hpsp(sd):
-                    self.ai.can["sp"] = True
+            ks, ru = self.skills_of(u), self.rule_of(u)
+            for kind in ("hp", "sp"):
+                for k in care_pool(ks, ru, kind):
+                    sd = skill(k) or {}
+                    if sd.get("sp", 0) > u.sp:
+                        continue
+                    if kind == "hp" and sd.get("heal"):
+                        self.ai.can["hp"] = True
+                    if kind == "sp" and (sd.get("sprec") or _hpsp(sd)):
+                        self.ai.can["sp"] = True
         self._used_items = {}
         for u in units:                     # đơn vị đánh dame: buff / khiên ưu tiên trước
             if u.ally:

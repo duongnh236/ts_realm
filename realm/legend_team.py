@@ -295,7 +295,9 @@ class TeamRun:
             # self.pos ở bên kia cửa) -> KHÔNG đợi tới ô cửa cũ, KHÔNG lấy lại vị trí cũ của game (trước bị ghi đè ->
             # tìm đường từ chỗ sai -> "không tìm được đường" / gửi cửa lần nữa bị kéo ngược lại)
             if self.warps == w0:
-                W.arrive(self.c, last, log=self.log, warped=lambda: self.warps != w0)
+                v0 = self.evts
+                W.arrive(self.c, last, log=self.log, warped=lambda: self.warps != w0,
+                         busy=lambda: self.d.battle or self.busy or self.evts != v0)
             if self.warps == w0:
                 q = getattr(self.c, "pos", None)
                 if q is not None:
