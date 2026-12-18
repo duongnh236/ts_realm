@@ -1221,7 +1221,6 @@ class Fighter:
         self.sent = {}                  # ô -> skill đã gửi lượt này
         self.refused = {}               # (đơn vị, skill) -> số lần server không dùng skill mình gửi
         self.refused_now = set()        # bị từ chối trong trận này: không gửi lại tới hết trận
-        self.fizzled = {}               # (đơn vị, skill dame) -> số lượt liền dùng mà không trúng ai
         self.banned = set()
         self.errors = 0
         self.lines = []                 # nhật ký quyết định gần nhất (cho app)
@@ -1329,7 +1328,6 @@ class Fighter:
         self.started_at = time.time()
         self.sent = {}
         self.refused_now = set()
-        self.fizzled = {}
         self.ai.reset()
         if self.smart:
             try:
@@ -1418,17 +1416,6 @@ class Fighter:
             forced = sk in (ATTACK, DEFEND) and (att.faint in SOFT_BAD or att.seal in HARD or any(
                 self.units.get((dc, dr)) is not None and self.units[(dc, dr)].ally == att.ally
                 for dc, dr, _r, _a in targets if (dc, dr) != (sc, sr)))
-            key = (att.npc or "nv", sk)
-            if want and sk == want and sk not in (ATTACK, DEFEND) and not targets and (s or {}).get("atk"):
-                # skill dame dùng được nhưng không trúng ai (Boss đặc biệt: đích không nhận skill đó) -> 2 lượt liền
-                # thì trận này đổi skill khác (trước cứ gửi mãi, pet đứng yên)
-                self.fizzled[key] = self.fizzled.get(key, 0) + 1
-                if self.fizzled[key] >= 2 and key not in self.refused_now:
-                    self.refused_now.add(key)
-                    self._say("⚠️ %s dùng %s nhưng không trúng ai 2 lượt liền -> trận này đổi skill khác"
-                              % (self._who(att), skill_name(sk)))
-            elif targets:
-                self.fizzled.pop(key, None)
             if forced and want and sk != want:
                 # hỗn loạn / phản bội (pcap 16/12 09:19: Nhị Lang Thần dính hỗn loạn, server cho Đấu Vật vào đồng đội):
                 # không phải server từ chối skill -> không cấm skill
