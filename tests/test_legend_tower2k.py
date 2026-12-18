@@ -16,6 +16,11 @@ from realm import legend_smartai as AI  # noqa: E402
 from realm import legend_tower2k as LT  # noqa: E402
 from realm import tower2k as tk  # noqa: E402
 from realm.tower2k_route import ROUTE  # noqa: E402
+import tempfile  # noqa: E402
+
+# Số đo dame đã lưu (legend_dmg_learn.json) không được lọt giữa các lần chạy test
+_LEARN_DIR = tempfile.mkdtemp()
+AI.learn_path = lambda: os.path.join(_LEARN_DIR, AI.LEARN_FILE)
 
 LEAD, MEM = 1001, 1002
 

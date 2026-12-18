@@ -112,3 +112,63 @@ class FighterTeamDamage(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LearnPersist(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.dir, AI.LEARN_FILE)
+        self._old = AI.learn_path
+        AI.learn_path = lambda: self.path
+
+    def tearDown(self):
+        AI.learn_path = self._old
+
+    def client(self, pid=77):
+        from types import SimpleNamespace as NS
+        return NS(player_id=pid, listeners=[], last_pkts={}, rules={}, send=lambda *a: None)
+
+    def test_round_trip_keeps_keys_and_other_players(self):
+        AI.save_learn(1, {("nv", SINGLE): [3, 2100, 3], (10001, AI.ATTACK, "mob"): [5, 900, 5]})
+        AI.save_learn(2, {("nv", AOE): [4, 1600, 12]})
+        self.assertEqual(AI.load_learn(1), {("nv", SINGLE): [3, 2100, 3], (10001, AI.ATTACK, "mob"): [5, 900, 5]})
+        self.assertEqual(AI.load_learn(2), {("nv", AOE): [4, 1600, 12]})
+
+    def test_corrupt_file_ignored(self):
+        with open(self.path, "w") as f:
+            f.write("{hỏng")
+        self.assertEqual(AI.load_learn(1), {})
+        self.assertTrue(AI.save_learn(1, {("nv", SINGLE): [3, 2100, 3]}))
+        self.assertEqual(len(AI.load_learn(1)), 1)
+
+    def test_fighter_saves_after_battle_and_next_run_loads(self):
+        c = self.client()
+        f = AI.Fighter(c, smart=True)
+        f._start([unit(0, 2, 1000, 1000, kind=1, rid=77), unit(2, 2, 500, 500)])
+        f._learn(f.units[(0, 2)], SINGLE, [(2, 2, 0, [(AI.HP, -700)])])
+        f.units[(2, 2)].hp = 0
+        f._end()
+        c2 = self.client()                     # lần chạy sau: client mới, bộ nhớ trống
+        f2 = AI.Fighter(c2, smart=True)
+        f2._start([unit(0, 2, 1000, 1000, kind=1, rid=77), unit(2, 2, 500, 500)])
+        self.assertEqual(c2.dmg_learn[("nv", SINGLE)], [1, 700, 1])
+        self.assertEqual(f2.raw(f2.units[(0, 2)], SINGLE)[:2], (1, 700.0))
+
+    def test_other_character_not_loaded(self):
+        AI.save_learn(1, {("nv", SINGLE): [3, 2100, 3]})
+        c = self.client(pid=2)
+        f = AI.Fighter(c, smart=True)
+        f._start([unit(0, 2, 1000, 1000, kind=1, rid=2), unit(2, 2, 500, 500)])
+        self.assertFalse(getattr(c, "dmg_learn", {}))
+
+    def test_cap_halves_but_keeps_average(self):
+        c = self.client()
+        f = AI.Fighter(c, smart=True)
+        f._start([unit(0, 2, 1000, 1000, kind=1, rid=77), unit(2, 2, 99999, 99999)])
+        me = f.units[(0, 2)]
+        for _ in range(AI.LEARN_CAP + 5):
+            f._learn(me, SINGLE, [(2, 2, 0, [(AI.HP, -500)])])
+        n, dmg, hits = c.dmg_learn[("nv", SINGLE)]
+        self.assertLessEqual(n, AI.LEARN_CAP)
+        self.assertAlmostEqual(dmg / hits, 500.0)

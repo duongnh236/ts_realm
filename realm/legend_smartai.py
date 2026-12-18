@@ -28,6 +28,7 @@ import json
 import os
 import random
 import struct
+import threading
 import time
 
 ATTACK = 10000          # Đấu Vật (đánh thường, 0 SP)
@@ -112,6 +113,77 @@ CONFIG = {
 }
 
 _DB = None
+
+# ---------------------------------------------------------------- nhớ dame đo thật giữa các lần chạy
+# dmg_learn (Fighter._learn) trước chỉ nằm trong bộ nhớ: mở lại bot là đo lại từ đầu, chia dame / trận dễ phải
+# chờ vài trận mới có tác dụng. Giờ lưu ra <runtime>/legend_dmg_learn.json theo từng nhân vật (roleId), nạp lại lúc
+# vào trận đầu, ghi lại sau mỗi trận.
+LEARN_FILE = "legend_dmg_learn.json"
+LEARN_CAP = 40          # quá chừng ấy lần đo thì giảm nửa (giữ tỉ lệ): số đo theo kịp đồ / cấp mới
+_LEARN_LOCK = threading.Lock()
+
+
+def learn_path():
+    try:
+        from . import android_api
+        d = android_api._SETTINGS.get("runtime_dir")
+    except Exception:
+        d = None
+    return os.path.join(d or os.environ.get("TS_REALM_RUNTIME") or "runtime", LEARN_FILE)
+
+
+def _key_str(k):
+    return "|".join(str(x) for x in k)
+
+
+def _key_from(s):
+    out = []
+    for i, x in enumerate(s.split("|")):
+        out.append(int(x) if i < 2 and x.lstrip("-").isdigit() else x)
+    return tuple(out)
+
+
+def _read_learn(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def load_learn(player_id, path=None):
+    """Số đo dame đã lưu của nhân vật ``player_id`` -> {(đơn vị, skill[, loại trận]): [số lần, dame, số mục tiêu]}."""
+    rows = _read_learn(path or learn_path()).get(str(player_id)) or {}
+    out = {}
+    for k, v in rows.items():
+        try:
+            n, dmg, hits = (float(x) for x in v)
+            if n > 0 and hits > 0 and dmg >= 0:
+                out[_key_from(k)] = [n, dmg, hits]
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def save_learn(player_id, learn, path=None):
+    """Ghi số đo của ``player_id`` (giữ nguyên nhân vật khác trong file). Ghi file tạm rồi đổi tên: tắt ngang
+    không hỏng file."""
+    if player_id is None or not learn:
+        return False
+    path = path or learn_path()
+    with _LEARN_LOCK:
+        d = _read_learn(path)
+        d[str(player_id)] = {_key_str(k): [round(v[0], 2), round(v[1], 1), round(v[2], 2)] for k, v in learn.items()}
+        try:
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(d, f)
+            os.replace(tmp, path)
+            return True
+        except OSError:
+            return False
 
 
 def db():
@@ -1406,7 +1478,31 @@ class Fighter:
         for u in self.units.values():
             u.ally = side_of(u.col) == side
 
+    def _load_learn(self):
+        """Nạp số đo dame đã lưu của nhân vật này một lần (trận đầu sau khi biết roleId). Số đo trong bộ nhớ (trận
+        vừa đánh) đứng trên số đã lưu."""
+        pid = getattr(self.c, "player_id", None)
+        if pid is None or getattr(self.c, "_dmg_loaded_for", None) == pid:
+            return
+        self.c._dmg_loaded_for = pid
+        saved = load_learn(pid)
+        if not saved:
+            return
+        L = self.c.__dict__.setdefault("dmg_learn", {})
+        for k, v in saved.items():
+            L.setdefault(k, v)
+        self._say("📈 nạp %d số đo dame đã lưu" % len(saved))
+
+    def _save_learn(self):
+        pid = getattr(self.c, "player_id", None)
+        if pid is not None and getattr(self.c, "_dmg_loaded_for", None) == pid:
+            save_learn(pid, getattr(self.c, "dmg_learn", None))
+
     def _start(self, units):
+        try:
+            self._load_learn()
+        except Exception:
+            pass
         self.units = {u.pos: u for u in units}
         self._mark(units)
         self.battle = True
@@ -1444,6 +1540,10 @@ class Fighter:
             self.result = "lost" if main is not None and not main.alive and not any(
                 u.alive for u in allies if u.mine) else "won"
         self.sent = {}
+        try:
+            self._save_learn()
+        except Exception:
+            pass
 
     def _set(self, u, k, v, absolute=False, sk=0):
         if u is None:
@@ -1559,6 +1659,8 @@ class Fighter:
         key = ("nv" if att.main else att.npc, sk)
         for k in (key, key + (self._ctx(),)):          # chung + theo loại trận (boss / quái) để so skill với nhau
             row = L.setdefault(k, [0, 0, 0])
+            if row[0] >= LEARN_CAP:                    # giảm nửa, giữ trung bình: lần đo mới nặng ký hơn
+                row[0], row[1], row[2] = row[0] / 2.0, row[1] / 2.0, row[2] / 2.0
             row[0] += 1
             row[1] += dmg
             row[2] += hits
