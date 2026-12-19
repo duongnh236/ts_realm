@@ -2110,6 +2110,7 @@ class AccountPanel extends LinearLayout {
     private TextView evCalTimedHead;
     private int evDay = -1, evDayOf = -1;   // tab ngày đang chọn (Thứ 2 = 0) · ngày lúc chọn
     private TextView evCalHead, evCalSrc;
+    private Button evChainBtn;              // ⏩ Đi lần lượt: chỉ hiện khi hôm nay có từ 2 event bot chạy nối được
     private boolean evCalPolling;
     private final java.util.Map<String, android.widget.RadioButton> evRadio = new java.util.HashMap<>();
     private final java.util.Map<String, String> evRadioText = new java.util.HashMap<>();
@@ -2170,9 +2171,15 @@ class AccountPanel extends LinearLayout {
             evCalCols.addView(right, new LinearLayout.LayoutParams(-1, -2));
         }
         card.addView(evCalCols);
+        evChainBtn = Ui.button(c, "⏩  Đi lần lượt các event hôm nay", Ui.ACCENT);
+        evChainBtn.setOnClickListener(v -> goChain());
+        evChainBtn.setVisibility(GONE);
+        LinearLayout.LayoutParams cblp = new LinearLayout.LayoutParams(-1, -2);
+        cblp.topMargin = Ui.dp(c, 8);
+        card.addView(evChainBtn, cblp);
         LinearLayout row = Ui.row(c);
         row.setPadding(0, Ui.dp(c, 8), 0, 0);
-        TextView hint = Ui.text(c, "Đi ngay: xem lại setting rồi bot chạy event đó", 11, Ui.DIM);
+        TextView hint = Ui.text(c, "Đi ngay: 1 event · ⏩ Đi lần lượt: nhiều event 1 lượt", 11, Ui.DIM);
         TextView reload = Ui.text(c, "⟳ Tải lại", 12, 0xFF8FC1FF);
         TextView open = Ui.text(c, "🌐 Wiki", 12, 0xFF8FC1FF);
         row.addView(hint, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -2312,6 +2319,11 @@ class AccountPanel extends LinearLayout {
             List<EventBoard.Row> ar = EventBoard.allDay(all, wd, min);
             if (ar.isEmpty()) evCalAllDay.addView(Ui.text(c, "Không có.", 12, Ui.DIM));
             for (EventBoard.Row r : ar) evCalAllDay.addView(evRowView(c, r, false));
+        }
+        if (evChainBtn != null) {
+            int n = all.isEmpty() ? 0 : EventBoard.chainToday(all, wd, min).size();
+            evChainBtn.setVisibility(n >= 2 ? VISIBLE : GONE);
+            evChainBtn.setText("⏩  Đi lần lượt các event hôm nay (" + n + ")");
         }
         removeCallbacks(evTick);
         if (curSec == SEC_BOSS) postDelayed(evTick, 60_000);
@@ -2654,7 +2666,129 @@ class AccountPanel extends LinearLayout {
         });
     }
 
-    private void onBossStart() {
+    private static final String[] CHAIN_NUM = {"①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨"};
+
+    /**
+     * ⏩ Đi lần lượt các event hôm nay: một hộp chọn event (tick theo thứ tự muốn đi, số ①②③ là thứ tự bot chạy) + setting
+     * chung (AUTO thông minh, thua tối đa mỗi event, leo tới tầng), rồi ▶ Chạy cả chuỗi trên 1 luồng ở 🎪 Hoạt động.
+     * Python (realm/boss_api.run_chain) lo phần chờ giờ mở, bỏ event đã xong / hết giờ, sang event kế, Dừng là dừng cả chuỗi.
+     */
+    private void goChain() {
+        if (bossRunning || ltkRunning || dailyRunning) { toast("Đang chạy việc khác — bấm Dừng trước"); return; }
+        java.util.Calendar now = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
+        int wd = (now.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7;
+        int min = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE);
+        List<EventBoard.Pick> picks = EventBoard.chainToday(evList(), wd, min);
+        if (picks.size() < 2) { toast("Hôm nay chưa có đủ event để đi lần lượt"); return; }
+        if (evChainBtn != null) evChainBtn.setEnabled(false);
+        Py.call(r -> {                                   // event đã xong hôm nay (tài khoản này) thì bỏ tick, không chạy lại
+            if (evChainBtn != null) evChainBtn.setEnabled(true);
+            JSONObject done = r.optJSONObject("done");
+            showChain(picks, done == null ? new JSONObject() : done);
+        }, "boss_done_today", lkUser.getText().toString().trim());
+    }
+
+    private void showChain(List<EventBoard.Pick> picks, JSONObject done) {
+        Context c = getContext();
+        LinearLayout box = Ui.card(c, "⏩ Đi lần lượt hôm nay");
+        box.addView(Ui.text(c, "Tick theo thứ tự muốn đi — số ①②③ là thứ tự bot chạy. Xong, thua đủ giới hạn hay tới giờ đóng "
+                + "thì tự sang event kế; event chưa tới giờ thì bot chờ. ■ Dừng là dừng cả chuỗi.", 12, Ui.DIM));
+        // lần trước chọn gì (thứ tự) thì tick lại y vậy; chưa có thì tick sẵn các event theo giờ
+        List<String> saved = new ArrayList<>();
+        for (String m : prefs.getString("chain_sel", "").split(",")) if (!m.isEmpty()) saved.add(m);
+        List<String> order = new ArrayList<>();
+        for (String m : saved)
+            for (EventBoard.Pick p : picks) if (p.mode.equals(m) && !done.has(m) && !order.contains(m)) order.add(m);
+        if (order.isEmpty()) for (EventBoard.Pick p : picks) if (!p.allDay && !done.has(p.mode)) order.add(p.mode);
+        List<CheckBox> boxes = new ArrayList<>();
+        Button run = Ui.button(c, "▶  Chạy", Ui.OK);
+        LinearLayout floorRow = new LinearLayout(c);
+        TextView party = Ui.text(c, "📅 ⛩ 🔥 ☁️ đi theo tổ đội: lập đội trước ở 👥 Tổ đội rồi chạy ở tab đội trưởng.", 12, 0xFF8FC1FF);
+        TextView ttLast = Ui.text(c, "🌌 Đường Thiên Giới thua là đánh lại tới khi qua 40 tầng hoặc tới giờ đóng — nên tick cuối "
+                + "để không giữ chân event sau.", 12, Ui.WARN);
+        Runnable relabel = () -> {
+            boolean climb = false, team = false;
+            for (int i = 0; i < picks.size(); i++) {
+                EventBoard.Pick p = picks.get(i);
+                int k = order.indexOf(p.mode);
+                String at = done.optString(p.mode, "");
+                boxes.get(i).setText((k >= 0 ? CHAIN_NUM[Math.min(k, CHAIN_NUM.length - 1)] + " " : "") + p.name
+                        + "\n" + (at.isEmpty() ? p.when() : "✅ xong hôm nay lúc " + at));
+                if (k >= 0 && ("tower".equals(p.mode) || "vucsau".equals(p.mode))) climb = true;
+                if (k >= 0 && ("bcdb".equals(p.mode) || "tamgioi".equals(p.mode) || "dianguc".equals(p.mode)
+                        || "thienduong".equals(p.mode))) team = true;
+            }
+            floorRow.setVisibility(climb ? VISIBLE : GONE);
+            party.setVisibility(team ? VISIBLE : GONE);
+            int tt = order.indexOf("thiengioi");
+            ttLast.setVisibility(tt >= 0 && tt < order.size() - 1 ? VISIBLE : GONE);
+            run.setText(order.isEmpty() ? "▶  Chạy" : "▶  Chạy " + order.size() + " event");
+            run.setEnabled(!order.isEmpty());
+            run.setAlpha(order.isEmpty() ? 0.4f : 1f);
+        };
+        for (EventBoard.Pick p : picks) {
+            CheckBox cb = Ui.check(c, p.name, order.contains(p.mode));
+            boolean isDone = done.has(p.mode);
+            cb.setEnabled(!isDone);
+            cb.setAlpha(isDone ? 0.5f : 1f);
+            cb.setOnCheckedChangeListener((b, on) -> {
+                order.remove(p.mode);
+                if (on) order.add(p.mode);            // tick sau thì đi sau
+                relabel.run();
+            });
+            boxes.add(cb);
+            box.addView(cb);
+        }
+        CheckBox smart = Ui.check(c, "🧠 AUTO thông minh", bossSmart.isChecked());
+        box.addView(smart);
+        EditText loss = Ui.number(c, "3", bossMaxLoss.getText().toString());
+        box.addView(numRow(c, "Thua tối đa mỗi event (0 = không giới hạn)", loss));
+        EditText floor = Ui.number(c, "100", towerTo.getText().toString());
+        floorRow.setOrientation(LinearLayout.VERTICAL);
+        floorRow.addView(numRow(c, "Tháp / Vực Sâu: leo tới tầng", floor));
+        box.addView(floorRow);
+        box.addView(party);
+        box.addView(ttLast);
+        box.addView(Ui.text(c, "Boss TG / Boss đặc biệt (📋 Daily) và 2K chạy riêng bằng Đi ngay, chưa vào chuỗi.", 11, Ui.DIM));
+        LinearLayout br = Ui.row(c);
+        br.setPadding(0, Ui.dp(c, 8), 0, 0);
+        Button cancel = Ui.button(c, "Huỷ", Ui.LINE);
+        br.addView(cancel);
+        br.addView(run);
+        box.addView(br);
+        relabel.run();
+        android.app.Dialog d = popup(box);
+        cancel.setOnClickListener(v -> d.dismiss());
+        run.setOnClickListener(v -> {
+            if (order.isEmpty()) return;
+            d.dismiss();
+            bossSmart.setChecked(smart.isChecked());
+            bossMaxLoss.setText(loss.getText().toString().trim());
+            if (floorRow.getVisibility() == VISIBLE) towerTo.setText(floor.getText().toString().trim());
+            JSONArray chain = new JSONArray();
+            for (String m : order)
+                for (EventBoard.Pick p : picks)
+                    if (p.mode.equals(m)) {
+                        JSONObject it = new JSONObject();
+                        try { it.put("mode", p.mode).put("title", p.name).put("start", p.start).put("end", p.end); }
+                        catch (Exception ignored) {}
+                        chain.put(it);
+                    }
+            prefs.edit().putString("chain_sel", TextUtils.join(",", order)).apply();
+            onBossStart(chain);
+            if (bossRunning && bossStop != null && bodyScroll != null)  // kéo xuống thẻ trạng thái để xem bot chạy
+                bodyScroll.post(() -> {
+                    int y = 0;
+                    for (View w = bossStop; w != null && w != bodyScroll; w = w.getParent() instanceof View ? (View) w.getParent() : null) y += w.getTop();
+                    bodyScroll.smoothScrollTo(0, Math.max(0, y - Ui.dp(getContext(), 80)));
+                });
+        });
+    }
+
+    private void onBossStart() { onBossStart(null); }
+
+    /** chain = ⏩ Đi lần lượt [{mode, title, start, end}] (null = chạy 1 chế độ đang chọn). */
+    private void onBossStart(JSONArray chain) {
         String u = lkUser.getText().toString().trim();
         String pw = lkPass.getText().toString();
         if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
@@ -2669,7 +2803,9 @@ class AccountPanel extends LinearLayout {
                 : bossModeDn.isChecked() ? "dianguc" : bossModeTd.isChecked() ? "thienduong" : "loidai";
         int el = 0;
         for (int i = 0; i < towerEl.length; i++) if (towerEl[i].isChecked()) el = i;
-        prefs.edit().putString("boss_mode", mode).putBoolean("boss_smart", bossSmart.isChecked())
+        if (chain != null) mode = "chain";
+        prefs.edit().putString("boss_mode", chain != null ? prefs.getString("boss_mode", "loidai") : mode)
+                .putBoolean("boss_smart", bossSmart.isChecked())
                 .putString("boss_max_loss", bossMaxLoss.getText().toString().trim())
                 .putInt("tower_el", el).putString("tower_to", towerTo.getText().toString().trim())
                 .putString("lg_wb_goal", lgGoal.getText().toString().trim()).apply();
@@ -2679,6 +2815,7 @@ class AccountPanel extends LinearLayout {
                     .put("element", el).put("to_floor", towerTo.getText().toString().trim())
                     .put("pet", prefs.getInt("wb_pet", 0)).put("wb_rules", wbRules())
                     .put("wb_goal", lgGoal.getText().toString().trim());
+            if (chain != null) o.put("chain", chain);
         } catch (Exception ignored) {}
         pushRules();
         bossLines.clear();
@@ -2754,6 +2891,8 @@ class AccountPanel extends LinearLayout {
             int fl = b.optInt("floor");
             bossTitle.setText(icon + b.optString("title") + (fl > 0 ? "  · tầng " + fl + "/100" : ""));
         } else bossTitle.setText(icon + b.optString("title") + "  " + cleared + "/" + total);
+        JSONObject ch = b.optJSONObject("chain");        // ⏩ Đi lần lượt: "⏩ 2/3 · 🔥 18 Tầng Địa Ngục …"
+        if (ch != null) bossTitle.setText("⏩ " + Math.max(1, ch.optInt("i")) + "/" + ch.optInt("n") + " · " + bossTitle.getText());
         bossBar.setMax(Math.max(1, total));
         bossBar.setProgress(cleared);
         int ml = b.optInt("max_losses");
