@@ -10,9 +10,12 @@ Giao thức lấy từ capture VPN 19/12/2026 17:50–18:28 (legend_vpn_20261219
     đưa xuống tầng n+1…", ~1,5 giây sau server tự đưa sang map kế. Tầng 18: "Chinh phục Địa Ngục 18 tầng!", đứng yên.
   * Bấm lại Diêm La Vương sau khi thắng: hộp thoại "Lượt này đã nhận thưởng tầng này (đánh lại vẫn được EXP)", nút
     Khiêu chiến ``/นรก สู้ 3`` / Xem thưởng ``/นรก รางวัล`` / Về thành ``/นรก ออก``. Lần đánh lại trong capture là người chơi
-    bấm nhầm: bot KHÔNG BAO GIỜ gửi lệnh Khiêu chiến, và mỗi lần chạy chỉ vào trận Diêm La Vương đúng 1 lần.
-  * Capture không thua trận nào: không có câu "Qua …" sau trận = thua -> chạm lại cai ngục đó (theo giới hạn thua).
-  * Wiki: tiến độ giữ cả ngày -> vào lại thì theo map + tên cai ngục server báo để đánh tiếp đúng ải.
+    bấm nhầm: bot chỉ hạ Diêm La Vương 1 lần, không bao giờ bấm Khiêu chiến ở Diêm La Vương.
+  * Capture không thua trận nào: không có câu "Qua …" sau trận = thua -> đánh lại đúng ải đang thua, kể cả Diêm La Vương
+    (theo giới hạn thua). Bị đưa ra ngoài thì vào lại rồi đánh tiếp.
+  * Wiki: tiến độ giữ cả ngày -> vào lại thì theo map + tên cai ngục server báo để đánh tiếp đúng ải. Nếu server đưa về
+    tầng đã qua (hộp thoại "đã nhận thưởng", tầng 1–17) thì bấm Khiêu chiến để đi tiếp xuống tầng lúc nãy ra
+    (chưa có capture đoạn này).
 """
 from __future__ import annotations
 
@@ -26,6 +29,7 @@ ACT = b"\x07\x01"
 BASE = 60910                       # tầng n = map BASE + n
 TOTAL = 18
 OUT = "/นรก ออก"
+FIGHT = "/นรก สู้"
 
 # Tên 3 cai ngục mỗi tầng (chữ "<tên> chặn đường xuống tầng tiếp theo!")
 GUARDS = [
@@ -144,7 +148,7 @@ ROUTES = [
 ]
 
 _GO = re.compile(r"Địa Ngục tầng (\d+): đi tới chạm (.+?) cai ngục")
-_NEXT = re.compile(r"Qua ải (\d)/3!")
+_NEXT = re.compile(r"[Qq]ua ải (\d)/3!")
 _FLOOR = re.compile(r"[Qq]ua tầng (\d+)!")
 
 
@@ -210,8 +214,8 @@ class _Sys:
 
 
 def run_dianguc(client, max_losses=3, smart=True, log=print, should_stop=lambda: False, state=None, sleep=time.sleep):
-    """Đi 18 Tầng Địa Ngục từ tầng server đưa tới cho tới khi hạ Diêm La Vương (1 lần), rồi về thành. Chạy ở tab đội
-    trưởng (hoặc đi 1 mình); đội lập sẵn ở 👥 Tổ đội."""
+    """Đi 18 Tầng Địa Ngục từ tầng server đưa tới cho tới khi hạ Diêm La Vương (1 lần), rồi về thành; thua thì đánh
+    lại ải đang thua. Chạy ở tab đội trưởng (đội lập sẵn ở 👥 Tổ đội) hoặc đi 1 mình."""
     st = state if state is not None else {}
     title = "18 Tầng Địa Ngục"
     _base(st, "dianguc", title, max_losses)
@@ -257,20 +261,25 @@ def run_dianguc(client, max_losses=3, smart=True, log=print, should_stop=lambda:
             return None
         if ctx.vpn and ctx.wait_start(n0, 2.5):          # game đi vào vùng cai ngục thì tự gửi C:14-08
             return "fight"
+
+        def answer(timeout):
+            end = time.time() + timeout
+            while time.time() < end and client.alive:
+                if fighting():
+                    return "fight"
+                s = w.find(t0, is_menu)
+                if s is not None:
+                    return menu_buttons(s)
+                time.sleep(0.05)
+            return None
+
         if not by_npc:
             client.send(0x14, 0x08, struct.pack("<H", stage))
-            if ctx.wait_start(n0, 4.0):
-                return "fight"
+            a = answer(4.0)
+            if a is not None:
+                return a
         click_npc(stage)
-        end = time.time() + 5.0
-        while time.time() < end and client.alive:
-            if fighting():
-                return "fight"
-            s = w.find(t0, is_menu)
-            if s is not None:
-                return menu_buttons(s)
-            time.sleep(0.05)
-        return None
+        return answer(5.0)
 
     def leave():
         """Về thành như capture: mở hộp thoại Diêm La Vương rồi bấm nút Về thành."""
@@ -296,6 +305,7 @@ def run_dianguc(client, max_losses=3, smart=True, log=print, should_stop=lambda:
                 return _finish(ctx, st, title, "dừng: " + err + ("" if "server:" in err else why(t_map)))
         log("🔥 %s · %s · thua tối đa %s" % (title, "AUTO thông minh" if ctx.fighter.smart else "đánh thường",
                                               max_losses or "∞"))
+        replay = False               # đang đi lại tầng đã nhận thưởng để xuống tầng lúc nãy ra
         floor = None                 # tầng đang đánh; stage = ải 1..3
         stage, known, retry, resumed, reenter, skipped = 1, False, False, True, 0, 0
         while not should_stop():
@@ -335,11 +345,12 @@ def run_dianguc(client, max_losses=3, smart=True, log=print, should_stop=lambda:
                 route = [p for r in paths[:stage] for p in r]
             else:
                 route = paths[stage - 1]
-            # Diêm La Vương mà lần chạy này chưa tự thắng ải 2 (vào lại giữa chừng): bấm NPC, đã hạ rồi thì server chỉ mở
-            # hộp thoại chứ không vào trận -> không đánh lại lần 2. Ải 2 tầng 18 cũng bấm NPC như capture.
-            by_npc = (boss and resumed) or (floor == TOTAL and stage == 2)
+            # Diêm La Vương khi vào lại giữa chừng / đánh lại sau khi thua: bấm NPC, đã hạ rồi thì server chỉ mở hộp thoại
+            # chứ không vào trận -> không hạ lần 2. Ải 2 tầng 18 cũng bấm NPC như capture.
+            by_npc = (boss and (resumed or retry or replay)) or (floor == TOTAL and stage == 2)
             t0 = time.time()
             ctx.d.turns = 0
+            again = False
             r = challenge(stage, route, by_npc)
             if r is None:
                 if should_stop():
@@ -352,13 +363,22 @@ def run_dianguc(client, max_losses=3, smart=True, log=print, should_stop=lambda:
                     continue
                 return _finish(ctx, st, title, "dừng: tầng %d ải %d (%s) không vào được trận%s (phải là đội trưởng / đi "
                                                "1 mình)" % (floor, stage, name, why(t0)))
-            if r != "fight":                               # hộp thoại "đã nhận thưởng": KHÔNG bấm Khiêu chiến lại
+            if r != "fight":                               # hộp thoại "đã nhận thưởng"
                 if boss:
                     st["stages"][TOTAL]["done"] = 1
                     leave()
                     return _finish(ctx, st, title, "XONG — Diêm La Vương đã hạ rồi, không đánh lại")
-                return _finish(ctx, st, title, "dừng: tầng %d ải %d (%s) đã nhận thưởng lượt này — không đánh lại" % (
-                    floor, stage, name))
+                cmd = next((c for _lab, c in r[1] if c.startswith(FIGHT)), "")
+                n0 = ctx.fighter.battles
+                log("↪️ Tầng %d ải %d · %s đã qua rồi — đánh để đi tiếp xuống tầng lúc nãy ra" % (floor, stage, name))
+                sleep(_human(0.8, 1.8))
+                if cmd:
+                    ctx.say(cmd)
+                if not cmd or not ctx.wait_start(n0, 6.0):
+                    return _finish(ctx, st, title, "dừng: tầng %d ải %d (%s) đã qua mà không đi tiếp được%s" % (
+                        floor, stage, name, why(t0)))
+                replay = again = True
+            reenter = 0
             log("⚔️ Tầng %d/18 · ải %d/3 · %s" % (floor, stage, name))
             if not ctx.wait_end():
                 return _finish(ctx, st, title, "mất kết nối" if not client.alive else
@@ -366,20 +386,19 @@ def run_dianguc(client, max_losses=3, smart=True, log=print, should_stop=lambda:
             secs = int(time.time() - t0)
             m = say.wait(t0, 4.0, _NEXT, _FLOOR)           # chữ "Qua …" tới trước S:0b-00
             won = bool(m) and int(m.group(1)) == (floor if m.re is _FLOOR else stage)
+            if again and m is None:                        # chưa biết câu server khi đánh lại ải đã qua: theo máu 2 bên
+                won = ctx.fighter.result == "won"
             if not won:
                 _lost(ctx, st, floor)
                 log("💀 THUA tầng %d ải %d · %s (%d lượt, %ds) — thua %d/%s" % (
                     floor, stage, name, ctx.d.turns, secs, st["losses"], st["max_losses"] or "∞"))
-                if boss:
-                    return _finish(ctx, st, title, "dừng: thua Diêm La Vương — bot chỉ đánh 1 lần, muốn đánh nữa thì bấm "
-                                                   "chạy lại")
                 retry = True
                 ctx.wait_scene(lambda s: floor_of(s) != floor, 3.0)
                 sleep(_human(2.0, 4.0))
                 continue
             _won(ctx, st, floor, secs)
             st["stages"][floor]["done"] = 1 if stage == 3 else 0
-            retry, reenter, resumed = False, 0, False
+            retry, resumed = False, False
             log("✅ QUA tầng %d ải %d/3 · %s (%d lượt, %ds)" % (floor, stage, name, ctx.d.turns, secs))
             if boss:
                 leave()
