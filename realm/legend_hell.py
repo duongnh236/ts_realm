@@ -25,11 +25,25 @@ import time
 
 from .legend_events import _Ctx, _base, _finish, _human, _lost, _stages, _too_many, _won, menu_buttons
 
-ACT = b"\x07\x01"
-BASE = 60910                       # tầng n = map BASE + n
 TOTAL = 18
-OUT = "/นรก ออก"
-FIGHT = "/นรก สู้"
+
+
+class Tower:
+    """Dữ liệu riêng của 1 tháp 18 tầng (Địa Ngục ở file này, Thiên Đường ở legend_heaven.py)."""
+
+    def __init__(self, mode, title, icon, act, base, out, fight, guards, routes, exit_npc=3, npc_stages=()):
+        self.mode, self.title, self.icon = mode, title, icon
+        self.act = act                           # thân C:4d-03
+        self.base = base                         # tầng n = map base + n
+        self.out, self.fight = out, fight        # lệnh chat Về thành / Khiêu chiến (không kèm số ải)
+        self.guards, self.routes = guards, routes
+        self.exit_npc = exit_npc                 # NPC tầng 18 bấm để mở hộp thoại Về thành
+        self.npc_stages = npc_stages             # (tầng, ải) phải bấm NPC thay vì chạm
+
+    def floor_of(self, scene):
+        """Map -> tầng 1..18, ngoài tháp = None."""
+        return scene - self.base if scene is not None and self.base < scene <= self.base + TOTAL else None
+
 
 # Tên 3 cai ngục mỗi tầng (chữ "<tên> chặn đường xuống tầng tiếp theo!")
 GUARDS = [
@@ -147,14 +161,13 @@ ROUTES = [
     ),
 ]
 
-_GO = re.compile(r"Địa Ngục tầng (\d+): đi tới chạm (.+?) cai ngục")
+_GO = r"(?:Địa Ngục|Thang Thiên) tầng %s: đi tới chạm (.+?) (?:cai ngục|thần canh)"
 _NEXT = re.compile(r"[Qq]ua ải (\d)/3!")
 _FLOOR = re.compile(r"[Qq]ua tầng (\d+)!")
 
 
-def floor_of(scene):
-    """Map -> tầng 1..18, ngoài Địa Ngục = None."""
-    return scene - BASE if scene is not None and BASE < scene <= BASE + TOTAL else None
+HELL = Tower("dianguc", "18 Tầng Địa Ngục", "🔥", b"\x07\x01", 60910, "/นรก ออก", "/นรก สู้", GUARDS, ROUTES,
+             npc_stages=((18, 2),))
 
 
 def parse_sys(pkt):
@@ -213,17 +226,22 @@ class _Sys:
         return next((s for t, s in reversed(list(self.msgs)) if t >= since and "<color" not in s), "")
 
 
-def run_dianguc(client, max_losses=3, smart=True, log=print, should_stop=lambda: False, state=None, sleep=time.sleep):
-    """Đi 18 Tầng Địa Ngục từ tầng server đưa tới cho tới khi hạ Diêm La Vương (1 lần), rồi về thành; thua thì đánh
+def run_dianguc(client, **kw):
+    """🔥 18 Tầng Địa Ngục, xem ``run_tower``."""
+    return run_tower(HELL, client, **kw)
+
+
+def run_tower(tw, client, max_losses=3, smart=True, log=print, should_stop=lambda: False, state=None, sleep=time.sleep):
+    """Đi tháp 18 tầng từ tầng server đưa tới cho tới khi hạ boss tầng 18 (1 lần), rồi về thành; thua thì đánh
     lại ải đang thua. Chạy ở tab đội trưởng (đội lập sẵn ở 👥 Tổ đội) hoặc đi 1 mình."""
     st = state if state is not None else {}
-    title = "18 Tầng Địa Ngục"
-    _base(st, "dianguc", title, max_losses)
+    title, floor_of, last = tw.title, tw.floor_of, tw.guards[-1][-1]
+    _base(st, tw.mode, title, max_losses)
     _stages(st, TOTAL, "Tầng %d")
     ctx = _Ctx(client, st, smart, log, should_stop, sleep)
     w = ctx.w
     say = _Sys(client)
-    is_menu = (lambda k, s: s.startswith("\x01M") and "cai ngục" in s)
+    is_menu = (lambda k, s: s.startswith("\x01M") and ("cai ngục" in s or "thần canh" in s))
 
     def here():
         return floor_of(getattr(client, "scene", None))
@@ -240,9 +258,9 @@ def run_dianguc(client, max_losses=3, smart=True, log=print, should_stop=lambda:
 
     def stage_from(since, floor, timeout):
         """Ải đang phải đánh theo tên cai ngục server báo lúc tới tầng; không có chữ -> None."""
-        m = say.wait(since, timeout, _GO)
-        if m and int(m.group(1)) == floor and m.group(2).strip() in GUARDS[floor - 1]:
-            return GUARDS[floor - 1].index(m.group(2).strip()) + 1
+        m = say.wait(since, timeout, re.compile(_GO % floor))
+        if m and m.group(1).strip() in tw.guards[floor - 1]:
+            return tw.guards[floor - 1].index(m.group(1).strip()) + 1
         return None
 
     def click_npc(stage):
@@ -282,28 +300,28 @@ def run_dianguc(client, max_losses=3, smart=True, log=print, should_stop=lambda:
         return answer(5.0)
 
     def leave():
-        """Về thành như capture: mở hộp thoại Diêm La Vương rồi bấm nút Về thành."""
+        """Về thành như capture: bấm NPC tầng 18 mở hộp thoại rồi bấm nút Về thành."""
         sleep(_human(2.0, 4.0))
         t0 = time.time()
-        click_npc(3)
+        click_npc(tw.exit_npc)
         mb = menu_buttons(w.wait_msg(t0, is_menu, 4.0) or "")
         sleep(_human(0.8, 1.8))
-        ctx.say(next((cmd for _lab, cmd in (mb[1] if mb else []) if cmd.endswith("ออก")), OUT))
+        ctx.say(next((cmd for _lab, cmd in (mb[1] if mb else []) if cmd == tw.out), tw.out))
         if ctx.wait_scene(lambda s: floor_of(s) is None, 8.0):
             ctx.after_map()
             log("🏠 Đã về thành")
         else:
-            log("⚠️ Chưa về thành được — bấm Diêm La Vương › Về thành trong game")
+            log("⚠️ Chưa về thành được — bấm NPC tầng 18 › Về thành trong game")
 
     try:
         t_map = time.time()
         if here() is None:
-            st["state"] = "Đang vào Địa Ngục"
-            log("🚶 Vào 18 Tầng Địa Ngục…")
-            err = ctx.activity(ACT, lambda s: floor_of(s) is not None, "Địa Ngục")
+            st["state"] = "Đang vào " + title
+            log("🚶 Vào %s…" % title)
+            err = ctx.activity(tw.act, lambda s: floor_of(s) is not None, title)
             if err:
                 return _finish(ctx, st, title, "dừng: " + err + ("" if "server:" in err else why(t_map)))
-        log("🔥 %s · %s · thua tối đa %s" % (title, "AUTO thông minh" if ctx.fighter.smart else "đánh thường",
+        log("%s %s · %s · thua tối đa %s" % (tw.icon, title, "AUTO thông minh" if ctx.fighter.smart else "đánh thường",
                                               max_losses or "∞"))
         replay = False               # đang đi lại tầng đã nhận thưởng để xuống tầng lúc nãy ra
         floor = None                 # tầng đang đánh; stage = ải 1..3
@@ -316,12 +334,13 @@ def run_dianguc(client, max_losses=3, smart=True, log=print, should_stop=lambda:
             f = here()
             if f is None:                                  # thua bị đưa ra ngoài: vào lại (tiến độ giữ cả ngày)
                 if reenter >= 2:
-                    return _finish(ctx, st, title, "dừng: đã ra khỏi Địa Ngục (map %s)" % getattr(client, "scene", None))
+                    return _finish(ctx, st, title, "dừng: đã ra khỏi %s (map %s)" % (
+                        title, getattr(client, "scene", None)))
                 reenter += 1
-                log("↩️ Đang ở ngoài Địa Ngục — vào lại")
+                log("↩️ Đang ở ngoài %s — vào lại" % title)
                 sleep(_human(1.5, 3.0))
                 t_map = time.time()
-                err = ctx.activity(ACT, lambda s: floor_of(s) is not None, "Địa Ngục")
+                err = ctx.activity(tw.act, lambda s: floor_of(s) is not None, title)
                 if err:
                     return _finish(ctx, st, title, "dừng: " + err + ("" if "server:" in err else why(t_map)))
                 floor, resumed = None, True
@@ -334,20 +353,20 @@ def run_dianguc(client, max_losses=3, smart=True, log=print, should_stop=lambda:
                 known = stage is not None
                 stage = stage or 1
                 sleep(_human(0.8, 1.8))
-            name = GUARDS[floor - 1][stage - 1]
+            name = tw.guards[floor - 1][stage - 1]
             boss = floor == TOTAL and stage == 3
             st["current"] = st["floor"] = floor
             st["state"] = "Tầng %d/18 · ải %d/3 · %s" % (floor, stage, name)
-            paths = ROUTES[floor - 1]
+            paths = tw.routes[floor - 1]
             if retry:
                 route = paths[stage - 1][-2:]
             elif resumed and stage > 1:
                 route = [p for r in paths[:stage] for p in r]
             else:
                 route = paths[stage - 1]
-            # Diêm La Vương khi vào lại giữa chừng / đánh lại sau khi thua: bấm NPC, đã hạ rồi thì server chỉ mở hộp thoại
-            # chứ không vào trận -> không hạ lần 2. Ải 2 tầng 18 cũng bấm NPC như capture.
-            by_npc = (boss and (resumed or retry or replay)) or (floor == TOTAL and stage == 2)
+            # Boss tầng 18 khi vào lại giữa chừng / đánh lại sau khi thua: bấm NPC, đã hạ rồi thì server chỉ mở hộp thoại
+            # chứ không vào trận -> không hạ lần 2.
+            by_npc = (boss and (resumed or retry or replay)) or (floor, stage) in tw.npc_stages
             t0 = time.time()
             ctx.d.turns = 0
             again = False
@@ -367,8 +386,11 @@ def run_dianguc(client, max_losses=3, smart=True, log=print, should_stop=lambda:
                 if boss:
                     st["stages"][TOTAL]["done"] = 1
                     leave()
-                    return _finish(ctx, st, title, "XONG — Diêm La Vương đã hạ rồi, không đánh lại")
-                cmd = next((c for _lab, c in r[1] if c.startswith(FIGHT)), "")
+                    return _finish(ctx, st, title, "XONG — %s đã hạ rồi, không đánh lại" % last)
+                if not known and stage < 3 and "đã nhận thưởng" not in r[0]:   # tầng này còn dở, ải này qua rồi
+                    stage += 1
+                    continue
+                cmd = next((c for _lab, c in r[1] if c.startswith(tw.fight)), "")
                 n0 = ctx.fighter.battles
                 log("↪️ Tầng %d ải %d · %s đã qua rồi — đánh để đi tiếp xuống tầng lúc nãy ra" % (floor, stage, name))
                 sleep(_human(0.8, 1.8))
@@ -402,7 +424,7 @@ def run_dianguc(client, max_losses=3, smart=True, log=print, should_stop=lambda:
             log("✅ QUA tầng %d ải %d/3 · %s (%d lượt, %ds)" % (floor, stage, name, ctx.d.turns, secs))
             if boss:
                 leave()
-                return _finish(ctx, st, title, "XONG — đã hạ Diêm La Vương, qua đủ 18 tầng")
+                return _finish(ctx, st, title, "XONG — đã hạ %s, qua đủ 18 tầng" % last)
             if stage < 3:
                 stage += 1
                 sleep(_human(0.8, 2.0))

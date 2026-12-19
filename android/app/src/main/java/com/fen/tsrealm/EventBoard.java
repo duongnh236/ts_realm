@@ -24,7 +24,7 @@ final class EventBoard {
 
     /** Chế độ bot đã làm được (realm/event_schedule.py _MODES) -> có nút Đi ngay. */
     static final Set<String> GO_MODES = new HashSet<>(Arrays.asList(
-            "loidai", "tower", "vucsau", "tamgioi", "thiengioi", "dianguc", "bcdb", "world", "bossdb", "2k"));
+            "loidai", "tower", "vucsau", "tamgioi", "thiengioi", "dianguc", "thienduong", "bcdb", "world", "bossdb", "2k"));
 
     static final int GO = 0, OPEN = 1, WAIT = 2, DONE = 3, LATER = 4;
 

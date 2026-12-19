@@ -21,7 +21,7 @@ class ModeTest(unittest.TestCase):
 
     def test_chua_lam_khong_co_nut(self):
         for name in ("Đại Chiến Nuốt Chửng", "Đấu Trường Đỉnh Cao", "Loạn Đấu", "Đấu Trường Tử Thần", "Tiên Đấu",
-                     "18 Tầng Thiên Đường", "Công Thành › Lang Gia"):
+                     "Công Thành › Lang Gia"):
             self.assertIsNone(es._mode(name), name)
 
     def test_ban_luu_cu_tinh_lai_mode(self):

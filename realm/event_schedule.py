@@ -23,11 +23,12 @@ _LOCK = threading.Lock()
 _STATE = {"refreshing": False, "error": ""}
 
 # Tên sự kiện trên wiki -> chế độ bot đã làm được: có chế độ thì bảng 📆 Hoạt động hiện nút "Đi ngay" (hôm nay, đang
-# mở) và bấm là chạy luôn — loidai/tower/vucsau/tamgioi/thiengioi/dianguc/bcdb ở 🎪 Hoạt động, world/bossdb ở 📋 Daily, 2k ở 🗼 2K.
+# mở) và bấm là chạy luôn — loidai/tower/vucsau/tamgioi/thiengioi/dianguc/thienduong/bcdb ở 🎪 Hoạt động, world/bossdb ở 📋 Daily, 2k ở 🗼 2K.
 # Sự kiện chưa có chế độ (Đại Chiến Nuốt Chửng, Đấu Trường Đỉnh Cao, Loạn Đấu, …) chỉ hiện giờ / trạng thái.
 _MODES = (("40 NPC", "loidai"), ("Boss TG", "world"), ("Boss thế giới", "world"), ("Boss Đặc Biệt", "bossdb"),
           ("Tam Giới", "tamgioi"), ("Luân Hồi", "tower"), ("Vực Sâu", "vucsau"), ("Thiên Giới", "thiengioi"),
-          ("Bách Chiến", "bcdb"), ("Nhị Kiều", "2k"), ("Tháp Địa Ngục", "dianguc"), ("18 Tầng Địa Ngục", "dianguc"))
+          ("Bách Chiến", "bcdb"), ("Nhị Kiều", "2k"), ("Tháp Địa Ngục", "dianguc"), ("18 Tầng Địa Ngục", "dianguc"),
+          ("Tháp Thiên Đường", "thienduong"), ("18 Tầng Thiên Đường", "thienduong"))
 
 # Có trong bảng Hoạt động của game (ảnh chụp 15/12 14:53) mà wiki chưa ghi: thêm vào nếu wiki không có tên chứa khoá.
 # (khoá, tên, mask, giờ mở, giờ đóng, ghi chú) — "" = cả ngày; 2 khung giờ = 2 dòng.

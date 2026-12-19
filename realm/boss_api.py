@@ -1,6 +1,6 @@
 """Cầu nối app cho Boss / Ải truyền thuyết TS Legend (realm/legend_boss.py), dùng chung kết nối TS Legend của tab.
 
-    boss_start(tab, user, pw, opts) -> {"ok"}  opts: {mode: "boss"|"legend"|"tower"|"world"|"bcdb"|"loidai"|"tamgioi"|"thiengioi"|"dianguc"|"vucsau", max_losses: n (0 = không giới hạn),
+    boss_start(tab, user, pw, opts) -> {"ok"}  opts: {mode: "boss"|"legend"|"tower"|"world"|"bcdb"|"loidai"|"tamgioi"|"thiengioi"|"dianguc"|"thienduong"|"vucsau", max_losses: n (0 = không giới hạn),
                                                      smart: bool (AUTO thông minh, mặc định bật)}
     boss_stop(tab)                  -> {"ok"}
     boss_status(tab, since)         -> {"running", "next", "lines", "boss": {mode, title, state, fights, wins, losses,
@@ -40,13 +40,14 @@ class _Run:
                 self.base += drop
 
 
-# Sự kiện (realm/legend_events.py, Địa Ngục: realm/legend_hell.py): mode -> (icon, tên, hàm chạy, gói game chặn khi VPN, chữ báo)
+# Sự kiện (realm/legend_events.py, Địa Ngục: realm/legend_hell.py, Thiên Đường: realm/legend_heaven.py): mode -> (icon, tên, hàm chạy, gói game chặn khi VPN, chữ báo)
 EVENTS = {
     "bcdb": ("📅", "Bách Chiến Đặc Biệt", "run_bachchien", [0x0202], "chat"),
     "loidai": ("🥊", "Lôi Đài 40 tầng", "run_loidai", [0x2002, 0x1401, 0x0202], "bấm NPC và chat"),
     "tamgioi": ("⛩", "Vượt Tam Giới", "run_tamgioi", [0x0202], "chat"),
     "thiengioi": ("🌌", "Đường Thiên Giới 40 ải", "run_thiengioi", [0x2002, 0x1401, 0x0202], "bấm NPC và chat"),
     "dianguc": ("🔥", "18 Tầng Địa Ngục", "run_dianguc", [0x2002, 0x1401, 0x0202], "bấm NPC và chat"),
+    "thienduong": ("☁️", "18 Tầng Thiên Đường", "run_thienduong", [0x2002, 0x1401, 0x0202], "bấm NPC và chat"),
 }
 
 
@@ -139,6 +140,8 @@ def boss_start(tab, user, pw, opts_json="{}"):
                 if mode in EVENTS:
                     if mode == "dianguc":
                         from . import legend_hell as E
+                    elif mode == "thienduong":
+                        from . import legend_heaven as E
                     else:
                         from . import legend_events as E
                     getattr(E, EVENTS[mode][2])(c, max_losses=max_losses, smart=smart, log=r.add,
