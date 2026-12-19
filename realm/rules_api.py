@@ -2,7 +2,7 @@
 
     lg_roster(tab)                -> {"ok", "nv": {...}, "pets": [...], "cart": [...], "follow", "max", "deploy": {...}}
     lg_rules_set(tab, rules_json) -> {"ok"}  rules: {"nv"|"<mã võ tướng>": {"mode", "skills": [...]}}
-    lg_deploy(tab, keys_json)     -> {"ok"}  keys: ["c<ô>" đang mang | "x<ô xe>" trong xe ngựa], tối đa 4
+    lg_deploy(tab, keys_json)     -> {"ok"}  keys: ["n<mã võ tướng>"] đang mang hoặc trong xe ngựa, tối đa 4
 """
 from __future__ import annotations
 

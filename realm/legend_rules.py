@@ -20,7 +20,8 @@ Rule (``client.rules`` = {"nv": {...}, "<mã võ tướng>": {...}}, mỗi mục
   * Trong trận: C:019-001 chỉ GỌI THÊM con đang nghỉ (con đang đánh thì không đổi), C:019-002 cho nghỉ con dẫn;
     server đổi danh sách sau khi hết lượt đang đánh. Muốn cho nghỉ con khác trong trận -> bot đợi hết trận rồi làm.
   * Võ tướng mang theo (S:015-008, tối đa 4) khác với ra trận; con trong xe ngựa phải lấy ra (C:015-011 ``u8 ô xe``)
-    trước khi cho ra trận.
+    trước khi cho ra trận. Đang mang đủ 4 con thì ĐỔI: C:015-012 ``u8 ô đang mang, u8 ô xe`` -> S:015-008 + S:015-010
+    mới (pcap 12–15/12). Con bị đổi vào xe phải đang NGHỈ, còn ra trận thì server lờ đi (pcap 15/12 19:45:40, 21:06:44).
 """
 from __future__ import annotations
 
@@ -236,7 +237,8 @@ def unit_skills(c, nid=None):
 
 
 def roster(c):
-    """-> {"nv": {...}, "pets": [...mang theo], "cart": [...xe ngựa], "follow": mã} cho app."""
+    """-> {"nv": {...}, "pets": [...mang theo], "cart": [...xe ngựa], "follow": mã} cho app.
+    ``key`` theo mã võ tướng, không theo ô: đổi với xe ngựa xong thì số ô trỏ sang con khác."""
     r = getattr(c, "roster", None) or {"pets": {}, "cart": {}, "follow": 0}
     nv = {"key": "nv", "name": getattr(c, "char_name", None) or "Nhân vật",
           "skills": [card(s, t) for s, t in unit_skills(c, None)]}
@@ -246,7 +248,7 @@ def roster(c):
             continue
         d = AI.npc_info(p["npc"])
         line = r.get("lineup") or []
-        pets.append({"key": "c%d" % slot, "slot": slot, "npc": p["npc"], "lv": p.get("lv", 0),
+        pets.append({"key": "n%d" % p["npc"], "slot": slot, "npc": p["npc"], "lv": p.get("lv", 0),
                      "name": _npc_name(p["npc"], p.get("name", "")), "el": d[0] if d else 0,
                      "follow": p["npc"] == r.get("follow"), "fight": p["npc"] in line,
                      "order": line.index(p["npc"]) if p["npc"] in line else -1,
@@ -254,7 +256,7 @@ def roster(c):
     cart = []
     for slot, p in sorted(((k, v) for k, v in r["cart"].items() if v.get("npc")), key=lambda kv: -kv[1].get("lv", 0)):
         d = AI.npc_info(p["npc"])
-        cart.append({"key": "x%d" % slot, "slot": slot, "npc": p["npc"], "lv": p.get("lv", 0),
+        cart.append({"key": "n%d" % p["npc"], "slot": slot, "npc": p["npc"], "lv": p.get("lv", 0),
                      "name": _npc_name(p["npc"], p.get("name", "")), "el": d[0] if d else 0,
                      "skills": [card(s, t) for s, t in unit_skills(c, p["npc"])]})
     return {"nv": nv, "pets": pets, "cart": cart, "follow": r.get("follow", 0), "max": MAX_CARRY,
@@ -268,33 +270,60 @@ def _wait_lineup(r, since, timeout=2.5):
         time.sleep(0.05)
 
 
+def _carried(r):
+    return {p["npc"]: slot for slot, p in list(r["pets"].items()) if p.get("npc")}
+
+
+def _cart_slot(r, npc):
+    return next((slot for slot, p in list(r["cart"].items()) if p.get("npc") == npc), None)
+
+
 def deploy(c, keys, log=print, stop=None, gap=0.6):
-    """Đặt võ tướng ra trận đúng ``keys`` ("c<ô>" đang mang, "x<ô xe>" trong xe ngựa -> lấy ra trước), tối đa 4.
-    Ngoài trận: bật / tắt từng con (C:019-001). Trong trận: gọi thêm ngay, phần cho nghỉ để hết trận.
+    """Đặt võ tướng ra trận đúng ``keys`` ("n<mã võ tướng>", đang mang hay trong xe ngựa đều được), tối đa 4.
+    Ngoài trận: bật / tắt từng con (C:019-001), con trong xe ngựa thì lấy ra / đổi với con đang nghỉ trước.
+    Trong trận: gọi thêm ngay, phần cho nghỉ + đổi xe ngựa để hết trận.
     -> (ok, câu báo)."""
     r = getattr(c, "roster", None)
     if not r:
         return False, "chưa có danh sách võ tướng (đăng nhập lại)"
-    keys = list(dict.fromkeys(keys))[:MAX_CARRY]
     want = []
-    for k in keys:
-        try:
-            slot = int(k[1:])
-        except ValueError:
-            continue
-        if k.startswith("c") and slot in r["pets"]:
-            want.append(r["pets"][slot]["npc"])
-        elif k.startswith("x") and slot in r["cart"]:
-            p = r["cart"][slot]
-            if len(r["pets"]) >= MAX_CARRY:
-                log("⚠️ đang mang đủ %d võ tướng: cất bớt 1 con vào xe ngựa trong game rồi chọn %s" % (
-                    MAX_CARRY, _npc_name(p["npc"], p.get("name", ""))))
-                continue
-            log("🐴 lấy %s (cấp %s) từ xe ngựa ra" % (_npc_name(p["npc"], p.get("name", "")), p.get("lv", "?")))
-            c.send(0x0F, 0x0B, bytes([slot & 0xFF]))
-            time.sleep(gap * 2)
-            want.append(p["npc"])
+    for k in list(dict.fromkeys(keys))[:MAX_CARRY]:
+        n = int(k[1:]) if k[:1] == "n" and k[1:].isdigit() else 0
+        if n not in _carried(r) and _cart_slot(r, n) is None:
+            return False, "không thấy võ tướng %s trong đội hình — bấm ⟳ Tải đội hình rồi chọn lại" % (
+                _npc_name(n) if n else k)
+        want.append(n)
     return set_lineup(c, want, log=log, stop=stop, gap=gap)
+
+
+def _take_from_cart(c, n, want, log, timeout=3.0):
+    """Ngoài trận: lấy võ tướng ``n`` từ xe ngựa ra; đang mang đủ thì đổi với 1 con đang nghỉ ngoài ``want``.
+    -> đã mang theo chưa."""
+    r = c.roster
+    slot = _cart_slot(r, n)
+    if slot is None:
+        log("⚠️ không thấy %s trong xe ngựa" % _npc_name(n))
+        return False
+    have = _carried(r)
+    if len(have) < MAX_CARRY:
+        log("🐴 lấy %s từ xe ngựa ra" % _npc_name(n))
+        c.send(0x0F, 0x0B, bytes([slot & 0xFF]))
+    else:
+        line = r.get("lineup") or []
+        rest = [(s, m) for m, s in have.items() if m not in want and m not in line]
+        if not rest:
+            log("⚠️ không có con nào đang nghỉ để đổi lấy %s" % _npc_name(n))
+            return False
+        mine, out = min(rest)
+        log("🐴 đổi %s vào xe ngựa, lấy %s ra" % (_npc_name(out), _npc_name(n)))
+        c.send(0x0F, 0x0C, bytes([mine & 0xFF, slot & 0xFF]))
+    end = time.time() + timeout
+    while time.time() < end and n not in _carried(r):
+        time.sleep(0.05)
+    if n in _carried(r):
+        return True
+    log("⚠️ server chưa đưa %s ra khỏi xe ngựa" % _npc_name(n))
+    return False
 
 
 def set_lineup(c, want, log=print, stop=None, gap=0.6):
@@ -313,14 +342,18 @@ def _set_lineup(c, want, log, stop, gap):
         r["pending"] = None
         return True, "ra trận: %s" % (", ".join(_npc_name(n) for n in cur) or "không con nào")
     if battle:
-        for n in on[:max(0, MAX_CARRY - len(cur))]:
+        cart = [n for n in on if n not in _carried(r)]
+        for n in [n for n in on if n not in cart][:max(0, MAX_CARRY - len(cur))]:
             log("⚔ gọi %s ra trận (đổi sau lượt này)" % _npc_name(n))
             c.send(0x13, 0x01, struct.pack("<H", n))
             time.sleep(gap)
-        if off:
+        if off or cart:
             r["pending"] = list(want)
-            log("⏳ cho nghỉ %s: đợi hết trận" % ", ".join(_npc_name(n) for n in off))
-            return True, "đang trong trận: gọi thêm ngay, cho nghỉ sau trận"
+            if off:
+                log("⏳ cho nghỉ %s: đợi hết trận" % ", ".join(_npc_name(n) for n in off))
+            if cart:
+                log("⏳ lấy %s từ xe ngựa ra: đợi hết trận" % ", ".join(_npc_name(n) for n in cart))
+            return True, "đang trong trận: phần còn lại làm sau trận"
         r["pending"] = None
         return True, "đã gửi trong trận"
     for n in off + on:                                   # ngoài trận: bật / tắt từng con, chờ server cập nhật
@@ -329,6 +362,14 @@ def _set_lineup(c, want, log, stop, gap):
         if r.get("battle"):
             r["pending"] = list(want)
             return True, "vào trận giữa chừng: làm tiếp sau trận"
+        if n in on and n not in _carried(r):             # ``off`` đã nghỉ xong nên có con để đổi vào xe
+            took = _take_from_cart(c, n, want, log)
+            if r.get("battle"):
+                r["pending"] = list(want)
+                return True, "vào trận giữa chừng: làm tiếp sau trận"
+            if not took:
+                continue
+            time.sleep(gap / 2)
         t0 = time.time()
         log(("💤 cho %s nghỉ" if n in off else "⚔ cho %s ra trận") % _npc_name(n))
         c.send(0x13, 0x01, struct.pack("<H", n))

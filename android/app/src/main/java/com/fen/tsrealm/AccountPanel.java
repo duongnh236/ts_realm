@@ -3118,7 +3118,7 @@ class AccountPanel extends LinearLayout {
                     p.optInt("order", -1) == 0 ? "⭐ Dẫn đầu" : p.optBoolean("fight") ? "⚔ Đang ra trận" : "💤 Đang nghỉ", max));
         }
         if (cart != null && cart.length() > 0) {
-            TextView h = label(c, "🐴 Trong xe ngựa — bấm 💤 Nghỉ để lấy ra và cho ra trận");
+            TextView h = label(c, "🐴 Trong xe ngựa — bấm 💤 Nghỉ để lấy ra và cho ra trận (đang mang đủ 4 thì đổi với con đang nghỉ)");
             h.setPadding(Ui.dp(c, 4), Ui.dp(c, 12), 0, Ui.dp(c, 4));
             ruleList.addView(h);
             for (int i = 0; i < cart.length(); i++) {
