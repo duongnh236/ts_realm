@@ -78,8 +78,8 @@ public class EventBoardTest {
                 new EventBoard.Ev("Tháp Thiên Đường", 0x22, "08:00", "23:00", "", "thienduong"),
                 new EventBoard.Ev("Tháp Địa Ngục", 0x28, "08:00", "23:00", "", "dianguc"),
                 new EventBoard.Ev("40 NPC", T7, "08:00", "12:00", "", "loidai"),
-                new EventBoard.Ev("Đường Thiên Giới 40 ải (Thiên)", 0x22, "08:00", "23:00", "", "thiengioi"),
-                new EventBoard.Ev("Đường Thiên Giới 40 ải (Địa)", 0x28, "08:00", "23:00", "", "thiengioi"),
+                new EventBoard.Ev("Đường Thiên Giới 40 ải", 0x22, "08:00", "23:00", "", "thiengioi"),
+                new EventBoard.Ev("Đường Địa Ngục 40 ải", 0x28, "08:00", "23:00", "", "thiengioi"),
                 new EventBoard.Ev("Tam Giới tối", T7, "19:00", "21:00", "", "tamgioi"),
                 new EventBoard.Ev("Đại Chiến Nuốt Chửng", ALL, "19:00", "20:00", "", null),
                 new EventBoard.Ev("Boss TG", ALL, "", "", "", "world"),
@@ -89,7 +89,9 @@ public class EventBoardTest {
         List<EventBoard.Pick> ch = EventBoard.chainToday(sat, 5, 14 * 60);
         eq("[thienduong, dianguc, thiengioi, tamgioi, tower]", modes(ch),
                 "T7 14:00: theo giờ trước (cùng giờ giữ thứ tự lịch), cả ngày sau; 40 NPC hết giờ bỏ; Boss TG / 2K / chưa làm không vào chuỗi");
-        eq("Đường Thiên Giới 40 ải", ch.get(2).name, "Thiên + Địa gộp 1 dòng");
+        eq("Đường Địa Ngục / Thiên Giới 40 ải", ch.get(2).name, "T7 Địa Ngục + Thiên Giới gộp 1 dòng (đi 1 đường là đủ)");
+        eq("Đường Địa Ngục 40 ải", EventBoard.chainToday(sat, 3, 14 * 60).get(1).name, "T5 chỉ Đường Địa Ngục");
+        eq("A", EventBoard.common("A (Thiên)", "A (Địa)"), "bỏ ngoặc khi giống nhau");
         eq("đang mở · tới 23:00", ch.get(0).when(), "đang mở");
         eq("mở 19:00–21:00", ch.get(3).when(), "chưa tới giờ vẫn vào chuỗi (bot chờ)");
         eq("cả ngày", ch.get(4).when(), "cả ngày");

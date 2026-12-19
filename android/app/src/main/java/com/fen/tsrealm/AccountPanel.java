@@ -2110,7 +2110,8 @@ class AccountPanel extends LinearLayout {
     private TextView evCalTimedHead;
     private int evDay = -1, evDayOf = -1;   // tab ngày đang chọn (Thứ 2 = 0) · ngày lúc chọn
     private TextView evCalHead, evCalSrc;
-    private Button evChainBtn;              // ⏩ Đi lần lượt: chỉ hiện khi hôm nay có từ 2 event bot chạy nối được
+    private Button evChainBtn;
+    private String bossPath = "";           // 40 ải đặc biệt: "hell" / "heaven" theo dòng Đi ngay đã bấm, "" = tự chọn              // ⏩ Đi lần lượt: chỉ hiện khi hôm nay có từ 2 event bot chạy nối được
     private boolean evCalPolling;
     private final java.util.Map<String, android.widget.RadioButton> evRadio = new java.util.HashMap<>();
     private final java.util.Map<String, String> evRadioText = new java.util.HashMap<>();
@@ -2380,7 +2381,7 @@ class AccountPanel extends LinearLayout {
         bossModeBc = radio(c, mg, "📅 PB tuần đặc biệt — Bách Chiến Đặc Biệt 40 ải (1 tuần 1 lần)");
         bossModeLd = radio(c, mg, "🥊 40 NPC — Lôi Đài 40 tầng (tự đánh)");
         bossModeTg = radio(c, mg, "⛩ Vượt Tam Giới 20 cửa");
-        bossModeTt = radio(c, mg, "🌌 Đường Thiên Giới 40 ải (T3 Thiên · T5 Địa · T7 cả 2 · 08–23h, thua đánh lại ngay)");
+        bossModeTt = radio(c, mg, "🌌 40 ải đặc biệt: Đường Địa Ngục (T5) / Thiên Giới (T3) · T7 cả 2, đi 1 đường là đủ · 08–23h, thua đánh lại ngay");
         bossModeDn = radio(c, mg, "🔥 18 Tầng Địa Ngục (T5 · T7 · 08–23h, Diêm Vương đánh 1 lần rồi về thành)");
         bossModeTd = radio(c, mg, "☁️ 18 Tầng Thiên Đường (T3 · T7 · 08–23h, Ngọc Đế đánh 1 lần rồi về thành)");
         bossModeBc.setTextColor(0xFFFFC857);
@@ -2656,7 +2657,10 @@ class AccountPanel extends LinearLayout {
                 return;
             }
             evRadio.get(mode).setChecked(true);
+            bossPath = !"thiengioi".equals(mode) ? "" : name.contains("Địa Ngục") || name.contains("(Địa)") ? "hell"
+                    : name.contains("Thiên Giới") ? "heaven" : "";
             onBossStart();
+            bossPath = "";
             if (bossRunning && bossStop != null && bodyScroll != null)  // kéo xuống thẻ trạng thái để xem bot chạy
                 bodyScroll.post(() -> {
                     int y = 0;
@@ -2816,6 +2820,7 @@ class AccountPanel extends LinearLayout {
                     .put("pet", prefs.getInt("wb_pet", 0)).put("wb_rules", wbRules())
                     .put("wb_goal", lgGoal.getText().toString().trim());
             if (chain != null) o.put("chain", chain);
+            else if ("thiengioi".equals(mode) && !bossPath.isEmpty()) o.put("path", bossPath);
         } catch (Exception ignored) {}
         pushRules();
         bossLines.clear();

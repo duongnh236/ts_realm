@@ -46,7 +46,7 @@ EVENTS = {
     "bcdb": ("📅", "Bách Chiến Đặc Biệt", "run_bachchien", [0x0202], "chat"),
     "loidai": ("🥊", "Lôi Đài 40 tầng", "run_loidai", [0x2002, 0x1401, 0x0202], "bấm NPC và chat"),
     "tamgioi": ("⛩", "Vượt Tam Giới", "run_tamgioi", [0x0202], "chat"),
-    "thiengioi": ("🌌", "Đường Thiên Giới 40 ải", "run_thiengioi", [0x2002, 0x1401, 0x0202], "bấm NPC và chat"),
+    "thiengioi": ("🌌", "40 ải đặc biệt (Đường Địa Ngục / Thiên Giới)", "run_thiengioi", [0x2002, 0x1401, 0x0202], "bấm NPC và chat"),
     "dianguc": ("🔥", "18 Tầng Địa Ngục", "run_dianguc", [0x2002, 0x1401, 0x0202], "bấm NPC và chat"),
     "thienduong": ("☁️", "18 Tầng Thiên Đường", "run_thienduong", [0x2002, 0x1401, 0x0202], "bấm NPC và chat"),
 }
@@ -133,7 +133,7 @@ def _chain_items(raw):
             continue
         seen.add(m)
         out.append({"mode": m, "title": str(it.get("title") or _title(m)), "start": str(it.get("start") or ""),
-                    "end": str(it.get("end") or "")})
+                    "end": str(it.get("end") or ""), "path": str(it.get("path") or "")})
     return out
 
 
@@ -333,8 +333,9 @@ def _run_mode(r, c, mode, o, max_losses, smart, should_stop):
                 from . import legend_heaven as E
             else:
                 from . import legend_events as E
+            kw = {"path": str(o.get("path") or "")} if mode == "thiengioi" else {}   # hell / heaven / "" tự chọn
             getattr(E, EVENTS[mode][2])(c, max_losses=max_losses, smart=smart, log=r.add,
-                                        should_stop=should_stop, state=r.st)
+                                        should_stop=should_stop, state=r.st, **kw)
         elif mode == "world":
             from . import legend_worldboss as WB
             wr = o.get("wb_rules") or {}
@@ -429,7 +430,7 @@ def boss_start(tab, user, pw, opts_json="{}"):
                     c = client()
                     vpn[0] = bool(getattr(c, "vpn", False))
                     r.st = _new_state(it["mode"], max_losses)
-                    _run_mode(r, c, it["mode"], o, max_losses, smart, should_stop)
+                    _run_mode(r, c, it["mode"], dict(o, path=it.get("path", "")), max_losses, smart, should_stop)
                     return r.st.get("state", "")
 
                 def reconnect():

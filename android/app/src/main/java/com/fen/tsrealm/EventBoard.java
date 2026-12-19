@@ -177,7 +177,9 @@ final class EventBoard {
                 p.start = e.start;
                 p.end = e.end;
             } else {
-                p.name = common(p.name, e.name);
+                // 40 ải đặc biệt: T7 mở cả Đường Địa Ngục + Đường Thiên Giới, đi 1 đường là đủ thưởng -> 1 dòng
+                p.name = "thiengioi".equals(e.mode) && !strip(p.name).equals(strip(e.name))
+                        ? "Đường Địa Ngục / Thiên Giới 40 ải" : common(p.name, e.name);
                 if (ad) p.allDay = true;
                 else if (!p.allDay) {
                     if (a < hm(p.start)) p.start = e.start;
@@ -197,7 +199,9 @@ final class EventBoard {
     /** "Đường Thiên Giới 40 ải (Thiên)" + "… (Địa)" -> "Đường Thiên Giới 40 ải". */
     static String common(String a, String b) {
         if (a.equals(b)) return a;
-        String x = a.replaceAll("\\s*\\([^)]*\\)\\s*$", ""), y = b.replaceAll("\\s*\\([^)]*\\)\\s*$", "");
+        String x = strip(a), y = strip(b);
         return x.equals(y) ? x : a;
     }
+
+    static String strip(String a) { return a.replaceAll("\\s*\\([^)]*\\)\\s*$", ""); }
 }
