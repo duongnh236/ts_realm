@@ -1378,6 +1378,7 @@ class Fighter:
         self.my_skills = {}             # skill nhân vật -> cấp (S:08-0d)
         self.pets = {}                  # mã NPC -> thông tin skill (S:0f-08)
         self.sent = {}                  # ô -> skill đã gửi lượt này
+        self.sent_to = {}               # ô -> ô đích đã gửi lượt này (biết server đổi đòn vì đích đã chết)
         self.refused = {}               # (đơn vị, skill) -> số lần server không dùng skill mình gửi
         self.refused_now = set()        # bị từ chối trong trận này: không gửi lại tới hết trận
         self.banned = set()
@@ -1510,6 +1511,7 @@ class Fighter:
         self.turns = 0
         self.started_at = time.time()
         self.sent = {}
+        self.sent_to = {}
         self.refused_now = set()
         self.ai.reset()
         if self.smart:
@@ -1540,6 +1542,7 @@ class Fighter:
             self.result = "lost" if main is not None and not main.alive and not any(
                 u.alive for u in allies if u.mine) else "won"
         self.sent = {}
+        self.sent_to = {}
         try:
             self._save_learn()
         except Exception:
@@ -1583,6 +1586,11 @@ class Fighter:
                     for k, v in attrs:
                         self._set(self.units.get((dc, dr)), k, v, sk=sk)
                 continue
+            aim = self.sent_to.get(att.pos) if att is not None and att.mine else None
+            aim_u = self.units.get(aim) if aim is not None else None
+            # đích đã gửi chết (hay mất) TRƯỚC đòn này, hoặc server đánh vào ô khác: server đổi đòn vì hết đích
+            retarget = aim is not None and (aim_u is None or not aim_u.alive or
+                                            not any((dc, dr) == aim for dc, dr, _r, _a in targets))
             sp_seen = False
             for dc, dr, _res, attrs in targets:
                 u = self.units.get((dc, dr))
@@ -1597,6 +1605,7 @@ class Fighter:
             except Exception:
                 pass
             want = self.sent.pop(att.pos, None)
+            self.sent_to.pop(att.pos, None)
             s = skill(sk)
             if s and not sp_seen and sk not in (ATTACK, DEFEND):
                 att.sp = max(0, att.sp - s.get("sp", 0))
@@ -1608,6 +1617,11 @@ class Fighter:
                 # không phải server từ chối skill -> không cấm skill
                 self._say("⚠️ %s bị hỗn loạn/khống chế: server đổi %s -> %s" % (self._who(att), skill_name(want),
                                                                                 skill_name(sk)))
+            elif retarget and want and want not in (ATTACK, DEFEND) and sk != want and sk in (ATTACK, DEFEND):
+                # lỗi 19/12: đích bị đơn vị khác hạ trước khi tới lượt -> server cho Đấu Vật vào con khác. Không phải
+                # server cấm skill (trước tính là bị từ chối: bỏ skill tới hết trận, 3 lần cấm luôn -> toàn đánh thường)
+                self._say("↪️ %s: đích chết trước khi tới lượt, server đổi %s -> %s (vẫn dùng skill)"
+                          % (self._who(att), skill_name(want), skill_name(sk)))
             elif want and want not in (ATTACK, DEFEND) and sk != want and sk in (ATTACK, DEFEND):
                 # server thay bằng Đấu Vật / phòng thủ = không cho dùng skill (chưa học, thiếu SP thật…); bị đổi sang
                 # skill khác (hỗn loạn, phản bội, combo) không tính
@@ -1827,6 +1841,7 @@ class Fighter:
                                                                          _short(tgt), why, tgt.pos))
                 continue
             self.sent[me.pos] = sid
+            self.sent_to[me.pos] = tgt.pos
             self.c.send(0x32, 0x01, bytes(me.pos) + bytes(tgt.pos) + struct.pack("<H", sid)
                         + bytes([self.rnd.randint(1, 220), self.rnd.randint(0, 255)]))
             if self.smart and (sid != ATTACK or why != "dmg"):

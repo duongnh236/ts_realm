@@ -209,6 +209,25 @@ class SmartAITest(unittest.TestCase):
         self.c.feed(pkt(0x34, 0x01))
         self.assertEqual(struct.unpack_from("<H", self.c.commands()[-1], 4)[0], AI.ATTACK)
 
+    def test_dead_target_redirect_keeps_chosen_skill(self):
+        # Lỗi 19/12 (v1.4.52): đã set skill mà bot toàn đánh thường. Đích bot chọn bị đơn vị khác hạ trước khi tới lượt
+        # -> server cho Đấu Vật vào con khác; bot hiểu nhầm là server cấm skill: bỏ skill tới hết trận, 3 lần là cấm luôn.
+        self.c.rules = {"nv": {"mode": "pick", "skills": [10001]}}
+        self.f.my_skills = {10001: 3}
+        for _ in range(4):
+            self.c.feed(roster(role(1, LEAD, 0, 0, 2, sp=200), role(3, 10004, 0, 2, 2), role(3, 10004, 0, 2, 1)))
+            self.c.feed(pkt(0x34, 0x01))
+            cmd = self.c.commands()[-1]
+            self.assertEqual(struct.unpack_from("<H", cmd, 4)[0], 10001)
+            tc, tr = cmd[2], cmd[3]
+            other = (2, 1) if (tc, tr) == (2, 2) else (2, 2)
+            self.c.feed(action(0, 1, 10000, [(tc, tr, [(AI.HP, -5000)])]))      # đồng đội hạ đích trước
+            self.c.feed(action(0, 2, 10000, [(other[0], other[1], [(AI.HP, -10)])]))   # server: Đấu Vật con khác
+            self.c.feed(pkt(0x34, 0x01))
+            self.assertEqual(struct.unpack_from("<H", self.c.commands()[-1], 4)[0], 10001)
+            self.c.feed(pkt(0x0B, 0x00, bytes(10)))
+        self.assertEqual(self.f.banned, set())
+
     def test_pet_skills_from_s0f08(self):
         self.c.feed(pets_pkt([(1, 10001, [1, 0, 2])]))
         self.assertEqual(self.f.pets[10001]["skill_lv"], [1, 0, 2])
