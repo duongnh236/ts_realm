@@ -614,6 +614,12 @@ class LegendClient:
                 self.level = pkt[20]
             if pkt[6] == 0x18:
                 track_marks(self, pkt)
+            if pkt[6] == 0x4D and pkt[7] in (0x01, 0x02):    # lịch hoạt động của server (📆 event_schedule)
+                try:
+                    from . import event_schedule
+                    event_schedule.track(pkt)
+                except Exception:
+                    pass
             if (pkt[6], pkt[7]) == (0x5B, 0x01):
                 j = parse_jiugongge(pkt)
                 if j is not None:

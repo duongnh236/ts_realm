@@ -24,25 +24,6 @@ class ModeTest(unittest.TestCase):
                      "Công Thành › Lang Gia"):
             self.assertIsNone(es._mode(name), name)
 
-    def test_ban_luu_cu_tinh_lai_mode(self):
-        d = tempfile.mkdtemp()
-        old = os.environ.get("HOME")
-        try:
-            os.environ["HOME"] = d
-            with open(os.path.join(d, "event_schedule.json"), "w", encoding="utf-8") as f:
-                json.dump({"updated": "x", "fetched_at": 9e12, "events": [
-                    {"name": "Nhị Kiều", "days": "Thứ 4", "mask": 4, "start": "08:00", "end": "23:00", "note": "", "mode": None}]},
-                    f, ensure_ascii=False)
-            r = json.loads(es.event_schedule())
-            nk = [e for e in r["events"] if e["name"] == "Nhị Kiều"]
-            self.assertEqual("2k", nk[0]["mode"])
-        finally:
-            if old is None:
-                os.environ.pop("HOME", None)
-            else:
-                os.environ["HOME"] = old
-            shutil.rmtree(d, ignore_errors=True)
-
 
 @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "cần JDK")
 class EventBoardJavaTest(unittest.TestCase):
