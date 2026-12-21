@@ -1308,11 +1308,11 @@ class BossTsmTest(unittest.TestCase):
         st = self.st()
         self.assertEqual(cr.buff_mode(st), "boss")
 
-    def test_loadout_drops_boss_skill(self):
+    def test_loadout_boss_keeps_char_skill_only(self):
         from realm import loadout
         client = NS(state=NS(battle_config={}, active_pet_id=7))
         cfg = loadout.apply(client, {"char_skill": 103, "pet_skill": 102, "pet_id": 7}, mode="boss")
-        self.assertEqual(cfg["char"], [])
+        self.assertEqual([(r["skill"], r["tag"]) for r in cfg["char"]], [(103, "realm_boss")])
         self.assertNotIn("pets", cfg)
 
 
@@ -2014,8 +2014,8 @@ class LoadoutTest(unittest.TestCase):
                           "pet_buff": 12045, "pet_buff_target": "pet"}, rules_mod=rules)
         cfg = c.state.battle_config
         self.assertEqual(cfg["pet_roles"], {"boss": 0x2ee2})
-        # Boss TG bỏ chọn skill đánh (tự đánh skill SP cao nhất) -> không thêm luật skill
-        self.assertEqual([r["skill"] for r in cfg["char"]], [1])     # luật cũ giữ nguyên
+        # Boss TG chỉ chọn skill đánh của nhân vật, pet tự đánh
+        self.assertEqual([r["skill"] for r in cfg["char"]], [13013, 1])     # luật cũ giữ nguyên
         self.assertNotIn("pets", cfg)
         self.assertEqual(rules.RULES["boss_buffs"], {"pet": {"skill": 12045, "target": "pet"}})
         loadout.apply(c, {}, rules_mod=rules)                         # bỏ chọn -> gỡ sạch
@@ -2075,14 +2075,14 @@ class ModeLoadoutTest(unittest.TestCase):
         cfg = c.state.battle_config
         self.assertEqual(cfg["pet_roles"], {"boss": 0x2ee2, "npc40": 0x1111})
         self.assertEqual([(r["skill"], r["condition"]) for r in cfg["char"]],
-                         [(14001, "quest"), (1, "always")])       # boss không còn luật skill
+                         [(14001, "quest"), (13013, "boss"), (1, "always")])
         self.assertEqual(cfg["pets"][str(0x1111)][0]["tag"], "realm_npc40")
         self.assertEqual(cr.RULES["mode_buffs"]["npc40"], {"char": {"skill": 12050, "target": "char"}})
         self.assertEqual(cr.RULES["mode_buffs"]["boss"], {"pet": {"skill": 12045, "target": "pet"}})
         loadout.clear(c, "npc40", rules_mod=cr)
         cfg = c.state.battle_config
         self.assertEqual(cfg["pet_roles"], {"boss": 0x2ee2})             # Boss TG giữ nguyên
-        self.assertEqual([r["skill"] for r in cfg["char"]], [1])
+        self.assertEqual([r["skill"] for r in cfg["char"]], [13013, 1])
         self.assertNotIn("pets", cfg)
         self.assertEqual(cr.RULES["mode_buffs"]["npc40"], {})
         with self.assertRaises(ValueError):

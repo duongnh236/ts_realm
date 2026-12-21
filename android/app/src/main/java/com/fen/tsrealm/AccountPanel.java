@@ -5650,10 +5650,14 @@ class AccountPanel extends LinearLayout {
             this(c, box, title, prefix, true);
         }
 
-        /** ``withSkills`` false (Boss TG): không có ô chọn skill đánh, bot tự đánh skill tốn SP cao nhất. */
+        /** Boss TG lưu khoá mới: bản cũ còn giữ ngầm lựa chọn từ lúc ô này bị ẩn, không được tự sống lại. */
+        final String charKey;
+
+        /** ``withSkills`` false (Boss TG): chỉ chọn skill đánh của nhân vật, pet tự đánh skill mạnh nhất. */
         LoadoutBox(Context c, LinearLayout box, String title, String prefix, boolean withSkills) {
             this.prefix = prefix;
             this.withSkills = withSkills;
+            this.charKey = withSkills ? "char_skill" : "char_atk";
             TextView h = Ui.text(c, title, 14, Ui.TEXT);
             h.setTypeface(Typeface.DEFAULT_BOLD);
             h.setPadding(0, Ui.dp(c, 10), 0, Ui.dp(c, 2));
@@ -5669,9 +5673,9 @@ class AccountPanel extends LinearLayout {
             petBuffTgt = spinner(c);
             box.addView(label(c, "Pet ra trận"));
             box.addView(pet, spLp(c));
+            box.addView(label(c, "Skill đánh mặc định của nhân vật"));
+            box.addView(charSkill, spLp(c));
             if (withSkills) {
-                box.addView(label(c, "Skill đánh của nhân vật"));
-                box.addView(charSkill, spLp(c));
                 box.addView(label(c, "Skill đánh của pet"));
                 box.addView(petSkill, spLp(c));
             }
@@ -5688,7 +5692,7 @@ class AccountPanel extends LinearLayout {
             }
             box.addView(Ui.text(c, withSkills
                     ? "Thiếu SP / chưa học thì bot tự đánh. Hồi sinh, giải khống chế, giải buff địch luôn ưu tiên trước."
-                    : "Tự đánh skill dame tốn SP cao nhất. Ưu tiên giải Đẩu Chuyển, hồi sinh, giải khống chế, giải buff boss; SP dưới 30% thì hồi SP. Hồi đầy trước mỗi trận, hết thuốc thì dừng.", 12, Ui.DIM));
+                    : "Nhân vật đánh skill đã chọn; để Tự động hoặc thiếu SP thì bot chọn skill mạnh nhất. Pet tự đánh. Ưu tiên giải Đẩu Chuyển, hồi sinh, giải khống chế, giải buff boss; SP dưới 30% thì hồi SP. Hồi đầy trước mỗi trận, hết thuốc thì dừng.", 12, Ui.DIM));
             String[] tg = {"lên Pet", "lên Nhân vật"};
             setItems(charBuffTgt, new long[]{1, 2}, tg, prefs.getLong(prefix + "char_buff_tgt", 1));
             setItems(petBuffTgt, new long[]{1, 2}, tg, prefs.getLong(prefix + "pet_buff_tgt", 1));
@@ -5759,9 +5763,9 @@ class AccountPanel extends LinearLayout {
             for (int i = 0; i < partyPets.length; i++)
                 setItems(partyPets[i], a, labels.toArray(new String[0]), keep(partyPets[i], "party_pet" + i));
             JSONArray cs = lo.optJSONArray("char_skills");
-            long keepCS = keep(charSkill, "char_skill");
+            long keepCS = keep(charSkill, charKey);
             long keepCB = keep(charBuff, "char_buff");
-            fillSkills(charSkill, cs, true, "Tự động", keepCS);
+            fillSkills(charSkill, withSkills ? cs : damageOnly(cs), true, "Tự động", keepCS);
             fillSkills(charBuff, cs, false, "Không buff", keepCB);
             fillPetSkills();
             enable(cs != null && cs.length() > 0);
@@ -5769,7 +5773,7 @@ class AccountPanel extends LinearLayout {
 
         void save(SharedPreferences.Editor e) {
             if (pet.getTag() != null) {
-                e.putLong(prefix + "pet", selectedId(pet)).putLong(prefix + "char_skill", selectedId(charSkill))
+                e.putLong(prefix + "pet", selectedId(pet)).putLong(prefix + charKey, selectedId(charSkill))
                         .putLong(prefix + "pet_skill", selectedId(petSkill)).putLong(prefix + "char_buff", selectedId(charBuff))
                         .putLong(prefix + "pet_buff", selectedId(petBuff));
                 for (int i = 0; i < partyPets.length; i++)
@@ -5787,7 +5791,7 @@ class AccountPanel extends LinearLayout {
             }
             o.put("party_pets", pp);
             return o.put("pet_id", keep(pet, "pet"))
-                    .put("char_skill", withSkills ? keep(charSkill, "char_skill") : 0)
+                    .put("char_skill", keep(charSkill, charKey))
                     .put("pet_skill", withSkills ? keep(petSkill, "pet_skill") : 0)
                     .put("char_buff", keep(charBuff, "char_buff"))
                     .put("char_buff_target", selectedId(charBuffTgt) == 2 ? "char" : "pet")
@@ -5852,6 +5856,16 @@ class AccountPanel extends LinearLayout {
 
     private static boolean isAttack(int cat) { return cat == 1 || cat == 2 || cat == 3; }
     private static boolean isBuff(int cat) { return cat == 4 || cat == 9 || cat == 19; }
+
+    /** Boss TG: bước đánh chỉ nhận skill gây dame, skill khống chế bot tự lo. */
+    private static JSONArray damageOnly(JSONArray skills) {
+        JSONArray out = new JSONArray();
+        if (skills != null) for (int i = 0; i < skills.length(); i++) {
+            JSONObject k = skills.optJSONObject(i);
+            if (k != null && k.optInt("cat") != 3) out.put(k);
+        }
+        return out;
+    }
 
     private void fillSkills(Spinner sp, JSONArray skills, boolean attack, String none, long selected) {
         List<Long> ids = new ArrayList<>();

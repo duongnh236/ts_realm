@@ -993,6 +993,20 @@ def _char_stats(combat, state, unit):
         return None
 
 
+def _boss_skill(combat, state, unit, skills, sp):
+    """Skill đánh mặc định của nhân vật người dùng chọn cho Boss TG (luật tag realm_boss, ``loadout``).
+    Pet, chưa chọn, chưa học hoặc thiếu SP -> None (bot tự chọn)."""
+    if unit != combat.config.UNIT_CHAR:
+        return None
+    rules = (getattr(state, "battle_config", None) or {}).get("char")
+    for r in rules if isinstance(rules, list) else ():
+        if isinstance(r, dict) and r.get("tag") == "realm_boss":
+            sid = int(r.get("skill") or 0)
+            if sid in (skills or ()) and _damage_skill(combat, sid) and sp >= combat._skill_cost(sid):
+                return sid
+    return None
+
+
 def _danger_alive(state):
     lv = int(RULES.get("danger_min_tier", 1))
     return any(hp > 0 and npc_danger.danger_of(state, p) >= lv
@@ -1042,6 +1056,8 @@ def auto_attack(combat, state, unit, skills, stat, options, boss=False):
     danger = _danger_alive(state)
     sk = best_attack_skill(combat, skills, sp, enemies, single=single, role=_role_of(state, _unit_pos(combat, state, unit)),
                            focus=danger, last=alive < 2, stats=_char_stats(combat, state, unit))
+    if boss:
+        sk = _boss_skill(combat, state, unit, skills, sp) or sk
     if enemies > 1 and not danger and skill_power.targets(sk) > 1 and hasattr(combat, "_train_target"):
         center = combat._train_target(es, offered)
         if center is not None:
@@ -1053,7 +1069,7 @@ def auto_attack(combat, state, unit, skills, stat, options, boss=False):
 
 
 def boss_attack(combat, state, unit, skills, stat, options):
-    """Bước đánh của Boss TG: bỏ skill người dùng chọn, đánh skill dame lên 1 mục tiêu cao nhất đủ SP vào con
+    """Bước đánh của Boss TG: skill nhân vật người dùng chọn, không thì skill dame lên 1 mục tiêu cao nhất đủ SP, vào con
     ít máu nhất, né con có Kết Giới / Kim Chung Tráo. Mọi con đều phản dame -> phòng thủ (reflect_policy)."""
     return auto_attack(combat, state, unit, skills, stat, options, boss=True)
 
@@ -1117,7 +1133,8 @@ def install(combat, rules: dict = None):
         return None if c is getattr(combat, "_CUSTOM_AUTO", object()) else c
 
     def _boss(state, unit, skills, stat, options, tag, spam, fire_min):
-        # Boss TG: không dùng skill chọn trong app / luật riêng, AI TS Manager + đánh skill dame 1 mục tiêu cao nhất (wiki)
+        # Boss TG: AI TS Manager (hồi sinh, giải, khống chế trước), bước đánh dùng skill nhân vật chọn trong app
+        # hoặc skill dame 1 mục tiêu cao nhất (wiki); không dùng luật riêng
         # Không dùng skill hồi máu trong trận boss (đã có hồi sinh); hồi SP chỉ khi SP < 30%.
         return tsm_decide(combat, state, unit, skills, stat, options, tag, spam, fire_min,
                           attack=lambda: boss_attack(combat, state, unit, skills, stat, options),
