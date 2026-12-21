@@ -1064,6 +1064,8 @@ class AccountPanel extends LinearLayout {
     /** Điều kiện màu cho skill hiếm: mã skill -> bit phẩm (bit0 trắng .. bit3 tím). Không có = mọi màu. */
     private final java.util.HashMap<Integer, Integer> skillQ = new java.util.HashMap<>();
     private LinearLayout hnSkillBox, hnSoulBox;
+    private TextView hnSkillToggle, hnSoulToggle;   // bấm để mở / thu gọn danh sách đang giữ
+    private boolean hnSkillOpen, hnSoulOpen;
     private EditText hnSearch;
     private final TextView[] hnFilterChips = new TextView[5];
     private int hnFilter = -1;                         // -1 tất cả, 0..3 phẩm
@@ -1583,6 +1585,7 @@ class AccountPanel extends LinearLayout {
     private final CheckBox[] dailyPick = new CheckBox[DAILY_STEPS.length];
     private final TextView[] dailyHead = new TextView[DAILY_STEPS.length];
     private final LinearLayout[] dailyBody = new LinearLayout[DAILY_STEPS.length];
+    private final LinearLayout[] dailyItems = new LinearLayout[DAILY_STEPS.length];   // mục con (làm mới mỗi lần poll)
     private final boolean[] dailyOpen = new boolean[DAILY_STEPS.length];
     private boolean missionsOpen;
     private TextView dailyState, dailyLog, missionsHead;
@@ -1603,7 +1606,7 @@ class AccountPanel extends LinearLayout {
                 + "hằng ngày. Việc nào xong thì có dấu ✓; chạm vào từng dòng để xổ ra xem chi tiết.", 12, Ui.DIM));
         card.addView(Ui.text(c, "🏰 Phó bản đơn + đội: quét trước (chưa quét được thì vào đánh), hết lượt thì mua thêm lượt tới khi "
                 + "hết lượt mua (mua tối đa), thiếu vàng thì dừng. Boss / Ải dùng AUTO thông minh và số lần thua bên "
-                + "🎪 Hoạt động; Boss thế giới cài ở ô 🌍 bên dưới.", 12, 0xFF8FC1FF));
+                + "🎪 Hoạt động; chạm dòng 🌍 Boss thế giới để cài mốc dame, tướng, skill.", 12, 0xFF8FC1FF));
         dailyState = Ui.text(c, "Chưa chạy", 14, Ui.DIM);
         dailyState.setTypeface(Typeface.DEFAULT_BOLD);
         dailyState.setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 6));
@@ -1620,13 +1623,34 @@ class AccountPanel extends LinearLayout {
             row.addView(dailyPick[i]);
             dailyHead[i] = Ui.text(c, "▸ " + DAILY_STEPS[i][1] + " — chưa chạy", 15, Ui.TEXT);
             row.addView(dailyHead[i], new LinearLayout.LayoutParams(0, -2, 1f));
-            row.setOnClickListener(v -> { dailyOpen[k] = !dailyOpen[k]; dailyBody[k].setVisibility(dailyOpen[k] ? VISIBLE : GONE); });
-            dailyHead[i].setOnClickListener(v -> { dailyOpen[k] = !dailyOpen[k]; dailyBody[k].setVisibility(dailyOpen[k] ? VISIBLE : GONE); });
+            final boolean world = "world".equals(DAILY_STEPS[i][0]);
+            View.OnClickListener tg = v -> {
+                dailyOpen[k] = !dailyOpen[k];
+                dailyBody[k].setVisibility(dailyOpen[k] ? VISIBLE : GONE);
+                String h = dailyHead[k].getText().toString();
+                if (h.length() > 1) dailyHead[k].setText((dailyOpen[k] ? "▾" : "▸") + h.substring(1));
+                if (world && dailyOpen[k] && ruleRoster == null) pollRule();
+            };
+            row.setOnClickListener(tg);
+            dailyHead[i].setOnClickListener(tg);
             card.addView(row, rl);
             dailyBody[i] = new LinearLayout(c);
             dailyBody[i].setOrientation(LinearLayout.VERTICAL);
-            dailyBody[i].setPadding(Ui.dp(c, 28), Ui.dp(c, 2), Ui.dp(c, 4), Ui.dp(c, 2));
+            dailyBody[i].setPadding(Ui.dp(c, world ? 12 : 28), Ui.dp(c, 2), Ui.dp(c, 4), Ui.dp(c, 2));
             dailyBody[i].setVisibility(GONE);
+            dailyItems[i] = new LinearLayout(c);
+            dailyItems[i].setOrientation(LinearLayout.VERTICAL);
+            dailyBody[i].addView(dailyItems[i]);
+            if (world) {
+                // 🌍 Boss thế giới: xổ dòng này ra là cài luôn mốc dame + tướng + skill (dùng chung khung của 🎪 Hoạt động)
+                TextView wt = Ui.text(c, "⚙ Cài Boss thế giới (không cài thì dùng mặc định)", 13, Ui.ACCENT);
+                wt.setTypeface(Typeface.DEFAULT_BOLD);
+                wt.setPadding(0, Ui.dp(c, 6), 0, 0);
+                dailyBody[i].addView(wt);
+                if (wbBox.getParent() != null) ((android.view.ViewGroup) wbBox.getParent()).removeView(wbBox);
+                wbBox.setVisibility(VISIBLE);
+                dailyBody[i].addView(wbBox);
+            }
             card.addView(dailyBody[i]);
         }
         dailyAutoClaim = Ui.check(c, "🎁 Xong thì tự nhận quà nhiệm vụ hằng ngày", prefs.getBoolean("daily_claim", true));
@@ -1641,27 +1665,6 @@ class AccountPanel extends LinearLayout {
         br.addView(dailyStop);
         card.addView(br);
         sec.addView(card);
-
-        // 🌍 Cài Boss thế giới: bấm để xổ ra, bấm lần nữa thu gọn; không cài thì dùng mặc định
-        LinearLayout wc = Ui.card(c, "🌍 Cài Boss thế giới");
-        LinearLayout wr = Ui.row(c);
-        wr.setPadding(Ui.dp(c, 4), Ui.dp(c, 6), Ui.dp(c, 4), Ui.dp(c, 6));
-        wr.setBackground(Ui.round(c, Ui.FIELD, 8));
-        TextView wh = Ui.text(c, "▸ Chọn tướng, skill, mốc dame (bấm để mở — không cài thì dùng mặc định)", 14, Ui.TEXT);
-        wr.addView(wh, new LinearLayout.LayoutParams(-1, -2));
-        wc.addView(wr);
-        if (wbBox.getParent() != null) ((android.view.ViewGroup) wbBox.getParent()).removeView(wbBox);
-        wbBox.setVisibility(GONE);
-        wc.addView(wbBox);
-        View.OnClickListener tog = v -> {
-            boolean on = wbBox.getVisibility() != VISIBLE;
-            wbBox.setVisibility(on ? VISIBLE : GONE);
-            wh.setText((on ? "▾ " : "▸ ") + "Chọn tướng, skill, mốc dame (bấm để " + (on ? "thu gọn)" : "mở — không cài thì dùng mặc định)"));
-            if (on && ruleRoster == null) pollRule();
-        };
-        wr.setOnClickListener(tog);
-        wh.setOnClickListener(tog);
-        sec.addView(wc);
 
         LinearLayout mc = Ui.card(c, "🎁 Nhiệm vụ hằng ngày");
         LinearLayout mr = Ui.row(c);
@@ -1715,6 +1718,15 @@ class AccountPanel extends LinearLayout {
 
     private void onDailyStart() { onDailyStart(null); }
 
+    /** Mốc dame Boss TG đang cài (ô trong dropdown 🌍 của Daily), bỏ dấu chấm / phẩy người dùng gõ. */
+    private String goalText() {
+        String g = lgGoal != null ? lgGoal.getText().toString() : prefs.getString("lg_wb_goal", "100000");
+        g = g.replaceAll("[^0-9]", "");
+        if (g.isEmpty()) g = "0";
+        prefs.edit().putString("lg_wb_goal", g).apply();
+        return g;
+    }
+
     /** only = các việc Daily cần chạy (null = theo ô tick); Đi ngay Boss TG / Boss đặc biệt chỉ chạy đúng việc đó. */
     private void onDailyStart(String[] only) {
         String u = lkUser.getText().toString().trim();
@@ -1737,7 +1749,7 @@ class AccountPanel extends LinearLayout {
                     .put("pb_mode", "sweep").put("pb_buy", true).put("max_gold", "").put("max_buys", "")
                     .put("smart", prefs.getBoolean("boss_smart", true)).put("max_losses", prefs.getString("boss_max_loss", "3"))
                     .put("pet", prefs.getInt("wb_pet", 0)).put("wb_rules", wbRules())
-                    .put("wb_goal", prefs.getString("lg_wb_goal", "100000"));
+                    .put("wb_goal", goalText());
         } catch (Exception ignored) {}
         pushRules();
         dailyLines.clear();
@@ -1783,12 +1795,12 @@ class AccountPanel extends LinearLayout {
                         + (n > 0 ? "  (" + idone + "/" + n + ")" : "");
                 dailyHead[i].setText(head);
                 dailyHead[i].setTextColor(ok ? Ui.OK : run ? Ui.ACCENT : "lỗi".equals(state) ? Ui.BAD : Ui.TEXT);
-                dailyBody[i].removeAllViews();
-                if (!s.optString("note").isEmpty()) dailyBody[i].addView(Ui.text(c, s.optString("note"), 12, Ui.DIM));
+                dailyItems[i].removeAllViews();
+                if (!s.optString("note").isEmpty()) dailyItems[i].addView(Ui.text(c, s.optString("note"), 12, Ui.DIM));
                 for (int j = 0; j < n; j++) {
                     JSONObject it = items.optJSONObject(j);
                     boolean d = it.optBoolean("done");
-                    dailyBody[i].addView(Ui.text(c, (d ? "✓ " : "○ ") + it.optString("name") + " — " + it.optString("state"),
+                    dailyItems[i].addView(Ui.text(c, (d ? "✓ " : "○ ") + it.optString("name") + " — " + it.optString("state"),
                             13, d ? Ui.OK : Ui.DIM));
                 }
             }
@@ -2100,7 +2112,7 @@ class AccountPanel extends LinearLayout {
         spState.setTextColor(spRunning ? Ui.OK : Ui.DIM);
     }
 
-    // ---------- 📆 Lịch sự kiện: wiki TS Legend (realm/event_schedule.py tải https://cdn.tsmth.org/wiki/vi.html#events-schedule) ----------
+    // ---------- 📆 Lịch sự kiện theo server TS Legend (realm/event_schedule.py: S:077-001/002 lúc đăng nhập + bảng tuần) ----------
     // mỗi sự kiện {name, days, mask (bit0 = Thứ 2 … bit6 = CN), start "HH:MM" | "" (cả ngày), end, note, mode (chế độ bot | null)}
     private static final String[] WEEKDAY = {"Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật"};
     private static final String WIKI_URL = "https://cdn.tsmth.org/wiki/vi.html#events-schedule";
@@ -2203,18 +2215,15 @@ class AccountPanel extends LinearLayout {
     private void pollEventCal(boolean force) {
         if (evCalPolling) return;
         evCalPolling = true;
-        if (force && evCalSrc != null) evCalSrc.setText("Đang tải lịch từ wiki…");
+        if (force && evCalSrc != null) evCalSrc.setText("Đang đọc lịch server…");
         Py.call(r -> {
             evCalPolling = false;
             JSONArray a = r.optJSONArray("events");
             if (a != null && a.length() > 0) evCal = a;
             renderEventCal();
             String err = r.optString("error");
-            long at = r.optLong("fetched_at");
-            String src = (r.optString("updated").isEmpty() ? "" : r.optString("updated") + " · ")
-                    + (at > 0 ? "tải lúc " + new java.text.SimpleDateFormat("HH:mm dd/MM", Locale.US).format(new java.util.Date(at * 1000)) : "chưa tải được")
-                    + (r.optBoolean("refreshing") ? " · đang tải lại…" : "") + (err.isEmpty() ? "" : " · lỗi: " + err);
-            if (evCalSrc != null) evCalSrc.setText("Nguồn: wiki TS Legend (giờ VN) · " + src);
+            String src = r.optString("updated") + (err.isEmpty() ? "" : " · lỗi: " + err);
+            if (evCalSrc != null) evCalSrc.setText("Nguồn: server game (giờ VN) · " + src);
             if (r.optBoolean("refreshing")) postDelayed(() -> { if (curSec == SEC_BOSS) pollEventCal(false); }, 3000);
         }, "event_schedule", force);
     }
@@ -2312,7 +2321,7 @@ class AccountPanel extends LinearLayout {
         evCalTimed.removeAllViews();
         evCalAllDay.removeAllViews();
         if (all.isEmpty()) {
-            evCalTimed.addView(Ui.text(c, "Chưa có lịch — cần mạng để tải từ wiki.", 12, Ui.DIM));
+            evCalTimed.addView(Ui.text(c, "Chưa có lịch — đăng nhập TS Legend để server gửi lịch.", 12, Ui.DIM));
         } else {
             List<EventBoard.Row> tr = EventBoard.timed(all, evDay, wd, min);
             if (tr.isEmpty()) evCalTimed.addView(Ui.text(c, "Không có hoạt động theo giờ.", 12, Ui.DIM));
@@ -2457,6 +2466,7 @@ class AccountPanel extends LinearLayout {
         lgGoal = Ui.number(c, "0 = đánh hết lượt", prefs.getString("lg_wb_goal", "100000"));
         gr.addView(lgGoal, new LinearLayout.LayoutParams(Ui.dp(c, 110), -2));
         wbBox.addView(gr);
+        onEdit(lgGoal, v -> prefs.edit().putString("lg_wb_goal", v).apply());   // gõ tay cũng lưu, Daily đọc lại
         Flow gp = new Flow(c, Ui.dp(c, 6));
         gp.setPadding(0, Ui.dp(c, 6), 0, 0);
         for (String[] pr : new String[][]{{"100.000", "100000"}, {"300.000", "300000"}, {"500.000", "500000"},
@@ -4228,10 +4238,14 @@ class AccountPanel extends LinearLayout {
         parseSkillQ(prefs.getString("hn_skill_q", ""));
         keepSouls.addAll(parseIds(prefs.getString("hn_ids", "")));
         cc.addView(keepHeader(c, "Skill hiếm cần giữ (hồn có skill này không bị ghép)", "＋ Chọn skill", v -> pickSkill()));
+        hnSkillToggle = keepToggle(c, v -> { hnSkillOpen = !hnSkillOpen; refreshKeep(); });
+        cc.addView(hnSkillToggle);
         hnSkillBox = new LinearLayout(c);
         hnSkillBox.setOrientation(VERTICAL);
         cc.addView(hnSkillBox);
         cc.addView(keepHeader(c, "Hồn cần giữ", "＋ Chọn hồn", v -> pickSoul()));
+        hnSoulToggle = keepToggle(c, v -> { hnSoulOpen = !hnSoulOpen; refreshKeep(); });
+        cc.addView(hnSoulToggle);
         hnSoulBox = new LinearLayout(c);
         hnSoulBox.setOrientation(VERTICAL);
         cc.addView(hnSoulBox);
@@ -4342,6 +4356,33 @@ class AccountPanel extends LinearLayout {
         return r;
     }
 
+    /** Dòng bấm được kiểu dropdown: ▸ đóng (tóm tắt tên) / ▾ mở danh sách đầy đủ. */
+    private TextView keepToggle(Context c, View.OnClickListener click) {
+        TextView t = Ui.text(c, "", 13, Ui.ACCENT);
+        int p = Ui.dp(c, 8);
+        t.setPadding(p, Ui.dp(c, 6), p, Ui.dp(c, 6));
+        t.setBackground(Ui.round(c, Ui.FIELD, 8));
+        t.setMaxLines(2);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = Ui.dp(c, 4);
+        t.setLayoutParams(lp);
+        t.setOnClickListener(click);
+        return t;
+    }
+
+    /** Cập nhật dòng dropdown + ẩn/hiện danh sách. */
+    private static void paintToggle(TextView t, LinearLayout box, boolean open, int n, String unit, java.util.Collection<String> names) {
+        if (n == 0) { t.setVisibility(GONE); box.setVisibility(VISIBLE); return; }
+        t.setVisibility(VISIBLE);
+        box.setVisibility(open ? VISIBLE : GONE);
+        if (open) { t.setText("▾ Thu gọn (" + n + " " + unit + ")"); return; }
+        StringBuilder sb = new StringBuilder("▸ " + n + " " + unit + ": ");
+        int k = 0;
+        for (String s : names) { if (k++ > 0) sb.append(", "); sb.append(s); }
+        t.setText(sb.toString());
+    }
+
     private static java.util.List<Integer> parseIds(String s) {
         List<Integer> out = new ArrayList<>();
         for (String t : s.split("[,;]")) {
@@ -4400,13 +4441,17 @@ class AccountPanel extends LinearLayout {
             hnSkillBox.addView(row);
         }
         if (keepSkills.isEmpty()) hnSkillBox.addView(Ui.text(c, "Chưa chọn skill nào.", 12, Ui.OFF));
+        paintToggle(hnSkillToggle, hnSkillBox, hnSkillOpen, byName.size(), "skill đang giữ", byName.keySet());
+        List<String> soulNames = new ArrayList<>();
         for (Integer id : keepSouls) {
             JSONObject o = soulInfo.get(id);
             int q = o == null ? 0 : o.optInt("quality");
+            soulNames.add(o == null ? "Hồn " + id : o.optString("name"));
             hnSoulBox.addView(keepRow(c, soulIconView(c, id, q, false, 32), o == null ? "Hồn " + id : o.optString("name"),
                     HN_Q_NAMES[q], hnColor(q), v -> { keepSouls.remove(id); saveKeep(); }));
         }
         if (keepSouls.isEmpty()) hnSoulBox.addView(Ui.text(c, "Chưa chọn hồn nào.", 12, Ui.OFF));
+        paintToggle(hnSoulToggle, hnSoulBox, hnSoulOpen, keepSouls.size(), "hồn đang giữ", soulNames);
         refreshSoul();
     }
 

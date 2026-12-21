@@ -25,7 +25,8 @@ import org.json.JSONObject;
  * Cửa sổ nổi trên game (chế độ 📡 Game thật). Là overlay của hệ thống (TYPE_APPLICATION_OVERLAY, không lấy focus),
  * nên app game vẫn ở trạng thái đang chạy phía dưới — khác với việc chuyển qua lại giữa 2 app (game bị đưa xuống nền,
  * dễ rớt kết nối). Hiện: trận đánh (máu / SP phe mình), bật / tắt AUTO, chạy / dừng Boss · Ải, vài dòng log.
- * Bấm 🤖 để thu gọn / mở, kéo 🤖 để di chuyển, 📱 mở lại app bot, ✕ tắt cửa sổ nổi.
+ * Bấm 🤖 để thu gọn / mở, kéo 🤖 để di chuyển, kéo góc ◢ để phóng to / thu nhỏ, 📱 mở lại app bot, ✕ tắt cửa sổ nổi.
+ * Bảng 📋: kéo thanh tiêu đề để di chuyển, kéo góc ◢ để đổi cỡ, ⛶ phóng hết màn hình. Cỡ / chỗ được nhớ lại.
  */
 final class GameOverlay {
     private static final Handler UI = new Handler(Looper.getMainLooper());
@@ -39,6 +40,8 @@ final class GameOverlay {
     private static android.view.ViewGroup.LayoutParams homeLp;
     private static int homeIdx;
     private static LinearLayout big;
+    private static WindowManager.LayoutParams bigLp;
+    private static String bigKey;                    // "big_l_" (màn ngang) / "big_p_" (màn dọc): nhớ cỡ riêng mỗi chiều
 
     static void setPanel(View v) {
         panel = v;
@@ -53,6 +56,7 @@ final class GameOverlay {
         if (big == null) return;
         LinearLayout b = big;
         big = null;
+        bigLp = null;
         try { ((WindowManager) b.getContext().getSystemService(Context.WINDOW_SERVICE)).removeView(b); } catch (Exception ignored) {}
         b.removeAllViews();
         if (panel != null && panel.getParent() instanceof android.view.ViewGroup)
@@ -79,31 +83,122 @@ final class GameOverlay {
         LinearLayout bar = Ui.row(c);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(Ui.dp(c, 10), Ui.dp(c, 6), Ui.dp(c, 6), Ui.dp(c, 6));
-        TextView t = Ui.text(c, "📋 Bot · Game thật (game vẫn chạy phía dưới)", 13, Ui.DIM);
+        TextView t = Ui.text(c, "✥ 📋 Bot · kéo đây để di chuyển", 13, Ui.DIM);
+        t.setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 6));
+        t.setOnTouchListener(new BigDrag(false));
         bar.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView fs = small(c, "⛶");                 // bấm: phóng to hết màn hình / trả về cỡ đã kéo
+        fs.setOnClickListener(v -> maxBig());
+        bar.addView(fs);
         TextView x = small(c, "✕ Thu bảng");
         x.setOnClickListener(v -> returnPanel());
         bar.addView(x);
         b.addView(bar);
         b.addView(panel, new LinearLayout.LayoutParams(-1, 0, 1f));
+        LinearLayout foot = Ui.row(c);               // góc ◢ dưới phải: kéo để to / nhỏ bảng
+        foot.setGravity(Gravity.END);
+        TextView grip = grip(c);
+        grip.setOnTouchListener(new BigDrag(true));
+        foot.addView(grip);
+        b.addView(foot, new LinearLayout.LayoutParams(-1, -2));
         android.util.DisplayMetrics m = c.getResources().getDisplayMetrics();
         boolean land = m.widthPixels > m.heightPixels;
+        bigKey = land ? "big_l_" : "big_p_";
+        SharedPreferences sp = c.getSharedPreferences("vpn", Context.MODE_PRIVATE);
+        int w = clamp(sp.getInt(bigKey + "w", land ? (int) (m.widthPixels * 0.55f) : (int) (m.widthPixels * 0.96f)),
+                Ui.dp(c, 220), m.widthPixels);
+        int h = clamp(sp.getInt(bigKey + "h", land ? (int) (m.heightPixels * 0.92f) : (int) (m.heightPixels * 0.70f)),
+                Ui.dp(c, 160), m.heightPixels);
         int type = Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                 : WindowManager.LayoutParams.TYPE_PHONE;
-        WindowManager.LayoutParams l = new WindowManager.LayoutParams(
-                land ? (int) (m.widthPixels * 0.55f) : (int) (m.widthPixels * 0.96f),
-                land ? (int) (m.heightPixels * 0.92f) : (int) (m.heightPixels * 0.70f), type,
+        WindowManager.LayoutParams l = new WindowManager.LayoutParams(w, h, type,
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT);
-        l.gravity = Gravity.TOP | (land ? Gravity.END : Gravity.CENTER_HORIZONTAL);
-        l.y = Ui.dp(c, 8);
+        l.gravity = Gravity.TOP | Gravity.START;
+        l.x = clamp(sp.getInt(bigKey + "x", land ? m.widthPixels - w - Ui.dp(c, 8) : (m.widthPixels - w) / 2),
+                0, Math.max(0, m.widthPixels - w));
+        l.y = clamp(sp.getInt(bigKey + "y", Ui.dp(c, 8)), 0, Math.max(0, m.heightPixels - h));
         l.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
         try {
             wm.addView(b, l);
             big = b;
+            bigLp = l;
         } catch (Exception e) {
             b.removeAllViews();
             home.addView(panel, homeIdx, homeLp);
             info.setText("Không mở được bảng nổi: " + e.getMessage());
+        }
+    }
+
+    private static int clamp(int v, int lo, int hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+
+    /** Nút góc ◢ để kéo to / nhỏ (to, dễ chạm trên điện thoại màn nhỏ). */
+    private static TextView grip(Context c) {
+        TextView g = Ui.text(c, "◢", 20, Ui.DIM);
+        g.setGravity(Gravity.CENTER);
+        g.setTag("grip");
+        g.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(c, 40), Ui.dp(c, 32)));
+        return g;
+    }
+
+    /** ⛶: phóng bảng hết màn hình; bấm lần nữa trả về cỡ / chỗ đã kéo lần trước. */
+    private void maxBig() {
+        if (big == null || bigLp == null) return;
+        android.util.DisplayMetrics m = ctx.getResources().getDisplayMetrics();
+        SharedPreferences sp = ctx.getSharedPreferences("vpn", Context.MODE_PRIVATE);
+        if (bigLp.width >= m.widthPixels && bigLp.height >= m.heightPixels) {
+            bigLp.width = clamp(sp.getInt(bigKey + "w", (int) (m.widthPixels * 0.7f)), Ui.dp(ctx, 220), m.widthPixels);
+            bigLp.height = clamp(sp.getInt(bigKey + "h", (int) (m.heightPixels * 0.7f)), Ui.dp(ctx, 160), m.heightPixels);
+            bigLp.x = clamp(sp.getInt(bigKey + "x", 0), 0, Math.max(0, m.widthPixels - bigLp.width));
+            bigLp.y = clamp(sp.getInt(bigKey + "y", 0), 0, Math.max(0, m.heightPixels - bigLp.height));
+        } else {
+            bigLp.x = 0;
+            bigLp.y = 0;
+            bigLp.width = m.widthPixels;
+            bigLp.height = m.heightPixels;
+        }
+        try { wm.updateViewLayout(big, bigLp); } catch (Exception ignored) {}
+    }
+
+    /** Bảng 📋: kéo thanh tiêu đề để di chuyển (resize=false), kéo góc ◢ để đổi cỡ (resize=true). Nhớ lại lần sau. */
+    private final class BigDrag implements View.OnTouchListener {
+        private final boolean resize;
+        float sx, sy;
+        int ox, oy, ow, oh;
+
+        BigDrag(boolean resize) {
+            this.resize = resize;
+        }
+
+        @Override public boolean onTouch(View v, MotionEvent e) {
+            if (big == null || bigLp == null) return false;
+            android.util.DisplayMetrics m = ctx.getResources().getDisplayMetrics();
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    sx = e.getRawX(); sy = e.getRawY();
+                    ox = bigLp.x; oy = bigLp.y; ow = bigLp.width; oh = bigLp.height;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    int dx = (int) (e.getRawX() - sx), dy = (int) (e.getRawY() - sy);
+                    if (resize) {
+                        bigLp.width = clamp(ow + dx, Ui.dp(ctx, 220), m.widthPixels - ox);
+                        bigLp.height = clamp(oh + dy, Ui.dp(ctx, 160), m.heightPixels - oy);
+                    } else {
+                        bigLp.x = clamp(ox + dx, 0, Math.max(0, m.widthPixels - bigLp.width));
+                        bigLp.y = clamp(oy + dy, 0, Math.max(0, m.heightPixels - bigLp.height));
+                    }
+                    try { wm.updateViewLayout(big, bigLp); } catch (Exception ignored) {}
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (bigLp.width >= m.widthPixels && bigLp.height >= m.heightPixels) return true;   // đang ⛶ thì không nhớ
+                    ctx.getSharedPreferences("vpn", Context.MODE_PRIVATE).edit()
+                            .putInt(bigKey + "x", bigLp.x).putInt(bigKey + "y", bigLp.y)
+                            .putInt(bigKey + "w", bigLp.width).putInt(bigKey + "h", bigLp.height).apply();
+                    return true;
+            }
+            return false;
         }
     }
 
@@ -113,6 +208,8 @@ final class GameOverlay {
     private final LinearLayout root, body;
     private final TextView bubble, title, info, log, autoBtn, bossBtn, legendBtn, towerBtn, worldBtn, giftBtn;
     private boolean expanded = true, autoOn, bossRunning, polling;
+    private float scale = 1f;                        // độ to của bot nổi (kéo góc ◢), nhớ ở "ov_scale"
+    private final java.util.HashMap<TextView, Float> baseSize = new java.util.HashMap<>();
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             poll();
@@ -220,6 +317,12 @@ final class GameOverlay {
         log = Ui.text(c, "", 10, Ui.DIM);
         log.setPadding(0, p / 2, 0, 0);
         body.addView(log, new LinearLayout.LayoutParams(Ui.dp(c, 240), -2));
+        LinearLayout foot = Ui.row(c);               // góc ◢ dưới phải: kéo xuống / sang phải = to hơn
+        foot.setGravity(Gravity.END);
+        TextView grip = grip(c);
+        grip.setOnTouchListener(new Scale());
+        foot.addView(grip);
+        body.addView(foot, new LinearLayout.LayoutParams(-1, -2));
         root.addView(body);
 
         int type = Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -233,6 +336,9 @@ final class GameOverlay {
         lp.y = sp.getInt("ov_y", Ui.dp(c, 120));
         bubble.setOnTouchListener(new Drag());
         title.setOnTouchListener(new Drag());
+        collectText(root);
+        scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, sp.getFloat("ov_scale", 1f)));
+        applyScale(false);
         wm.addView(root, lp);
         UI.post(tick);
     }
@@ -272,6 +378,61 @@ final class GameOverlay {
                     if (moved) ctx.getSharedPreferences("vpn", Context.MODE_PRIVATE).edit()
                             .putInt("ov_x", lp.x).putInt("ov_y", lp.y).apply();
                     else toggle();
+                    return true;
+            }
+            return false;
+        }
+    }
+
+    private static final float MIN_SCALE = 0.8f, MAX_SCALE = 2.6f;
+
+    private void collectText(View v) {
+        if ("grip".equals(v.getTag())) return;       // góc ◢ giữ nguyên cỡ
+        if (v instanceof TextView) baseSize.put((TextView) v, ((TextView) v).getTextSize());
+        else if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) collectText(g.getChildAt(i));
+        }
+    }
+
+    /** Phóng to / thu nhỏ cả bot nổi: chữ, nút 🤖, độ rộng tiêu đề và log. */
+    private void applyScale(boolean relayout) {
+        for (java.util.Map.Entry<TextView, Float> e : baseSize.entrySet())
+            e.getKey().setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, e.getValue() * scale);
+        android.view.ViewGroup.LayoutParams b = bubble.getLayoutParams();
+        b.width = b.height = Ui.dp(ctx, 40 * scale);
+        bubble.setLayoutParams(b);
+        android.view.ViewGroup.LayoutParams t = title.getLayoutParams();
+        t.width = Ui.dp(ctx, 150 * scale);
+        title.setLayoutParams(t);
+        android.view.ViewGroup.LayoutParams l = log.getLayoutParams();
+        l.width = Ui.dp(ctx, 240 * scale);
+        log.setLayoutParams(l);
+        if (relayout) try { wm.updateViewLayout(root, lp); } catch (Exception ignored) {}
+    }
+
+    /** Kéo góc ◢ của bot nổi: kéo xuống / sang phải = to hơn, kéo lên / sang trái = nhỏ lại. */
+    private final class Scale implements View.OnTouchListener {
+        float sx, sy, s0;
+        int w0, h0;
+
+        @Override public boolean onTouch(View v, MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    sx = e.getRawX(); sy = e.getRawY(); s0 = scale;
+                    w0 = Math.max(1, root.getWidth()); h0 = Math.max(1, root.getHeight());
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    float d = (e.getRawX() - sx) + (e.getRawY() - sy);
+                    float s = Math.max(MIN_SCALE, Math.min(MAX_SCALE, s0 * (1f + d / (w0 + h0))));
+                    if (Math.abs(s - scale) >= 0.03f) {
+                        scale = s;
+                        applyScale(true);
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    ctx.getSharedPreferences("vpn", Context.MODE_PRIVATE).edit().putFloat("ov_scale", scale).apply();
                     return true;
             }
             return false;

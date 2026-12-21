@@ -1,154 +1,232 @@
-"""📆 Lịch sự kiện TS Legend lấy từ wiki chính thức (https://cdn.tsmth.org/wiki/vi.html#events-schedule).
+"""📆 Lịch hoạt động TS Legend theo SERVER game (thay cho wiki cdn.tsmth.org — trang wiki không còn đáng tin cho bot).
 
-Trang wiki giấu nội dung trong <script id="data" data-k="KEY"> = base64(JSON XOR KEY); thẻ "events-schedule" có
-bảng HTML [Sự kiện | Ngày | Giờ | Làm gì], giờ Việt Nam. Wiki cập nhật liên tục nên app tải lại mỗi vài giờ,
-lưu bản gần nhất vào $HOME/event_schedule.json để dùng khi mất mạng.
+Server gửi lúc đăng nhập (và khi một hoạt động mở / đóng) cho từng mã hoạt động (pcap VPN 06/12 → 21/12):
+    S:077-001 (4d-01)  ``u16 mã, f64 bắt đầu, f64 kết thúc``  — ngày kiểu OLE (số ngày từ 30/12/1899), giờ UTC, 0 = không có
+    S:077-002 (4d-02)  ``u16 mã, u8 trạng thái``             — 0 sắp mở (lần kế tiếp) · 1 đang mở · 2 tắt · 3 sắp mở (báo trước)
+Đó là lần mở KẾ TIẾP của từng hoạt động (cái client dùng để vẽ bảng "Hoạt động" và nút Đi). Bot:
+  * ``track(pkt)`` (legend_lohk gọi trong luồng đọc) ghi vào $HOME/legend_activity.json: trạng thái mới nhất + học dần
+    các khung giờ đã thấy theo thứ trong tuần (server chỉ nói lần kế tiếp, nên đăng nhập vài ngày là đủ cả tuần).
+  * ``event_schedule()`` = bảng tuần gốc (SERVER_ACTS, lấy từ hơn 30 file quay 06–21/12) + khung giờ server đã báo;
+    hôm nay thì server là chuẩn: hoạt động bị tắt (2) thì ẩn, khung giờ hôm nay server không còn mở thì bỏ.
+Hoạt động riêng của server này (Tháp Địa Ngục, Thang Thiên, 40 ải đặc biệt, Vực Sâu…) vào bằng mã ≥ 256 và không
+nằm trong S:077-001, nên vẫn theo bảng CUSTOM (chữ server: "Địa Ngục T5+T7 · Thiên Giới T3+T7 · 08:00-23:00").
 
-    event_schedule(force) -> {"ok", "updated", "fetched_at", "refreshing", "error", "events": [
+    event_schedule(force) -> {"ok", "updated", "fetched_at", "refreshing", "error", "source", "events": [
         {name, days: "Thứ 2 · Thứ 6", mask (bit0 = T2 … bit6 = CN), start "08:00" | "", end, note, mode}]}
 """
 from __future__ import annotations
 
-import base64
-import html
 import json
 import os
-import re
+import struct
 import threading
 import time
 
-URL = "https://cdn.tsmth.org/wiki/vi.html"
-MAX_AGE = 3 * 3600
+VN = 7 * 3600
+OLE0 = -2209161600              # 30/12/1899 00:00 UTC (epoch giây)
+KEEP_SEEN = 28 * 86400          # khung giờ học được giữ 4 tuần
+FRESH = 36 * 3600               # trạng thái server cũ hơn thế thì chỉ dùng bảng tuần
 _LOCK = threading.Lock()
-_STATE = {"refreshing": False, "error": ""}
+_MEM = {"data": None, "timer": None}
 
-# Tên sự kiện trên wiki -> chế độ bot đã làm được: có chế độ thì bảng 📆 Hoạt động hiện nút "Đi ngay" (hôm nay, đang
-# mở) và bấm là chạy luôn — loidai/tower/vucsau/tamgioi/thiengioi/dianguc/thienduong/bcdb ở 🎪 Hoạt động, world/bossdb ở 📋 Daily, 2k ở 🗼 2K.
-# Sự kiện chưa có chế độ (Đại Chiến Nuốt Chửng, Đấu Trường Đỉnh Cao, Loạn Đấu, …) chỉ hiện giờ / trạng thái.
+ALL = 0x7F
+# mã S:077-001 -> (tên, chế độ bot, ghi chú, khung giờ gốc [(mask, mở, đóng)]) — mask bit0 = T2 … bit6 = CN, giờ VN.
+# Đối chiếu từng lần mở kế tiếp server báo trong pcap 06–21/12 với bảng Hoạt động trong game.
+SERVER_ACTS = {
+    1: ("Tháp Luyện › Nhị Kiều", "2k", "Leo tháp, qua tầng nào nhận đồ tầng đó (thư)", [(0x44, "08:00", "23:00")]),
+    2: ("Lôi Đài › Đội", None, "", [(0x02, "19:00", "21:00")]),
+    3: ("Lôi Đài › Loạn Đấu", None, "", [(0x10, "20:00", "22:00")]),
+    4: ("Lôi Đài › 40 NPC", "loidai", "Leo 40 tầng đánh NPC", [(0x11, "08:00", "23:00")]),
+    5: ("Boss TG", "world", "Cùng đánh boss thế giới — bot đánh ở 📋 Daily", [(ALL, "00:00", "23:30")]),
+    20: ("Chiến Trường › Đoàn Chiến", None, "Quân đoàn tranh cứ điểm", [(0x08, "21:30", "22:00")]),
+    21: ("Đấu Trường Tử Thần TSL", None, "Lv 100+", [(0x41, "22:00", "23:00")]),
+    30: ("Công Thành Chiến", None, "Đại Huyện · Chân Định · Lâm Truy · Lv 120+", [(0x20, "19:00", "21:00")]),
+    31: ("Công Thành Chiến", None, "Đại Huyện · Chân Định · Lâm Truy · Lv 120+", [(0x20, "19:00", "21:00")]),
+    32: ("Công Thành Chiến", None, "Đại Huyện · Chân Định · Lâm Truy · Lv 120+", [(0x20, "19:00", "21:00")]),
+    37: ("Lôi Đài › Tiên Đấu", None, "Lv 65+", [(0x04, "19:00", "21:00")]),
+    63: ("Đấu Trường Đỉnh Cao", None, "Đóng tổng kết 04:59–05:01", [(ALL, "05:01", "04:59")]),
+    97: ("Đại Chiến Nuốt Chửng", None, "Lv 15+", [(ALL, "12:00", "13:00"), (0x5F, "19:00", "20:00")]),
+}
+
+# Không có trong S:077-001 (mã riêng ≥ 256 của server) -> (tên, chế độ, mask, mở, đóng, ghi chú); "" = cả ngày.
+CUSTOM = (
+    ("Giải máy chủ", None, 0x4A, "08:00", "20:00", "Đăng ký 08:00–19:30, đấu 20:00 · T3 Duo · T5 Đội 5 · CN Đơn"),
+    ("18 Tầng Địa Ngục", "dianguc", 0x28, "08:00", "23:00", "Chuyển sinh 3+"),
+    ("18 Tầng Thiên Đường", "thienduong", 0x22, "08:00", "23:00", "Chuyển sinh 3+"),
+    ("Đường Thiên Giới 40 ải", "thiengioi", 0x22, "08:00", "23:00", "T3 · T7 (T7 đi 1 đường là đủ thưởng) · Lv 15+"),
+    ("Đường Địa Ngục 40 ải", "thiengioi", 0x28, "08:00", "23:00", "T5 · T7 (T7 đi 1 đường là đủ thưởng) · Lv 15+"),
+    ("Vượt Tam Giới 20 cửa", "tamgioi", ALL, "", "", "Thưởng lần đầu mỗi tuần, làm mới thứ Hai"),
+    ("Vực Sâu Địa Tầng", "vucsau", ALL, "", "", "Lv 15+"),
+    ("Tháp Luân Hồi", "tower", ALL, "", "", "Lv 15+"),
+    ("Boss Đặc Biệt (nhiều cấp)", "bossdb", ALL, "", "", "3 lượt/ngày — bot đánh ở 📋 Daily"),
+    ("Săn Ba Đậu Yêu", None, ALL, "", "", "Nộp thẻ ngày/tuần cho Thợ Săn Ba Đậu Yêu"),
+)
+
+# Tên -> chế độ bot (bảng cũ còn lưu tên khác) — có chế độ thì bảng hiện nút "Đi ngay".
 _MODES = (("40 NPC", "loidai"), ("Boss TG", "world"), ("Boss thế giới", "world"), ("Boss Đặc Biệt", "bossdb"),
           ("Tam Giới", "tamgioi"), ("Luân Hồi", "tower"), ("Vực Sâu", "vucsau"), ("Thiên Giới", "thiengioi"),
-          ("Bách Chiến", "bcdb"), ("Nhị Kiều", "2k"), ("Đường Địa Ngục", "thiengioi"), ("40 Ải Đặc Biệt", "thiengioi"), ("Tháp Địa Ngục", "dianguc"), ("18 Tầng Địa Ngục", "dianguc"),
+          ("Bách Chiến", "bcdb"), ("Nhị Kiều", "2k"), ("Đường Địa Ngục", "thiengioi"), ("40 Ải Đặc Biệt", "thiengioi"),
+          ("Tháp Địa Ngục", "dianguc"), ("18 Tầng Địa Ngục", "dianguc"),
           ("Tháp Thiên Đường", "thienduong"), ("18 Tầng Thiên Đường", "thienduong"))
-
-# Có trong bảng Hoạt động của game (ảnh chụp 15/12 14:53) mà wiki chưa ghi: thêm vào nếu wiki không có tên chứa khoá.
-# (khoá, tên, mask, giờ mở, giờ đóng, ghi chú) — "" = cả ngày; 2 khung giờ = 2 dòng.
-EXTRA = (
-    ("Thiên Giới", "Đường Thiên Giới 40 ải", 0x22, "08:00", "23:00", "T3 · T7 (T7 đi 1 đường là đủ thưởng) · Lv 15+"),
-    ("Thiên Giới", "Đường Địa Ngục 40 ải", 0x28, "08:00", "23:00", "T5 · T7 (T7 đi 1 đường là đủ thưởng) · Lv 15+"),
-    ("Vực Sâu", "Vực Sâu Địa Tầng", 0x7F, "", "", "Lv 15+"),
-    ("Luân Hồi", "Tháp Luân Hồi", 0x7F, "", "", "Lv 15+"),
-    ("Nuốt Chửng", "Đại Chiến Nuốt Chửng", 0x7F, "12:00", "13:00", "khung trưa · Lv 15+"),
-    ("Nuốt Chửng", "Đại Chiến Nuốt Chửng", 0x7F, "19:00", "20:00", "khung tối · Lv 15+"),
-    ("Boss Đặc Biệt", "Boss Đặc Biệt (nhiều cấp)", 0x7F, "", "", "3 lượt/ngày — bot đánh ở 📋 Daily"),
-    ("Lang Gia", "Công Thành › Lang Gia", 0x20, "19:00", "21:00", "Lv 120+"),
-    ("Đại Mạc", "Công Thành › Đại Mạc", 0x20, "19:00", "21:00", "Lv 120+"),
-)
 
 
 def _mode(name):
     return next((v for key, v in _MODES if key.lower() in name.lower()), None)
 
 
-def merge_extra(events):
-    names = " | ".join(e["name"].lower() for e in events)
-    out = list(events)
-    for key, name, mask, a, b, note in EXTRA:
-        if key.lower() in names:
-            continue
-        days = "Hằng ngày" if mask == 0x7F else " · ".join(
-            ("Chủ nhật" if i == 6 else "Thứ %d" % (i + 2)) for i in range(7) if mask >> i & 1)
-        out.append({"name": name, "days": days, "mask": mask, "start": a, "end": b, "note": note, "mode": _mode(name),
-                    "extra": True})
-    return out
-_DAY = {"2": 0, "3": 1, "4": 2, "5": 3, "6": 4, "7": 5}
+def _days(mask):
+    if mask == ALL:
+        return "Hằng ngày"
+    return " · ".join(("Chủ nhật" if i == 6 else "Thứ %d" % (i + 2)) for i in range(7) if mask >> i & 1)
 
 
-def _cache_path():
-    return os.path.join(os.environ.get("HOME") or ".", "event_schedule.json")
+def _path():
+    return os.path.join(os.environ.get("HOME") or ".", "legend_activity.json")
 
 
-def _text(s):
-    return html.unescape(re.sub(r"<[^>]+>", "", s)).strip()
+def _ole(x):
+    """f64 ngày OLE (UTC) -> epoch giây; 0 -> 0."""
+    return 0 if not x else int(round(OLE0 + x * 86400))
 
 
-def _mask(days):
-    d = days.lower()
-    if "hằng ngày" in d or "mỗi ngày" in d:
-        return 0x7F
-    m = 0
-    for n in re.findall(r"thứ\s*([2-7])", d):
-        m |= 1 << _DAY[n]
-    if "chủ nhật" in d:
-        m |= 1 << 6
-    return m
+def _vn(ts):
+    """epoch -> (thứ 0 = T2, "HH:MM", số ngày VN)."""
+    t = int(ts) + VN
+    day = t // 86400
+    return (day + 3) % 7, "%02d:%02d" % (t % 86400 // 3600, t % 3600 // 60), day
 
 
-def parse(page):
-    """HTML trang wiki -> (ngày cập nhật, [sự kiện])."""
-    m = re.search(r'<script type="text/plain" id="data" data-k="([^"]+)">([^<]+)</script>', page)
-    if not m:
-        raise ValueError("không thấy dữ liệu wiki")
-    k = m.group(1).encode()
-    raw = base64.b64decode(m.group(2).strip())
-    data = json.loads(bytes(c ^ k[i % len(k)] for i, c in enumerate(raw)).decode("utf-8"))
-    card = data.get("events-schedule") or {}
-    body = card.get("html") or ""
-    events = []
-    for row in re.findall(r"<tr>(.*?)</tr>", body, re.S):
-        cells = [_text(c) for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
-        if len(cells) < 3:
-            continue
-        name, days, hours = cells[0], cells[1], cells[2]
-        note = cells[3] if len(cells) > 3 else ""
-        hm = re.findall(r"(\d{1,2}:\d{2})", hours)
-        start, end = (hm[0].zfill(5), hm[1].zfill(5)) if len(hm) >= 2 else ("", "")
-        mode = _mode(name)
-        # "Địa Ngục Thứ 5 · Thứ 7 — Thiên Đường Thứ 3 · Thứ 7": tách từng phần thành sự kiện riêng
-        parts = [p.strip() for p in re.split(r"\s+[—-]\s+", days)] if "—" in days else [days]
-        for p in parts:
-            label = re.split(r"\s*(?:Thứ|Chủ nhật|Hằng ngày)", p, maxsplit=1)[0].strip() if len(parts) > 1 else ""
-            events.append({"name": ("Tháp " + label) if label else name, "days": p[len(label):].strip() if label else p,
-                           "mask": _mask(p), "start": start, "end": end, "note": note, "mode": mode})
-    return card.get("chg") or "", merge_extra(events)
+# ---------- ghi từ gói server ----------
+def _load():
+    if _MEM["data"] is None:
+        try:
+            with open(_path(), encoding="utf-8") as f:
+                _MEM["data"] = json.load(f)
+        except Exception:
+            _MEM["data"] = {}
+        _MEM["data"].setdefault("acts", {})
+        _MEM["data"].setdefault("seen", {})
+    return _MEM["data"]
 
 
-def _load_cache():
-    try:
-        with open(_cache_path(), encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return None
+def _flush():
+    with _LOCK:
+        _MEM["timer"] = None
+        d = _MEM["data"]
+        if d is None:
+            return
+        try:
+            tmp = _path() + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(d, f, ensure_ascii=False)
+            os.replace(tmp, _path())
+        except OSError:
+            pass
 
 
-def _refresh():
-    try:
-        import urllib.request
-        req = urllib.request.Request(URL, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=15) as r:
-            page = r.read().decode("utf-8", "replace")
-        updated, events = parse(page)
-        if not events:
-            raise ValueError("bảng lịch trống")
-        with open(_cache_path(), "w", encoding="utf-8") as f:
-            json.dump({"updated": updated, "fetched_at": time.time(), "events": events}, f, ensure_ascii=False)
-        _STATE["error"] = ""
-    except Exception as e:
-        _STATE["error"] = str(e)[:200]
-    finally:
+def _learn(d, aid, s, e, now):
+    """Nhớ khung giờ một lần mở (theo thứ VN) — chỉ khung < 24 giờ trong vòng 8 ngày (bỏ mốc 'luôn mở')."""
+    if not s or not e or e <= s or e - s >= 86400 or s > now + 8 * 86400 or e < now - 8 * 86400:
+        return
+    wd, a, _ = _vn(s)
+    _, b, _ = _vn(e)
+    d["seen"].setdefault(str(aid), {})["%d %s" % (wd, a)] = [b, int(now)]
+
+
+def track(pkt, now=None):
+    """Gói thô (pkt[6] = op, pkt[7] = sub, thân từ pkt[9]) — chỉ nhận S:4d-01 / S:4d-02."""
+    if len(pkt) < 9 or pkt[6] != 0x4D or pkt[7] not in (1, 2):
+        return
+    b = bytes(pkt[9:])
+    now = time.time() if now is None else now
+    with _LOCK:
+        d = _load()
+        if pkt[7] == 1 and len(b) >= 18:
+            aid, a, e = struct.unpack_from("<Hdd", b)
+            s, e = _ole(a), _ole(e)
+            r = d["acts"].setdefault(str(aid), {})
+            r.update(s=s, e=e, at=int(now))
+            _learn(d, aid, s, e, now)
+        elif pkt[7] == 2 and len(b) >= 3:
+            aid, st = struct.unpack_from("<HB", b)
+            d["acts"].setdefault(str(aid), {}).update(st=st, at=int(now))
+        else:
+            return
+        d["at"] = int(now)
+        if _MEM["timer"] is None:                   # đăng nhập gửi ~45 cặp liền -> ghi file 1 lần
+            t = threading.Timer(1.0, _flush)
+            t.daemon = True
+            _MEM["timer"] = t
+            t.start()
+
+
+# ---------- dựng bảng ----------
+def _server_events(d, now):
+    today_wd, now_hm, today = _vn(now)
+    out = []
+    for aid, (name, mode, note, seed) in SERVER_ACTS.items():
+        slots = {}
+        for mask, a, b in seed:
+            slots[(a, b)] = slots.get((a, b), 0) | mask
+        for k, (b, at) in (d.get("seen", {}).get(str(aid)) or {}).items():
+            if now - at > KEEP_SEEN:
+                continue
+            wd, a = k.split(" ", 1)
+            slots[(a, b)] = slots.get((a, b), 0) | 1 << int(wd)
+        r = (d.get("acts") or {}).get(str(aid)) or {}
+        fresh = r and now - r.get("at", 0) < FRESH
+        if fresh and r.get("st") == 2 and not r.get("s"):
+            continue                                # server tắt hẳn (không có giờ mở kế tiếp), vd Lôi Đài Đội từ 19/12
+        if fresh and _vn(r.get("at", 0))[2] == today and r.get("s"):
+            s, e = r["s"], r.get("e") or 0
+            if not (s <= now < e):                  # đang không mở: khung hôm nay mở sau lúc đó mà server không báo -> bỏ
+                nxt_day = _vn(s)[2]
+                nxt_hm = _vn(s)[1]
+                seen_hm = _vn(r["at"])[1]
+                for (a, b), mask in list(slots.items()):
+                    if not (mask >> today_wd & 1) or a < seen_hm:
+                        continue
+                    if nxt_day > today or (nxt_day == today and a < nxt_hm):
+                        slots[(a, b)] = mask & ~(1 << today_wd)
+        for (a, b), mask in slots.items():
+            if mask:
+                out.append({"name": name, "days": _days(mask), "mask": mask, "start": a, "end": b, "note": note,
+                            "mode": mode, "id": aid})
+    # cùng tên + cùng khung (Công Thành 30/31/32) -> 1 dòng
+    uniq, seen = [], set()
+    for ev in out:
+        k = (ev["name"], ev["start"], ev["end"], ev["mask"])
+        if k not in seen:
+            seen.add(k)
+            uniq.append(ev)
+    return uniq
+
+
+def build(now=None, data=None):
+    now = time.time() if now is None else now
+    if data is None:
         with _LOCK:
-            _STATE["refreshing"] = False
+            data = json.loads(json.dumps(_load()))
+    evs = _server_events(data, now)
+    for name, mode, mask, a, b, note in CUSTOM:
+        evs.append({"name": name, "days": _days(mask), "mask": mask, "start": a, "end": b, "note": note, "mode": mode})
+    return evs
 
 
 def event_schedule(force=False):
-    """Trả ngay bản đã lưu; cũ quá MAX_AGE (hoặc force) thì tải lại ở luồng nền — gọi lại sau vài giây để lấy bản mới.
-    Chế độ bot tính lại theo _MODES hiện tại (bản lưu cũ từ app cũ cũng có nút Đi ngay mới)."""
-    c = _load_cache() or {}
-    stale = force in (True, 1, "1", "true") or time.time() - float(c.get("fetched_at") or 0) > MAX_AGE
+    """Bảng tuần + trạng thái server lần đăng nhập TS Legend gần nhất (không cần mạng). ``force`` chỉ đọc lại file."""
+    if force in (True, 1, "1", "true"):
+        with _LOCK:
+            if _MEM["timer"] is None:
+                _MEM["data"] = None
     with _LOCK:
-        if stale and not _STATE["refreshing"]:
-            _STATE["refreshing"] = True
-            threading.Thread(target=_refresh, name="event-schedule", daemon=True).start()
-        refreshing = _STATE["refreshing"]
-    return json.dumps({"ok": bool(c.get("events")), "updated": c.get("updated", ""), "fetched_at": c.get("fetched_at", 0),
-                       "refreshing": refreshing, "error": _STATE["error"], "events": merge_extra([dict(e, mode=_mode(e.get("name", ""))) for e in c.get("events", []) if not e.get("extra")])},
-                      ensure_ascii=False)
+        at = int(_load().get("at") or 0)
+    now = time.time()
+    if not at:
+        upd = "chưa đăng nhập TS Legend lần nào — đang dùng bảng tuần có sẵn"
+    elif now - at > FRESH:
+        upd = "server báo lần cuối %s — đăng nhập TS Legend để cập nhật" % time.strftime("%H:%M %d/%m", time.gmtime(at + VN))
+    else:
+        upd = "server báo lúc %s" % time.strftime("%H:%M %d/%m", time.gmtime(at + VN))
+    return json.dumps({"ok": True, "updated": upd, "fetched_at": at, "refreshing": False, "error": "",
+                       "source": "server", "events": build(now)}, ensure_ascii=False)
