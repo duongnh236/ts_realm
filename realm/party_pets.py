@@ -153,9 +153,9 @@ def decide(client, combat, row, col, unit, skill_pref=None):
             and not (single and combat_rules.skill_power.targets(skill_pref) > 1)):
         sk = skill_pref
     if sk is None:
-        n = len(enemy)
-        sk = combat_rules.best_attack_skill(combat, skills, sp,
-                                            1 if single or combat_rules._danger_alive(st) else n, single=single)
+        sk = combat_rules.best_attack_skill(combat, skills, sp, 1 if single else len(enemy), single=single,
+                                            role=bytes(getattr(unit, "role_id", b"") or b"").hex(),
+                                            focus=combat_rules._danger_alive(st), last=len(enemy) < 2)
     pos = combat._lowest_hp_enemy(st, cols)
     if pos is None:
         pos = enemy[0]

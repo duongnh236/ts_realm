@@ -144,6 +144,8 @@ _reserved = {}        # (nhóm, thế hệ, lượt) -> {ô địch: dame đã h
 DMG_UNKNOWN = 3000    # chưa thấy unit này đánh bao giờ
 
 
+_skill_dmg = {}       # role_id hex -> {mã skill: [dame lên 1 mục tiêu (trung bình trượt, quy cùng hệ), số lần]}
+SKILL_DMG_MIN = 3     # đo đủ chừng này lần mới tin số đo
 _team_dmg = {}        # role_id hex -> tổng dame 1 lượt gần đây (mọi mục tiêu), để chọn ai đáng hồi sinh
 
 # Hệ: 1 Địa, 2 Thủy, 3 Hỏa, 4 Phong. Địa khắc Thủy, Thủy khắc Hỏa, Hỏa khắc Phong, Phong khắc Địa.
@@ -183,6 +185,8 @@ def load_learned():
                 db = json.load(f)
             _dmg_seen.update(db.get("dmg") or {})
             _team_dmg.update(db.get("team") or {})
+            for role, by in (db.get("skills") or {}).items():
+                _skill_dmg[role] = {int(k): list(v) for k, v in by.items()}
         except (OSError, ValueError):
             pass
 
@@ -194,7 +198,8 @@ def save_learned():
         return
     with _lock:
         db = {"dmg": {k: round(v) for k, v in _dmg_seen.items()},
-              "team": {k: round(v) for k, v in _team_dmg.items()}}
+              "team": {k: round(v) for k, v in _team_dmg.items()},
+              "skills": {k: {str(s): [round(v[0]), v[1]] for s, v in by.items()} for k, by in _skill_dmg.items()}}
     try:
         with open(path, "w", encoding="utf-8") as f:
             json.dump(db, f)
@@ -207,6 +212,31 @@ def note_damage(role, dmg):
         with _lock:
             old = _dmg_seen.get(role)
             _dmg_seen[role] = dmg if old is None else 0.5 * old + 0.5 * dmg
+
+
+def note_skill_damage(role, sid, dmg):
+    if role and dmg > 0:
+        with _lock:
+            rec = _skill_dmg.setdefault(role, {}).setdefault(int(sid), [dmg, 0])
+            rec[0] = 0.7 * rec[0] + 0.3 * dmg
+            rec[1] += 1
+
+
+def skill_score(sid, role=None):
+    """Điểm dame lên 1 mục tiêu theo wiki. Skill wiki không ghi hệ số (skill Thần Khí / đặc kỹ) thì ưu tiên số
+    đo: dame thật của nó chia dame 1 điểm của chính unit này (tính từ các skill có hệ số đã đánh)."""
+    prior = skill_power.single_target_score(sid)
+    if not role or not skill_power.estimated(sid):
+        return prior
+    with _lock:
+        seen = {k: tuple(v) for k, v in (_skill_dmg.get(role) or {}).items() if v[1] >= SKILL_DMG_MIN}
+    if int(sid) not in seen:
+        return prior
+    unit = [v[0] / skill_power.single_target_score(k) for k, v in seen.items()
+            if not skill_power.estimated(k) and k >= 10001 and skill_power.single_target_score(k) > 0]
+    if not unit:
+        return prior
+    return seen[int(sid)][0] / (sum(unit) / len(unit))
 
 
 def note_actions(tracker, events):
@@ -224,7 +254,9 @@ def note_actions(tracker, events):
         loss = sum(-c[1] for c in (payload[3] if len(payload) > 3 else ()) if c[0] == 25 and c[1] < 0)
         if u is not None and loss:
             role = bytes(u.role_id).hex()
-            note_damage(role, loss / element_factor(skill_element(e.skill_id), getattr(v, "element", 0)))
+            dmg = loss / element_factor(skill_element(e.skill_id), getattr(v, "element", 0))
+            note_damage(role, dmg)
+            note_skill_damage(role, e.skill_id, dmg)
             total[role] = total.get(role, 0) + loss
     for role, dmg in total.items():
         with _lock:
@@ -915,33 +947,36 @@ def reflect_alive(combat, state):
                for p, hp in (getattr(state, "enemy_hp", None) or {}).items())
 
 
-def best_attack_skill(combat, skills, sp, enemies=1, single=False):
-    """Skill gây dame (không phải khống chế) còn đủ SP, dame cao nhất theo wiki (realm/skill_power.py).
-    ``enemies`` = 1: dame lên 1 mục tiêu (skill đánh toàn đội chỉ ăn 1/3); > 1: tổng dame lên các con
-    còn sống. Bằng nhau thì skill tốn SP hơn. Không có -> đánh thường."""
-    cc = getattr(combat, "CC_SKILLS", frozenset())
+FOCUS_SPREAD = 0.5     # còn con nguy hiểm: dame lan sang con khác chỉ tính nửa giá trị
+LAST_SP_BAND = 0.9     # còn 1 con: các skill mạnh gần bằng nhau (>= 90%) thì lấy skill tốn SP cao nhất
+
+
+def _damage_skill(combat, s):
+    """Skill gây dame. Skill vừa đánh vừa khống chế (Thiên Băng Vũ, Sương Quyền, Huyền Kích) cũng tính, chỉ bỏ
+    skill khống chế không có công thức dame."""
+    return combat._is_attack(s) and (s not in getattr(combat, "CC_SKILLS", frozenset()) or skill_power.deals_damage(s))
+
+
+def best_attack_skill(combat, skills, sp, enemies=1, single=False, role=None, focus=False, last=False):
+    """Skill gây dame còn đủ SP, dame cao nhất (``skill_score``: wiki + số đo của unit ``role``).
+    ``enemies`` = 1: dame lên 1 mục tiêu; > 1: cộng dame lên các con còn sống, ``focus`` (còn con nguy hiểm)
+    thì phần lan chỉ tính nửa. ``single``: chỉ skill 1 mục tiêu. Bằng nhau thì skill tốn SP hơn; ``last`` (địch
+    còn 1 con): gần bằng nhau cũng lấy skill tốn SP hơn (Dương 04/12). Không có -> đánh thường."""
     normal = getattr(combat.config, "SKILL_NORMAL", 10000)
-    cand = [s for s in (skills or ()) if s != normal and s not in cc and combat._is_attack(s)
+    cand = [s for s in (skills or ()) if s != normal and _damage_skill(combat, s)
             and combat._skill_cost(s) <= sp and (not single or skill_power.targets(s) <= 1)]
     if not cand:
         return normal
     order = list(skills)
-    return max(cand, key=lambda s: (round(skill_power.total_score(s, enemies), 4), combat._skill_cost(s),
-                                    -order.index(s)))
-
-
-def single_max_sp_skill(combat, skills, sp):
-    """Skill dame ĐƠN mục tiêu (không phải khống chế) tốn SP cao nhất mà còn đủ SP; không có -> None.
-    Dùng khi địch chỉ còn 1 con (``last_target_max_sp``)."""
-    cc = getattr(combat, "CC_SKILLS", frozenset())
-    normal = getattr(combat.config, "SKILL_NORMAL", 10000)
-    cand = [s for s in (skills or ()) if s != normal and s not in cc and combat._is_attack(s)
-            and combat._skill_cost(s) <= sp and skill_power.targets(s) <= 1]
-    if not cand:
-        return None
-    order = list(skills)
-    return max(cand, key=lambda s: (combat._skill_cost(s), round(skill_power.single_target_score(s), 4),
-                                    -order.index(s)))
+    score = {}
+    for s in cand:
+        extra = max(1, min(skill_power.targets(s), int(enemies or 1))) - 1
+        score[s] = round(skill_score(s, role) * (1 + extra * (FOCUS_SPREAD if focus else 1.0)), 4)
+    if last and RULES.get("last_target_max_sp", True):
+        top = max(score.values())
+        cand = [s for s in cand if score[s] >= top * LAST_SP_BAND]
+        return max(cand, key=lambda s: (combat._skill_cost(s), score[s], -order.index(s)))
+    return max(cand, key=lambda s: (score[s], combat._skill_cost(s), -order.index(s)))
 
 
 def _danger_alive(state):
@@ -952,8 +987,9 @@ def _danger_alive(state):
 
 def auto_attack(combat, state, unit, skills, stat, options, boss=False):
     """Bước đánh tự động theo dame (Boss TG, 40 NPC, Nhị Kiều; ``damage_modes``).
-    Boss / còn con nguy hiểm: dồn dame 1 mục tiêu vào con nguy hiểm nhất / ít máu nhất. Không có con
-    nguy hiểm: skill tổng dame cao nhất lên các con còn sống, skill đánh nhiều con thì nhắm giữa cụm.
+    Boss: skill dame lên 1 mục tiêu cao nhất (kể cả skill đánh nhiều con). Còn con nguy hiểm: nhắm con nguy
+    hiểm nhất / ít máu nhất, chọn skill ưu tiên dame lên nó, dame lan tính nửa. Không có con nguy hiểm:
+    skill tổng dame cao nhất lên các con còn sống, skill đánh nhiều con thì nhắm giữa cụm.
     Né con có Kết Giới / Kim Chung Tráo; Boss mà mọi con đều phản dame -> phòng thủ (reflect_policy)."""
     cfg = combat.config
     at = state.my_atype
@@ -980,7 +1016,8 @@ def auto_attack(combat, state, unit, skills, stat, options, boss=False):
                 getattr(state, "char_row", 3) if unit == cfg.UNIT_CHAR else 2)
             return combat.Decision(unit, at, at, getattr(cfg, "SKILL_DEFEND", 17001), b=row)
     single = reflect_alive(combat, state)
-    enemies = 1 if boss or single or _danger_alive(state) else _alive_count(getattr(state, "enemy_hp", None)) or len(es)
+    alive = _alive_count(getattr(state, "enemy_hp", None)) or len(es)
+    enemies = 1 if boss or single else alive
     sp = getattr(stat, "sp", 0)
     # như ts_bot (quest): unit có skill hồi sinh / hồi máu giữ SP cho vai trò hồi, SP thấp thì đánh thường
     if (not boss and hasattr(combat, "_has_support_skill") and combat._has_support_skill(skills or ())
@@ -988,14 +1025,10 @@ def auto_attack(combat, state, unit, skills, stat, options, boss=False):
         sp = 0
     if not boss:
         sp = attack_sp(combat, state, skills, sp)
-    alive = _alive_count(getattr(state, "enemy_hp", None)) or len(es)
-    sk = None
-    if alive < 2 and RULES.get("last_target_max_sp", True):
-        # còn 1 con: skill đơn mục tiêu tốn SP cao nhất (Dương 04/12)
-        sk = single_max_sp_skill(combat, skills, sp)
-    if sk is None:
-        sk = best_attack_skill(combat, skills, sp, enemies, single=single)
-    if enemies > 1 and skill_power.targets(sk) > 1 and hasattr(combat, "_train_target"):
+    danger = _danger_alive(state)
+    sk = best_attack_skill(combat, skills, sp, enemies, single=single, role=_role_of(state, _unit_pos(combat, state, unit)),
+                           focus=danger, last=alive < 2)
+    if enemies > 1 and not danger and skill_power.targets(sk) > 1 and hasattr(combat, "_train_target"):
         center = combat._train_target(es, offered)
         if center is not None:
             pos = avoid_barrier(combat, state, offered, center)

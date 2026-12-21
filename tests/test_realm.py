@@ -1146,13 +1146,16 @@ class BossTsmTest(unittest.TestCase):
         d = self.cb.decide_char(st, [(1, 2)])
         self.assertEqual((d.skill, d.target, d.b), (103, 2, 0))   # 105 thiếu SP, 104 là khống chế
 
-    def test_last_enemy_single_target_max_sp(self):
+    def test_last_enemy_strongest_skill(self):
         pw = {101: (3.0, 1.0, 0.0, 1), 102: (1.0, 1.0, 0.0, 1), 103: (5.0, 0.3333, 0.0, 10)}
         from unittest import mock
         from realm import skill_power
         with mock.patch.dict(skill_power.POWER, pw):
             st = self.st(skills_char=[101, 102, 103], char=NS(sp=350, hp=900, hp_max=1000))
-            self.assertEqual(self.cb.decide_char(st, [(1, 2)]).skill, 102)     # 1 con: đơn mục tiêu SP cao nhất
+            self.assertEqual(self.cb.decide_char(st, [(1, 2)]).skill, 101)     # 1 con: dame lên 1 mục tiêu cao nhất
+            with mock.patch.dict(skill_power.POWER, {102: (2.8, 1.0, 0.0, 1)}):
+                st = self.st(skills_char=[101, 102, 103], char=NS(sp=350, hp=900, hp_max=1000))
+                self.assertEqual(self.cb.decide_char(st, [(1, 2)]).skill, 102)   # gần bằng nhau: SP cao hơn
             st = self.st(skills_char=[101, 102, 103], char=NS(sp=350, hp=900, hp_max=1000),
                          enemy_hp={2: 5000, 3: 5000}, enemy_slots=[2, 3])
             self.assertEqual(self.cb.decide_char(st, [(1, 2), (1, 3)]).skill, 101)   # 2 con: như cũ (dame cao nhất)
