@@ -27,14 +27,14 @@ _STATE = {"refreshing": False, "error": ""}
 # Sự kiện chưa có chế độ (Đại Chiến Nuốt Chửng, Đấu Trường Đỉnh Cao, Loạn Đấu, …) chỉ hiện giờ / trạng thái.
 _MODES = (("40 NPC", "loidai"), ("Boss TG", "world"), ("Boss thế giới", "world"), ("Boss Đặc Biệt", "bossdb"),
           ("Tam Giới", "tamgioi"), ("Luân Hồi", "tower"), ("Vực Sâu", "vucsau"), ("Thiên Giới", "thiengioi"),
-          ("Bách Chiến", "bcdb"), ("Nhị Kiều", "2k"), ("Tháp Địa Ngục", "dianguc"), ("18 Tầng Địa Ngục", "dianguc"),
+          ("Bách Chiến", "bcdb"), ("Nhị Kiều", "2k"), ("Đường Địa Ngục", "thiengioi"), ("40 Ải Đặc Biệt", "thiengioi"), ("Tháp Địa Ngục", "dianguc"), ("18 Tầng Địa Ngục", "dianguc"),
           ("Tháp Thiên Đường", "thienduong"), ("18 Tầng Thiên Đường", "thienduong"))
 
 # Có trong bảng Hoạt động của game (ảnh chụp 15/12 14:53) mà wiki chưa ghi: thêm vào nếu wiki không có tên chứa khoá.
 # (khoá, tên, mask, giờ mở, giờ đóng, ghi chú) — "" = cả ngày; 2 khung giờ = 2 dòng.
 EXTRA = (
-    ("Thiên Giới", "Đường Thiên Giới 40 ải (Thiên)", 0x22, "08:00", "23:00", "T3 Thiên · T7 cả 2 · Lv 15+"),
-    ("Thiên Giới", "Đường Thiên Giới 40 ải (Địa)", 0x28, "08:00", "23:00", "T5 Địa · T7 cả 2 · Lv 15+"),
+    ("Thiên Giới", "Đường Thiên Giới 40 ải", 0x22, "08:00", "23:00", "T3 · T7 (T7 đi 1 đường là đủ thưởng) · Lv 15+"),
+    ("Thiên Giới", "Đường Địa Ngục 40 ải", 0x28, "08:00", "23:00", "T5 · T7 (T7 đi 1 đường là đủ thưởng) · Lv 15+"),
     ("Vực Sâu", "Vực Sâu Địa Tầng", 0x7F, "", "", "Lv 15+"),
     ("Luân Hồi", "Tháp Luân Hồi", 0x7F, "", "", "Lv 15+"),
     ("Nuốt Chửng", "Đại Chiến Nuốt Chửng", 0x7F, "12:00", "13:00", "khung trưa · Lv 15+"),

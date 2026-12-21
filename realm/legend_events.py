@@ -758,19 +758,55 @@ def run_tamgioi(client, max_losses=3, smart=True, log=print, should_stop=lambda:
 #     câu "thắng tầng N"). Thua: hộp thoại "Thua ở tầng N, thách đấu lại ngay", nút "Đánh lại (tự động)" = cùng lệnh.
 #   * Đủ 40: "Hôm nay đã qua đủ 40 tầng!" (thưởng tầng mỗi ngày 1 lần, đường nào cũng được -> T7 đi 1 đường là đủ).
 #   * Người chơi thua ở tầng 40 mấy lần rồi đứng vài phút chỉnh đồ: bot không chờ, đánh lại ngay.
-#   * Lịch (hộp thoại + wiki): Địa Ngục T5+T7, Thiên Giới T3+T7, 08:00–23:00. Đường Địa Ngục chưa có capture: lệnh lấy
-#     từ nút trong hộp thoại nên vẫn chạy được nếu server đổi chữ ``heaven``; C:4d-03 thử ``0a 01`` rồi ``0a 02``.
+#   * Lịch (hộp thoại + wiki): Địa Ngục T5+T7, Thiên Giới T3+T7, 08:00–23:00.
+# Capture VPN 19/12/2026 19:04–19:31 (legend_vpn_20261219_174701.pcap, tslegend_export_20261219_193116.zip), Đường Địa
+# Ngục, đi 1 mình, qua đủ 40 tầng — server đã đổi cách vào:
+#   * C:4d-03 ``0a 01`` KHÔNG sang map nữa mà mở hộp thoại chọn đường "40 Ải Đặc Biệt: Đường Địa Ngục / Đường Thiên
+#     Giới · Hôm nay mở cả hai đường, chọn đường đi", nút ``/40พิเศษ hell`` / ``/40พิเศษ heaven`` (chỉ đường đang mở).
+#   * Chat lệnh đường -> S:07-00 sang map (Địa Ngục 60961, Thiên Giới 60962) + hộp thoại "Đường Địa Ngục 40 ải · Tầng
+#     tiếp: 1/40 · Hôm nay đã qua 0 tầng", nút Tự đánh ``/40พิเศษ hell ออโต้`` / … / Sang Đường Thiên Giới / Về thành.
+#   * Mỗi tầng thắng server báo "Thắng tầng N! …"; đủ 40: "Đã qua đủ 40 tầng Đường Địa Ngục!" + hộp thoại "Hôm nay đã qua
+#     đủ 40 tầng!" (không còn nút Tự đánh). Thưởng tầng mỗi ngày 1 lần, đường nào cũng được -> T7 đi 1 đường là đủ.
+#   * Vẫn giữ cách cũ (4d-03 sang map luôn) phòng server đổi lại.
 TT_ACTS = (b"\x0a\x01", b"\x0a\x02")
-TT_SCENE = 60962
+TT_SCENE = 60962                                 # Đường Thiên Giới
+TT_SCENES = {60961: "hell", 60962: "heaven"}     # map -> đường
 TT_NPC = 1
 TT_TOTAL = 40
 TT_KEY = "Đường Thiên Giới"
+TT_KEYS = ("Đường Thiên Giới", "Đường Địa Ngục")
+TT_TITLE = {"hell": "Đường Địa Ngục 40 ải", "heaven": "Đường Thiên Giới 40 ải"}
+
+
+def _title_line(text):
+    mb = menu_buttons(text)
+    return (mb[0].split("\n")[0] if mb else "").strip()
+
+
+def parse_tt_pick(text):
+    """Hộp thoại chọn đường "40 Ải Đặc Biệt: Đường Địa Ngục / Đường Thiên Giới" -> [(đường, lệnh)] hoặc None."""
+    mb = menu_buttons(text)
+    if not mb or "Ải Đặc Biệt" not in _title_line(text) and "chọn đường" not in mb[0]:
+        return None
+    out = []
+    for lab, cmd in mb[1]:
+        if not cmd.startswith("/40"):
+            continue
+        way = "hell" if "hell" in cmd or "Địa Ngục" in lab else "heaven" if "heaven" in cmd or "Thiên Giới" in lab else ""
+        out.append((way, cmd))
+    return out or None
+
+
+def _tt_way(text):
+    t = _title_line(text)
+    return "hell" if "Địa Ngục" in t else "heaven" if "Thiên Giới" in t else ""
 
 
 def parse_tt(text):
     """Hộp thoại Đường Thiên Giới -> {"next", "done", "lost", "all", "auto": [lệnh tự đánh], "out": lệnh về thành}."""
     mb = menu_buttons(text)
-    if not mb or TT_KEY not in mb[0]:
+    title = _title_line(text)
+    if not mb or "Ải Đặc Biệt" in title or not any(k in (title or mb[0]) for k in TT_KEYS):
         return None
     body, btns = mb
     m = re.search(r"Tầng tiếp:\s*(\d+)\s*/\s*(\d+)", body)
@@ -780,20 +816,79 @@ def parse_tt(text):
     out = next((cmd for lab, cmd in btns if cmd.endswith("ออก")), "")
     return {"next": int(m.group(1)) if m else None, "done": int(d.group(1)) if d else None,
             "lost": int(lo.group(1)) if lo else None, "all": "qua đủ" in body, "auto": [a for a in auto if a],
-            "out": out, "body": body}
+            "out": out, "body": body, "way": _tt_way(text)}
+
+
+def _tt_enter(ctx, path, way_cmd, is_menu, timeout=12.0):
+    """Vào 40 ải đặc biệt -> (hộp thoại tầng đã parse | None, lý do lỗi | "").
+
+    C:4d-03 ``0a 01``: server mới mở hộp thoại chọn đường -> chat lệnh đường (``path`` hoặc đường đầu tiên) -> sang map;
+    server cũ sang map luôn. Không được thì thử ``0a 02``."""
+    c, w = ctx.c, ctx.w
+    in_map = (lambda sc: sc in TT_SCENES)
+    why = ""
+    for body in TT_ACTS:
+        t0 = time.time()
+        w.act = None
+        c.send(0x4D, 0x03, body)
+        end = t0 + timeout
+        picks = None
+        while time.time() < end and c.alive and not ctx.stop():
+            if in_map(getattr(c, "scene", None)):     # server cũ: sang map luôn, tới nơi tự gửi hộp thoại
+                ctx.after_map()
+                s = w.wait_msg(t0, is_menu, 5.0)
+                return (parse_tt(s) if s else None), ""
+            s = w.find(t0, lambda k, x: parse_tt_pick(x) is not None)
+            if s is not None:
+                picks = parse_tt_pick(s)
+                break
+            if w.act not in (None, 0):
+                break
+            time.sleep(0.1)
+        if picks:
+            cmd = next((cmd for way, cmd in picks if path and way == path), None)
+            if cmd is None:
+                if path:
+                    ctx.log("ℹ️ Hôm nay chưa mở %s — đi %s" % (TT_TITLE.get(path, path), TT_TITLE.get(picks[0][0], picks[0][1])))
+                cmd = picks[0][1]
+            ctx.log("🧭 Chọn %s (%s)" % (TT_TITLE.get(next((wy for wy, cm in picks if cm == cmd), ""), cmd), cmd))
+            ctx.sleep(_human(0.8, 1.8))
+            way_cmd[0] = cmd
+            t1 = time.time()
+            ctx.say(cmd)
+            if not ctx.wait_scene(in_map, timeout):
+                r = w.reply(t1)
+                return None, "chọn đường nhưng chưa sang map 40 ải (đang ở map %s)%s" % (
+                    getattr(c, "scene", "?"), (" — server: " + r[:120]) if r else "")
+            ctx.after_map()
+            s = w.wait_msg(t1, is_menu, 5.0)
+            return (parse_tt(s) if s else None), ""
+        r = w.reply(t0)
+        if w.act not in (None, 0):
+            why = "server từ chối 40 ải đặc biệt (mã %d)%s" % (w.act, (" — " + r[:120]) if r else
+                                                           " — chưa tới giờ sự kiện / đang trong phó bản?")
+        else:
+            why = "chưa vào được 40 ải đặc biệt (đang ở map %s)%s" % (getattr(c, "scene", "?"),
+                                                                    (" — server: " + r[:120]) if r else "")
+        if ctx.stop() or not c.alive:
+            break
+    return None, why
 
 
 def run_thiengioi(client, max_losses=0, smart=True, log=print, should_stop=lambda: False, state=None,
                   sleep=time.sleep, path=""):
-    """Đường Thiên Giới 40 ải: vào map, chọn Tự đánh, server tự mở trận từng tầng; thua thì đánh lại ngay (tới giới hạn
-    thua, 0 = không giới hạn) cho tới khi hôm nay qua đủ 40 tầng. ``path`` = "heaven" / "hell" / "" (đường hộp thoại đưa)."""
+    """Đường Thiên Giới / Đường Địa Ngục 40 ải: vào map, chọn Tự đánh, server tự mở trận từng tầng; thua thì đánh lại ngay
+    (tới giới hạn thua, 0 = không giới hạn) cho tới khi hôm nay qua đủ 40 tầng. ``path`` = "hell" (Địa Ngục) / "heaven"
+    (Thiên Giới) / "" (đường đầu tiên server cho chọn — T5 Địa Ngục, T3 Thiên Giới, T7 Địa Ngục)."""
     st = state if state is not None else {}
-    title = "Đường Thiên Giới 40 ải"
+    path = (path or "").strip().lower()
+    title = TT_TITLE.get(path, "Đường Thiên Giới 40 ải")
     _base(st, "thiengioi", title, max_losses)
     _stages(st, TT_TOTAL, "Tầng %d")
     ctx = _Ctx(client, st, smart, log, should_stop, sleep)
     w = ctx.w
-    is_menu = (lambda k, s: s.startswith("\x01M") and TT_KEY in s)
+    is_menu = (lambda k, s: s.startswith("\x01M") and parse_tt(s) is not None)
+    way_cmd = [""]                                   # lệnh đường đã chọn ("/40พิเศษ hell"): mở lại hộp thoại khi cần
 
     def mark(upto):
         for i in range(1, min(upto, TT_TOTAL) + 1):
@@ -804,6 +899,10 @@ def run_thiengioi(client, max_losses=0, smart=True, log=print, should_stop=lambd
         client.send(0x20, 0x02, b"\x08")
         client.send(0x14, 0x01, struct.pack("<H", TT_NPC))
         s = w.wait_msg(t0, is_menu, 5.0)
+        if s is None and way_cmd[0]:                 # NPC map Địa Ngục chưa có capture: chat lại lệnh đường
+            t0 = time.time()
+            ctx.say(way_cmd[0])
+            s = w.wait_msg(t0, is_menu, 5.0)
         return parse_tt(s) if s else None
 
     def pick(cmds):
@@ -818,34 +917,33 @@ def run_thiengioi(client, max_losses=0, smart=True, log=print, should_stop=lambd
 
     try:
         m = None
-        if getattr(client, "scene", None) != TT_SCENE:
-            st["state"] = "Đang vào Đường Thiên Giới"
-            log("🚶 Vào Đường Thiên Giới 40 ải…")
-            why = ""
-            for body in TT_ACTS:
-                t0 = time.time()
-                why = ctx.activity(body, lambda s: s == TT_SCENE, "Đường Thiên Giới")
-                if not why:
-                    s = w.wait_msg(t0, is_menu, 5.0)        # tới nơi server tự gửi hộp thoại
-                    m = parse_tt(s) if s else None
-                    break
-                if should_stop() or not client.alive:
-                    break
+        if getattr(client, "scene", None) not in TT_SCENES:
+            st["state"] = "Đang vào " + title
+            log("🚶 Vào %s…" % ("40 ải đặc biệt" if not path else title))
+            m, why = _tt_enter(ctx, path, way_cmd, is_menu)
             if why:
                 return _finish(ctx, st, title, "dừng: " + why)
             sleep(_human(1.0, 2.0))
+        way = TT_SCENES.get(getattr(client, "scene", None)) or (m or {}).get("way") or path
+        if way in TT_TITLE and TT_TITLE[way] != title:
+            title = TT_TITLE[way]
+            st["title"] = title
+        if not way_cmd[0] and way:
+            way_cmd[0] = "/40พิเศษ " + way
         log("🌌 %s · %s · thua tối đa %s" % (title, "AUTO thông minh" if ctx.fighter.smart else "đánh thường",
                                               max_losses or "∞"))
+        if m is None and path and way and path != way:
+            log("ℹ️ Đang đứng ở %s nên đi đường này (thưởng tầng mỗi ngày 1 lần, đường nào cũng được)" % title)
         cur = 1
         while not should_stop():
             if _too_many(st):
                 return _finish(ctx, st, title, "dừng: đã thua %d lần (giới hạn %d)" % (st["losses"], st["max_losses"]))
             if m is None:
-                st["state"] = "Đang mở hộp thoại Đường Thiên Giới"
+                st["state"] = "Đang mở hộp thoại " + title
                 m = open_npc() or open_npc()
             if m is None:
                 why = w.reply(time.time() - 6)
-                return _finish(ctx, st, title, "dừng: không mở được hộp thoại Đường Thiên Giới%s" % (
+                return _finish(ctx, st, title, "dừng: không mở được hộp thoại %s%s" % (title,
                     (" — server: " + why[:120]) if why else " (sự kiện đóng / không ở map 40 ải?)"))
             if m["all"]:
                 mark(TT_TOTAL)
@@ -859,8 +957,8 @@ def run_thiengioi(client, max_losses=0, smart=True, log=print, should_stop=lambd
                 return _finish(ctx, st, title, "dừng: hộp thoại không có nút Tự đánh — " + m["body"].replace("\n", " · ")[:160])
             st["current"] = st["floor"] = cur
             st["state"] = "Đang tự đánh tầng %d/40" % cur
-            log("🌌 Tầng kế %d/40 · đã qua %s tầng hôm nay — %s" % (
-                cur, m["done"] if m["done"] is not None else cur - 1, "đánh lại ngay" if m["lost"] else "Tự đánh"))
+            log("🌌 %s · tầng kế %d/40 · đã qua %s tầng hôm nay — %s" % (
+                title, cur, m["done"] if m["done"] is not None else cur - 1, "đánh lại ngay" if m["lost"] else "Tự đánh"))
             sleep(_human(0.8, 2.0))                      # bấm nút như người (không đứng chỉnh đồ như lúc quay)
             t0 = time.time()
             n0 = ctx.fighter.battles

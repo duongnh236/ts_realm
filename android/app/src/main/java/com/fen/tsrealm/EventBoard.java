@@ -28,6 +28,23 @@ final class EventBoard {
 
     static final int GO = 0, OPEN = 1, WAIT = 2, DONE = 3, LATER = 4;
 
+    /** ⏩ Đi lần lượt: chế độ chạy được trong một chuỗi ở 🎪 Hoạt động (realm/boss_api.CHAIN_MODES) — Boss TG / Boss
+     *  đặc biệt (📋 Daily) và 2K (🗼 2K) chạy bộ khác nên không nằm trong chuỗi. */
+    static final Set<String> CHAIN_MODES = new HashSet<>(Arrays.asList(
+            "loidai", "tower", "vucsau", "tamgioi", "thiengioi", "dianguc", "thienduong", "bcdb"));
+
+    /** Một event trong danh sách ⏩ Đi lần lượt hôm nay: mỗi chế độ 1 dòng, khung giờ gộp (Thiên Giới Thiên + Địa). */
+    static final class Pick {
+        final String mode;
+        String name, start = "", end = "";
+        boolean allDay, open;
+
+        Pick(String mode, String name) { this.mode = mode; this.name = name; }
+
+        /** "đang mở" / "mở 19:00" / "cả ngày" — chữ nhỏ cạnh ô tick. */
+        String when() { return allDay ? "cả ngày" : open ? "đang mở · tới " + end : "mở " + start + "–" + end; }
+    }
+
     /** Một sự kiện trong lịch wiki: start/end "HH:MM", start "" = cả ngày; mask bit0 = T2 … bit6 = CN. */
     static final class Ev {
         final String name, note, mode, start, end;
@@ -141,4 +158,50 @@ final class EventBoard {
             r.status = "Đã hết";
         }
     }
+
+    /**
+     * ⏩ Đi lần lượt hôm nay: event hôm nay bot chạy được trong chuỗi, chưa hết giờ, mỗi chế độ một dòng. Thứ tự: event theo
+     * giờ (giờ mở sớm trước, cùng giờ thì đóng sớm trước), rồi event cả ngày — bot đi đúng thứ tự này.
+     */
+    static List<Pick> chainToday(List<Ev> all, int today, int min) {
+        Map<String, Pick> by = new LinkedHashMap<>();
+        for (Ev e : all) {
+            if (e.mode == null || !CHAIN_MODES.contains(e.mode) || !e.on(today)) continue;
+            boolean ad = e.allDay();
+            int a = hm(e.start), b = hm(e.end);
+            if (!ad && !open(e, min) && !(a > min)) continue;          // hết giờ hôm nay
+            Pick p = by.get(e.mode);
+            if (p == null) {
+                by.put(e.mode, p = new Pick(e.mode, e.name));
+                p.allDay = ad;
+                p.start = e.start;
+                p.end = e.end;
+            } else {
+                // 40 ải đặc biệt: T7 mở cả Đường Địa Ngục + Đường Thiên Giới, đi 1 đường là đủ thưởng -> 1 dòng
+                p.name = "thiengioi".equals(e.mode) && !strip(p.name).equals(strip(e.name))
+                        ? "Đường Địa Ngục / Thiên Giới 40 ải" : common(p.name, e.name);
+                if (ad) p.allDay = true;
+                else if (!p.allDay) {
+                    if (a < hm(p.start)) p.start = e.start;
+                    if (b > hm(p.end)) p.end = e.end;
+                }
+            }
+            if (ad || open(e, min)) p.open = true;
+        }
+        List<Pick> out = new ArrayList<>(by.values());
+        for (Pick p : out) if (p.allDay) { p.start = ""; p.end = ""; }
+        out.sort((x, y) -> x.allDay != y.allDay ? (x.allDay ? 1 : -1)
+                : x.allDay ? 0 : hm(x.start) != hm(y.start) ? Integer.compare(hm(x.start), hm(y.start))
+                : Integer.compare(hm(x.end), hm(y.end)));
+        return out;
+    }
+
+    /** "Đường Thiên Giới 40 ải (Thiên)" + "… (Địa)" -> "Đường Thiên Giới 40 ải". */
+    static String common(String a, String b) {
+        if (a.equals(b)) return a;
+        String x = strip(a), y = strip(b);
+        return x.equals(y) ? x : a;
+    }
+
+    static String strip(String a) { return a.replaceAll("\\s*\\([^)]*\\)\\s*$", ""); }
 }

@@ -71,8 +71,44 @@ public class EventBoardTest {
         eq("CN", EventBoard.dayLabel(6, 4), "tab CN");
         eq(false, EventBoard.canGo("tuyetvoi"), "chế độ lạ");
 
+
+        // ⏩ Đi lần lượt hôm nay: T7 có Địa Ngục + Thiên Đường + Thiên Giới (Thiên + Địa gộp 1 dòng), 40 NPC đã đóng
+        int T7 = 1 << 5;
+        List<EventBoard.Ev> sat = Arrays.asList(
+                new EventBoard.Ev("Tháp Thiên Đường", 0x22, "08:00", "23:00", "", "thienduong"),
+                new EventBoard.Ev("Tháp Địa Ngục", 0x28, "08:00", "23:00", "", "dianguc"),
+                new EventBoard.Ev("40 NPC", T7, "08:00", "12:00", "", "loidai"),
+                new EventBoard.Ev("Đường Thiên Giới 40 ải", 0x22, "08:00", "23:00", "", "thiengioi"),
+                new EventBoard.Ev("Đường Địa Ngục 40 ải", 0x28, "08:00", "23:00", "", "thiengioi"),
+                new EventBoard.Ev("Tam Giới tối", T7, "19:00", "21:00", "", "tamgioi"),
+                new EventBoard.Ev("Đại Chiến Nuốt Chửng", ALL, "19:00", "20:00", "", null),
+                new EventBoard.Ev("Boss TG", ALL, "", "", "", "world"),
+                new EventBoard.Ev("Nhị Kiều", T7, "08:00", "23:00", "", "2k"),
+                new EventBoard.Ev("Tháp Luân Hồi", ALL, "", "", "", "tower"),
+                new EventBoard.Ev("Đấu Trường Đỉnh Cao", T6, "08:00", "23:00", "", "dianguc"));
+        List<EventBoard.Pick> ch = EventBoard.chainToday(sat, 5, 14 * 60);
+        eq("[thienduong, dianguc, thiengioi, tamgioi, tower]", modes(ch),
+                "T7 14:00: theo giờ trước (cùng giờ giữ thứ tự lịch), cả ngày sau; 40 NPC hết giờ bỏ; Boss TG / 2K / chưa làm không vào chuỗi");
+        eq("Đường Địa Ngục / Thiên Giới 40 ải", ch.get(2).name, "T7 Địa Ngục + Thiên Giới gộp 1 dòng (đi 1 đường là đủ)");
+        eq("Đường Địa Ngục 40 ải", EventBoard.chainToday(sat, 3, 14 * 60).get(1).name, "T5 chỉ Đường Địa Ngục");
+        eq("A", EventBoard.common("A (Thiên)", "A (Địa)"), "bỏ ngoặc khi giống nhau");
+        eq("đang mở · tới 23:00", ch.get(0).when(), "đang mở");
+        eq("mở 19:00–21:00", ch.get(3).when(), "chưa tới giờ vẫn vào chuỗi (bot chờ)");
+        eq("cả ngày", ch.get(4).when(), "cả ngày");
+        eq("[tower]", modes(EventBoard.chainToday(sat, 5, 23 * 60 + 5)), "23:05 chỉ còn event cả ngày");
+        eq("[]", modes(EventBoard.chainToday(sat, 2, 9 * 60)).replace("tower", "").replace(", ", ""),
+                "T4 không có event theo giờ trong chuỗi");
+        eq("[loidai, thienduong, dianguc, thiengioi, tamgioi, tower]", modes(EventBoard.chainToday(sat, 5, 7 * 60)),
+                "07:00 chưa mở gì: 40 NPC đóng sớm nhất đi trước");
+
         if (fails > 0) { System.out.println(fails + " FAIL"); System.exit(1); }
         System.out.println("OK");
+    }
+
+    static String modes(List<EventBoard.Pick> ps) {
+        StringBuilder sb = new StringBuilder("[");
+        for (EventBoard.Pick p : ps) sb.append(sb.length() > 1 ? ", " : "").append(p.mode);
+        return sb.append("]").toString();
     }
 
     static String names(List<EventBoard.Row> rows) {
