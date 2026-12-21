@@ -20,6 +20,7 @@ import logging
 log = logging.getLogger("bot")
 
 TS_BOT_RANGE = (0x2710, 0x3FFF)        # khoảng ts_bot nhận (10000..16383)
+EXTRA_GAP = 21                         # số byte giữa danh sách skill thường và danh sách Quang / Ám (0x05)
 LIGHT_DARK_RANGE = (20000, 23999)      # 20xxx/21xxx (skill tướng), 22xxx Quang, 23xxx Ám
 
 
@@ -48,8 +49,30 @@ def parse_skill_list(payload: bytes, skill_info=None):
             lv_map[sid] = lv
         else:
             if ids:
+                _add_extra_list(payload, off + 2 + c * 3 + EXTRA_GAP, ids, lv_map, skill_info)
                 return ids, lv_map
     return None, None
+
+
+def _add_extra_list(payload, off, ids, lv_map, skill_info):
+    """TS Realm để skill Quang / Ám ở DANH SÁCH THỨ HAI: 21 byte sau danh sách đầu, cùng khuôn [số u16]
+    + [skill u16][cấp u8] (capture 03/12: 08 00 | f1 55 0a = 22001 cấp 10 ...). Không có thì số = 0."""
+    if off + 2 > len(payload):
+        return
+    c = int.from_bytes(payload[off:off + 2], "little")
+    if not (1 <= c <= 60) or off + 2 + c * 3 > len(payload):
+        return
+    extra = []
+    for k in range(c):
+        p = off + 2 + k * 3
+        sid, lv = int.from_bytes(payload[p:p + 2], "little"), payload[p + 2]
+        if not (valid_skill(sid, skill_info) and 1 <= lv <= 99):
+            return
+        extra.append((sid, lv))
+    for sid, lv in extra:
+        if sid not in lv_map:
+            ids.append(sid)
+            lv_map[sid] = lv
 
 
 def parse_skill_bar(payload: bytes, skill_info=None):
@@ -86,7 +109,21 @@ def patch_client(cls, cfg=None) -> None:
     def _info():
         return getattr(cfg, "SKILL_INFO", None) or {}
 
+    def _stats(self):
+        """Hệ số skill Trí / Công theo chỉ số nhân vật (0x05), để bot nhân vật thuần Trí không đánh skill Công."""
+        base, equip = getattr(self, "char_base", None) or {}, getattr(self, "char_equip", None) or {}
+        if not base:
+            return None
+        from . import skill_power
+        tri = getattr(self, "char_int", None)
+        tri = base.get(27, 0) + equip.get(27, 0) if tri is None else tri
+        return skill_power.stat_factors(0, tri, 0, base.get(28, 0), equip.get(28, 0))
+
     def _parse_skill_list_0x05(self, pkt: bytes):
+        try:
+            self.state.realm_stats = lambda: _stats(self)
+        except AttributeError:
+            pass
         ids, lv_map = parse_skill_list(pkt[7:], _info())
         if not ids:
             return

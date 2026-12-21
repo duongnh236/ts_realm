@@ -957,11 +957,13 @@ def _damage_skill(combat, s):
     return combat._is_attack(s) and (s not in getattr(combat, "CC_SKILLS", frozenset()) or skill_power.deals_damage(s))
 
 
-def best_attack_skill(combat, skills, sp, enemies=1, single=False, role=None, focus=False, last=False):
+def best_attack_skill(combat, skills, sp, enemies=1, single=False, role=None, focus=False, last=False,
+                      stats=None):
     """Skill gây dame còn đủ SP, dame cao nhất (``skill_score``: wiki + số đo của unit ``role``).
     ``enemies`` = 1: dame lên 1 mục tiêu; > 1: cộng dame lên các con còn sống, ``focus`` (còn con nguy hiểm)
     thì phần lan chỉ tính nửa. ``single``: chỉ skill 1 mục tiêu. Bằng nhau thì skill tốn SP hơn; ``last`` (địch
-    còn 1 con): gần bằng nhau cũng lấy skill tốn SP hơn (Dương 04/12). Không có -> đánh thường."""
+    còn 1 con): gần bằng nhau cũng lấy skill tốn SP hơn (Dương 04/12). ``stats`` = (hệ số skill Trí, hệ số skill
+    Công) của nhân vật (``skill_power.stat_factors``), không rõ thì None. Không có -> đánh thường."""
     normal = getattr(combat.config, "SKILL_NORMAL", 10000)
     cand = [s for s in (skills or ()) if s != normal and _damage_skill(combat, s)
             and combat._skill_cost(s) <= sp and (not single or skill_power.targets(s) <= 1)]
@@ -971,12 +973,24 @@ def best_attack_skill(combat, skills, sp, enemies=1, single=False, role=None, fo
     score = {}
     for s in cand:
         extra = max(1, min(skill_power.targets(s), int(enemies or 1))) - 1
-        score[s] = round(skill_score(s, role) * (1 + extra * (FOCUS_SPREAD if focus else 1.0)), 4)
+        kind = 1.0 if not stats else stats[0] if skill_power.is_magic(s) else stats[1]
+        score[s] = round(skill_score(s, role) * kind * (1 + extra * (FOCUS_SPREAD if focus else 1.0)), 4)
     if last and RULES.get("last_target_max_sp", True):
         top = max(score.values())
         cand = [s for s in cand if score[s] >= top * LAST_SP_BAND]
         return max(cand, key=lambda s: (combat._skill_cost(s), score[s], -order.index(s)))
     return max(cand, key=lambda s: (score[s], combat._skill_cost(s), -order.index(s)))
+
+
+def _char_stats(combat, state, unit):
+    """Hệ số Trí / Công của nhân vật (char_skills gắn ``state.realm_stats``); pet hoặc chưa rõ -> None."""
+    fn = getattr(state, "realm_stats", None)
+    if unit != combat.config.UNIT_CHAR or not callable(fn):
+        return None
+    try:
+        return fn()
+    except Exception:
+        return None
 
 
 def _danger_alive(state):
@@ -1027,7 +1041,7 @@ def auto_attack(combat, state, unit, skills, stat, options, boss=False):
         sp = attack_sp(combat, state, skills, sp)
     danger = _danger_alive(state)
     sk = best_attack_skill(combat, skills, sp, enemies, single=single, role=_role_of(state, _unit_pos(combat, state, unit)),
-                           focus=danger, last=alive < 2)
+                           focus=danger, last=alive < 2, stats=_char_stats(combat, state, unit))
     if enemies > 1 and not danger and skill_power.targets(sk) > 1 and hasattr(combat, "_train_target"):
         center = combat._train_target(es, offered)
         if center is not None:

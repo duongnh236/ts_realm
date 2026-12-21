@@ -12,6 +12,10 @@ try:
     from .skill_power_table import POWER
 except ImportError:  # pragma: no cover
     POWER = {}
+try:
+    from .skill_kind_table import MAGIC
+except ImportError:  # pragma: no cover
+    MAGIC = frozenset()
 
 
 # Skill gây dame mà wiki KHÔNG ghi "Hệ số sức mạnh" (hầu hết là skill Thần Khí / đặc kỹ): mã -> (SP, % cộng thêm).
@@ -64,6 +68,21 @@ def single_target_score(skill) -> float:
         # skill lan bị chia dame có hệ số chỉ khoảng nửa skill đơn cùng SP (vd 84 SP: 1,2 so với 2,5)
         power = _coef_by_sp(sp) * (1.0 if share >= 1.0 else 0.48)
     return power * share * (1.0 + bonus)
+
+
+def is_magic(skill) -> bool:
+    """Dame tính theo Trí (True) hay theo Công là chính (False)."""
+    return int(skill) in MAGIC
+
+
+def stat_factors(level, base_int, equip_int, base_atk, equip_atk):
+    """(hệ số cho skill Trí, hệ số cho skill Công) theo chỉ số nhân vật, loại mạnh hơn = 1. Công thức wiki:
+    phép = Trí x2,9 + cấp; vật lý = Công x0,85 + Công trang bị x1,8 + Trí x0,7."""
+    tri = max(0, base_int + equip_int)
+    magic = 2.9 * tri + max(0, level)
+    phys = 0.85 * max(0, base_atk) + 1.8 * max(0, equip_atk) + 0.7 * tri
+    top = max(magic, phys)
+    return (magic / top, phys / top) if top > 0 else (1.0, 1.0)
 
 
 def targets(skill) -> int:
