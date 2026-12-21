@@ -5540,7 +5540,7 @@ class AccountPanel extends LinearLayout {
             }
             tkBotsGuess = ids.size();
             start2k(ids);
-        }, "party_status");
+        }, "realm_party_status");
     }
 
     private void start2k(List<String> ids) {
@@ -6096,7 +6096,7 @@ class AccountPanel extends LinearLayout {
                     .setNeutralButton("Chỉ lập party", (d, w) -> formParty(ids, pick))
                     .setNegativeButton("Huỷ", null)
                     .show();
-        }, "party_status");
+        }, "realm_party_status");
     }
 
     private void formParty(List<String> ids, boolean[] pick) {

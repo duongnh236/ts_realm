@@ -1431,7 +1431,7 @@ class AndroidApiTest(unittest.TestCase):
         self.assertIn("Ngoài giờ", r["error"])
         self.assertIn("Ngoài giờ", j.loads(api.status("1"))["note"])           # hiện trên app
         api._SETTINGS["windows"] = {"npc40": None}
-        self.assertTrue(j.loads(api.party_status())["tabs"][0]["char"].startswith("NV_"))
+        self.assertTrue(j.loads(api.realm_party_status())["tabs"][0]["char"].startswith("NV_"))
         opts = {"max_losses": {"npc40": 3}, "_tabs": {"2": {"max_losses": {"npc40": 7}}}}
         r = j.loads(api.run_party("1", '["2"]', '["npc40","world_boss"]', j.dumps(opts)))
         self.assertTrue(r["ok"], r)

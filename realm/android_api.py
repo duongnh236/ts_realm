@@ -8,7 +8,7 @@ Java gọi các hàm cấp module, mọi giá trị trả về là chuỗi JSON 
     form_party(leader_tab, member_tabs_json) -> chỉ lập đội (mời các tab cùng map), chạy nền
     tower2k(leader_tab, member_tabs_json, opts_json) -> nút "Tập trung 2K" (mời tab + tên người ngoài, đủ thì leo)
     tower2k_go(tab)                   -> đang tập trung: chạy luôn với người đã vào đội
-    party_status()                    -> {"ok": true, "tabs": [{tab, user, char, map, busy, leader, members}]}
+    realm_party_status()              -> {"ok": true, "tabs": [{tab, user, char, map, busy, leader, members}]}
     stop(tab) / logout(tab)
     status(tab)                       -> {"state": ..., "char": ..., "map": ..., "task": ...}
     logs(tab, since)                  -> {"next": n, "lines": [...]}
@@ -594,8 +594,8 @@ def form_party(leader_tab, member_tabs_json):
     return _json({"ok": True})
 
 
-def party_status():
-    """Danh sách tab đang đăng nhập (để app chọn đội trưởng / thành viên) và đội hiện tại."""
+def realm_party_status():
+    """TS Realm (khác ``party_status`` của 👥 Tổ đội TS Legend import bên dưới, trùng tên là bị đè). Danh sách tab đang đăng nhập (để app chọn đội trưởng / thành viên) và đội hiện tại."""
     from . import party
     with _LOCK:
         items = list(_SESSIONS.items())
