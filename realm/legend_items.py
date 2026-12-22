@@ -1,16 +1,21 @@
 """TS Legend: túi đồ, đồ đang mặc (nhân vật + võ tướng), thay đồ, tủ đồ (bộ đồ lưu sẵn).
 
-Giao thức (Lua client data/lua/bundle.json "物品" + capture PCAPdroid 11/12/2026 12:05):
-  * S:023-005 túi: u8 ?, u16 n, n × {u8 ô, ThingData 35 byte [+ 21 byte dòng phụ với đồ Thần Thoại]}.
-    ThingData: +0 mã(2) +2 số lượng(4) +6 hư hại +7 hệ +8 giá trị hệ +16 thuộc tính đá +17 cấp đá +18 cấp
-    cường hoá +30 cấp tinh luyện +31..33 dòng phụ cũ. Khối 21 byte: u8 cờ + 4 × {u8 thuộc tính, u32 giá trị}.
-    Không có cờ báo khối 21 byte -> cắt sao cho bản ghi sau có ô tăng dần + mã đồ có thật.
-  * S:023-011 đồ nhân vật đang mặc: u8 n, n × ThingData 35 byte (vị trí = fitType của món).
-  * S:015-008 võ tướng mang theo: khối trang bị mỗi con (legend_smartai.parse_pets -> "equip_raw"),
-    ô có đồ = ThingData 35 + 21 byte dòng phụ.
-  * Mặc đồ: nhân vật C:023-011 ``u8 ô túi`` -> S:023-011 ``u8 ô túi`` (theo TS Realm, chưa có capture TS Legend); võ tướng C:023-017 ``u8 võ tướng 1..4, u8 ô túi`` -> server
-    S:023-023 ``u8 võ tướng, u8 ô túi``: món cũ cùng vị trí về đúng ô túi đó (client tự đổi, server không gửi túi).
-  * Cởi (không dùng): C:023-012 ``vị trí, ô túi trống``; võ tướng C:023-018 ``võ tướng, vị trí, ô túi trống``.
+Giao thức (Lua client Common/protocal.lua + capture 11/12, 13/12, 15/12/2026):
+  * ThingData 35 byte: +0 mã(2) +2 số lượng(4) +6 hư hại +7 hệ +8 giá trị hệ +16 thuộc tính đá +17 cấp đá +18 cấp
+    cường hoá +30 cấp tinh luyện +31..33 dòng phụ cũ. Riêng đồ Thần Trang (kind 90) có thêm 21 byte ngay sau:
+    u8 cấp + 4 x {u8 thuộc tính, u16 giá trị, u16 cộng thêm}. Gói không có cờ báo -> dựa vào kind của món
+    (đúng hết các gói túi trong capture; cách dò cũ làm rớt món: túi 148 chỉ đọc được 41).
+  * S:023-005 túi: u8 ?, u16 n, n x {u8 ô, món}.   S:023-008 đặt 1 ô: u8 ô, món, u8.   S:023-009 bớt: u8 ô, i32.
+    S:023-010 dời: u8 từ ô, i32 số lượng, u8 tới ô.
+    Có 2 túi: game bấm đổi túi = C:023-240 -> S:023-240 [túi 1 / 2, u8] + S:023-005 của túi đó. Chỉ thấy (và mặc
+    được từ) túi đang mở.
+  * S:023-011 đồ nhân vật đang mặc: u8 n, n x món (vị trí = fitType của món).
+  * S:015-008 võ tướng mang theo: khối trang bị mỗi con = 6 món liền nhau, ô trống = 35 byte 0.
+  * Mặc: nhân vật C:023-011 [ô túi] -> S:023-017 [ô túi]; võ tướng C:023-017 [tướng 1..4, ô túi] -> S:023-023 y vậy.
+    Món cũ cùng vị trí về đúng ô túi đó (client tự đổi chỗ, server không gửi lại túi).
+  * Cởi: nhân vật C:023-012 [vị trí, ô túi trống] -> S:023-016; võ tướng C:023-018 [tướng, vị trí, ô] -> S:023-022.
+  * Mất đồ đang mặc: S:023-012 / 019 [vị trí], S:023-021 / 051 [tướng, vị trí]. Thay thẳng: S:023-024 [tướng, món],
+    S:023-035 (đồ hỏng) [vị trí, món, tướng].
 """
 from __future__ import annotations
 
@@ -31,6 +36,7 @@ ATTR = {25: "HP", 26: "SP", 27: "Trí", 28: "Công", 29: "Thủ", 30: "Nhanh", 8
 QUALITY = {0: "Thường", 1: "Tốt", 2: "Hiếm", 3: "Sử thi", 4: "Thần thoại", 5: "Truyền thuyết"}
 THING = 35
 EXTRA = 21
+MYTH_KIND = 90         # Thần Trang
 
 _DATA = {}
 
@@ -113,46 +119,39 @@ def attr_name(a):
     return (n or ATTR.get(a) or "#%d" % a).rstrip(" :：")
 
 
+def _read(b, o):
+    """Đọc 1 món tại ``o`` -> (món, vị trí kế tiếp). Đồ Thần Trang (kind 90) có thêm 21 byte dòng phụ."""
+    if o + THING > len(b):
+        raise IndexError(o)
+    e = o + THING
+    n = EXTRA if stats(struct.unpack_from("<H", b, o)[0]).get("kind") == MYTH_KIND else 0
+    return thing(b[o:e], b[e:e + n]), e + n
+
+
 def parse_bag(b):
     """S:023-005 (thân gói) -> {ô: món}."""
+    out = {}
     if len(b) < 3:
-        return {}
-    n = struct.unpack_from("<H", b, 1)[0]
-    out, o, prev = {}, 3, -1
-
-    def ok(p, cur):
-        if p == len(b):
-            return True
-        if p + 3 > len(b):
-            return False
-        iid = struct.unpack_from("<H", b, p + 1)[0]
-        return b[p] > cur and iid != 0 and (L.item_name(iid) != hex(iid) or is_equip(iid))
-
-    for _ in range(n):
+        return out
+    o = 3
+    for _ in range(struct.unpack_from("<H", b, 1)[0]):
         if o + 1 + THING > len(b):
             break
         slot = b[o]
-        ext = next((e for e in (0, EXTRA) if ok(o + 1 + THING + e, slot)), None)
-        if ext is None:
-            ext = EXTRA if is_equip(struct.unpack_from("<H", b, o + 1)[0]) else 0
-        it = thing(b[o + 1:o + 1 + THING], b[o + 1 + THING:o + 1 + THING + ext])
+        it, o = _read(b, o + 1)
         it["slot"] = slot
         out[slot] = it
-        o += 1 + THING + ext
-        prev = slot
     return out
 
 
 def parse_char_equip(b):
     """S:023-011 -> {vị trí: món}."""
     out = {}
-    if not b:
-        return out
-    for i in range(b[0]):
-        o = 1 + i * THING
+    o = 1
+    for _ in range(b[0] if b else 0):
         if o + THING > len(b):
             break
-        it = thing(b[o:o + THING])
+        it, o = _read(b, o)
         fit = stats(it["id"]).get("fit")
         if it["id"] and fit:
             out[fit] = it
@@ -160,67 +159,104 @@ def parse_char_equip(b):
 
 
 def parse_pet_equip(blk):
-    """Khối trang bị 1 võ tướng (S:015-008) -> {vị trí: món}: tìm ThingData (mã đồ mặc được, số lượng 1)."""
+    """Khối trang bị 1 võ tướng (S:015-008) -> {vị trí: món}: 6 món liền nhau, ô trống = 35 byte 0."""
     out = {}
-    i = 0
-    while i + THING <= len(blk):
-        iid, qty = struct.unpack_from("<HI", blk, i)
-        fit = stats(iid).get("fit") if qty == 1 else None
-        if fit and fit not in out:
-            out[fit] = thing(blk[i:i + THING], blk[i + THING:i + THING + EXTRA])
-            i += THING
-            continue
-        i += 1
+    o = 0
+    while o + THING <= len(blk):
+        it, o = _read(blk, o)
+        fit = stats(it["id"]).get("fit")
+        if it["id"] and fit:
+            out[fit] = it
     return out
 
 
 # ---------------------------------------------------------------- theo dõi trên client
 def state(c):
-    return c.__dict__.setdefault("inv", {"bag": {}, "char": {}, "pets": {}, "lock": threading.Lock()})
+    return c.__dict__.setdefault("inv", {"bag": {}, "bag_no": 1, "char": {}, "pets": {}, "lock": threading.Lock()})
+
+
+def _worn(st, unit):
+    """Đồ đang mặc của ``unit`` (0 = nhân vật, 1..4 = võ tướng), sửa trực tiếp được."""
+    return st["char"] if not unit else st["pets"].setdefault(unit, {})
+
+
+def _put(st, slot, it):
+    """Đặt món vào ô túi (None = ô trống)."""
+    if it and it.get("id"):
+        st["bag"][slot] = dict(it, slot=slot)
+    else:
+        st["bag"].pop(slot, None)
+
+
+def _wear(st, unit, it):
+    """Đặt món lên người -> món cũ cùng vị trí."""
+    fit = stats(it["id"]).get("fit")
+    if not fit:
+        return None
+    worn = _worn(st, unit)
+    old = worn.get(fit)
+    worn[fit] = {k: v for k, v in it.items() if k != "slot"}
+    return old
 
 
 def track(c, pkt):
-    """Gọi trong luồng đọc của LegendClient cho S:017-xx và S:015-008."""
+    """Gọi trong luồng đọc của LegendClient cho S:023-xx và S:015-008."""
     op, sub = pkt[6], pkt[7]
     b = bytes(pkt[9:])
     st = state(c)
     with st["lock"]:
-        if op == 0x17 and sub == 0x05:
-            st["bag"] = parse_bag(b)
-        elif op == 0x17 and sub == 0x0B and len(b) > 2:                 # danh sách đồ nhân vật đang mặc
-            st["char"] = parse_char_equip(b)
-        elif op == 0x17 and sub == 0x08 and len(b) >= 1 + THING:      # đặt 1 ô túi
-            ext = b[1 + THING:1 + THING + EXTRA]
-            it = thing(b[1:1 + THING], ext)
-            it["slot"] = b[0]
-            if it["id"]:
-                st["bag"][b[0]] = it
-            else:
-                st["bag"].pop(b[0], None)
-        elif op == 0x17 and sub == 0x09 and len(b) >= 5:               # bớt số lượng
-            it = st["bag"].get(b[0])
-            if it:
-                it["qty"] -= struct.unpack_from("<i", b, 1)[0]
-                if it["qty"] <= 0:
-                    st["bag"].pop(b[0], None)
-        elif (op == 0x17 and sub == 0x17 and len(b) >= 2) or (op == 0x17 and sub == 0x0B and 1 <= len(b) <= 2):
-            # mặc đồ xong (S:023-023 võ tướng [tướng, ô túi] / S:023-011 nhân vật [ô túi]): món cũ về đúng ô túi đó
-            pet, slot = (b[0], b[1]) if sub == 0x17 else (0, b[0])
-            new = st["bag"].get(slot)
-            if new is None:
-                return
-            fit = stats(new["id"]).get("fit")
-            worn = st["char"] if not pet else st["pets"].setdefault(pet, {})
-            old = worn.get(fit)
-            worn[fit] = {k: v for k, v in new.items() if k != "slot"}
-            if old and old.get("id"):
-                old = dict(old, slot=slot)
-                st["bag"][slot] = old
-            else:
-                st["bag"].pop(slot, None)
-        elif op == 0x0F and sub == 0x08:
+        if op == 0x0F and sub == 0x08:
             from .legend_smartai import parse_pets
             st["pets"] = {p["slot"]: parse_pet_equip(p.get("equip_raw") or b"") for p in parse_pets(b)}
+        elif op == 0x17:
+            _track_item(st, sub, b)
+
+
+def _track_item(st, sub, b):
+    bag = st["bag"]
+    if sub == 5:                                             # cả túi
+        st["bag"] = parse_bag(b)
+    elif sub == 8 and len(b) >= 1 + THING:                   # đặt 1 ô túi
+        _put(st, b[0], _read(b, 1)[0])
+    elif sub == 9 and len(b) >= 5:                           # bớt số lượng
+        it = bag.get(b[0])
+        if it:
+            it["qty"] -= struct.unpack_from("<i", b, 1)[0]
+            if it["qty"] <= 0:
+                bag.pop(b[0], None)
+    elif sub == 10 and len(b) >= 6:                          # dời ô / tách món
+        src, qty, dst = struct.unpack_from("<BiB", b)
+        it = bag.get(src)
+        if it and src != dst:
+            to = bag.get(dst)
+            _put(st, dst, dict(it, qty=qty + (to["qty"] if to else 0)))
+            it["qty"] -= qty
+            if it["qty"] <= 0:
+                bag.pop(src, None)
+    elif sub == 11 and b:                                    # danh sách đồ nhân vật đang mặc
+        st["char"] = parse_char_equip(b)
+    elif (sub == 17 and b) or (sub == 23 and len(b) >= 2):   # mặc xong: món cũ về đúng ô túi đó
+        unit, slot = (0, b[0]) if sub == 17 else (b[0], b[1])
+        new = bag.get(slot)
+        if new and stats(new["id"]).get("fit"):
+            _put(st, slot, _wear(st, unit, new))
+    elif (sub == 16 and len(b) >= 2) or (sub == 22 and len(b) >= 3):      # cởi về ô túi
+        unit, fit, slot = (0, b[0], b[1]) if sub == 16 else (b[0], b[1], b[2])
+        old = _worn(st, unit).pop(fit, None)
+        if old:
+            _put(st, slot, old)
+    elif sub in (12, 19) and b:                              # mất món nhân vật đang mặc
+        st["char"].pop(b[0], None)
+    elif sub in (21, 51) and len(b) >= 2:                    # mất món võ tướng đang mặc
+        _worn(st, b[0]).pop(b[1], None)
+    elif sub == 240 and b:                                   # đang mở túi 1 / 2 (S:023-005 của túi đó theo sau)
+        st["bag_no"] = b[0]
+    elif sub == 24 and len(b) >= 1 + THING:                  # võ tướng mặc thẳng 1 món
+        _wear(st, b[0], _read(b, 1)[0])
+    elif sub == 35 and len(b) >= 2 + THING:                  # đồ đang mặc bị hỏng -> món khác
+        it, o = _read(b, 1)
+        if o < len(b):
+            _wear(st, b[o], it)
 
 
 # ---------------------------------------------------------------- cho app
@@ -281,38 +317,65 @@ def equip(c, unit, bag_slot):
         c.send(0x17, 0x0B, bytes([bag_slot & 0xFF]))
 
 
+WAIT_EQUIP = 3.0       # giây đợi server báo đã mặc
+
+
+def equip_wait(c, unit, bag_slot, timeout=WAIT_EQUIP):
+    """Mặc rồi đợi server xác nhận (S:023-017 / 023-023 -> track đổi đồ đang mặc). -> True nếu món đã lên người."""
+    import time
+    st = state(c)
+    with st["lock"]:
+        it = st["bag"].get(bag_slot)
+        fit = stats(it["id"]).get("fit") if it else None
+    if not fit:
+        return False
+    equip(c, unit, bag_slot)
+    end = time.time() + timeout
+    while True:
+        with st["lock"]:
+            # món mặc được thì rời ô túi (ô trống hoặc thành món cũ): so cả ô, phòng khi 2 món giống hệt nhau
+            worn = _worn(st, unit).get(fit)
+            if worn and sig(worn) == sig(it) and st["bag"].get(bag_slot) is not it:
+                return True
+        if time.time() >= end:
+            return False
+        time.sleep(0.05)
+
+
 def apply_set(c, unit, items, log=print, sleep=None):
-    """Thay bộ đồ: ``items`` [{"fit", "id", "sig"}]. Món đang mặc trùng thì bỏ qua; tìm trong túi đúng món (ưu tiên
-    cùng dòng phụ) rồi mặc, mỗi món cách nhau như người bấm. -> (số món đã thay, [món không tìm thấy])."""
+    """Thay bộ đồ: ``items`` [{"fit", "id", "sig"}]. Tìm trong túi đúng món (cùng dòng phụ + cường hoá), không có thì
+    món cùng mã; mỗi món đợi server xác nhận rồi mới sang món sau, cách nhau như người bấm.
+    -> (số món đã thay, [món không thấy trong túi], [món server không cho mặc])."""
     import random
     import time
     sleep = sleep or time.sleep
     st = state(c)
-    done, miss = 0, []
+    done, miss, refused = 0, [], []
     for want in items:
+        iid, fit = int(want["id"]), int(want["fit"])
         with st["lock"]:
-            worn = (st["char"] if not unit else st["pets"].get(unit, {})).get(int(want["fit"]))
-            if worn and (sig(worn) == want.get("sig") or (worn["id"] == want["id"] and not want.get("sig"))):
+            worn = _worn(st, unit).get(fit)
+            if worn and sig(worn) == want.get("sig"):
                 continue
-            cands = [x for x in st["bag"].values() if x["id"] == int(want["id"])]
-            exact = [x for x in cands if sig(x) == want.get("sig")]
-            pick = (exact or cands or [None])[0]
+            cands = [x for x in st["bag"].values() if x["id"] == iid]
+            pick = next((x for x in cands if sig(x) == want.get("sig")), None)
+            if pick is None:
+                if worn and worn["id"] == iid:       # chính món đó, đã cường hoá / đổi dòng phụ sau khi lưu bộ
+                    continue
+                pick = max(cands, key=lambda x: (x.get("myth", 0), x.get("enh", 0)), default=None)
+        name = L.item_name(iid)
         if pick is None:
-            miss.append(L.item_name(int(want["id"])))
+            miss.append(name)
             continue
-        equip(c, unit, pick["slot"])
-        log("👕 %s %s ← %s" % ("Nhân vật" if not unit else "Võ tướng %d" % unit,
-                               FIT.get(int(want["fit"]), ""), L.item_name(pick["id"])))
-        done += 1
-        t0 = time.time()
-        while time.time() - t0 < 2.0:                    # đợi server báo đã mặc (túi đổi chỗ)
-            with st["lock"]:
-                cur = st["bag"].get(pick["slot"])
-            if cur is None or sig(cur) != sig(pick):
-                break
-            sleep(0.05)
+        who = "Nhân vật" if not unit else "Võ tướng %d" % unit
+        if equip_wait(c, unit, pick["slot"]):
+            done += 1
+            log("👕 %s %s ← %s" % (who, FIT.get(fit, ""), name))
+        else:
+            refused.append(name)
+            log("⚠️ %s %s: game không nhận %s" % (who, FIT.get(fit, ""), name))
         sleep(random.uniform(0.45, 0.9))
-    return done, miss
+    return done, miss, refused
 
 
 # ---------------------------------------------------------------- hình đồ (từ offline_core.pak trên máy)
