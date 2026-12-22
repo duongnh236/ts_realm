@@ -331,6 +331,20 @@ def set_lineup(c, want, log=print, stop=None, gap=0.6):
         return _set_lineup(c, want, log, stop, gap)
 
 
+def fill_lineup(c, log=print, stop=None):
+    """Cho hết võ tướng đang mang ra trận (tối đa 4, giữ thứ tự đang có). C:019-001 là nút bật / tắt nên chưa nhận
+    đội hình từ server (S:019-008) thì không đụng vào. -> đã ra đủ chưa."""
+    r = getattr(c, "roster", None) or {}
+    if not r.get("lineup_at") or not r.get("pets"):
+        log("⚠️ chưa có đội hình từ server — vào với đội hình hiện tại")
+        return False
+    cur = [n for n in r.get("lineup") or []]
+    want = (cur + [n for _s, n in sorted((s, n) for n, s in _carried(r).items()) if n not in cur])[:MAX_CARRY]
+    ok, msg = set_lineup(c, want, log=log, stop=stop)
+    log(("✅ " if ok else "⚠️ ") + msg)
+    return ok
+
+
 def _set_lineup(c, want, log, stop, gap):
     r = c.roster
     want = list(dict.fromkeys(want))[:MAX_CARRY]
