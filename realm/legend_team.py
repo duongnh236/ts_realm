@@ -30,7 +30,7 @@ import time
 
 CELL = 20
 # PB chỉ có 1 NPC ngay chỗ vào, nói chuyện chọn "đánh" rồi server tự nối các trận: không cần bản đồ / bước nhiệm vụ.
-# PB 60 "Bình Định Khăn Vàng" (Bang Hội), capture VPN 21/12 18:36: C:2f-02 ``3c 00 00`` -> C:2f-0c -> S:07-00 map 62018
+# PB 60 "Bình Định Khăn Vàng", capture VPN 21/12 18:36: C:2f-02 ``3c 00 00`` -> C:2f-0c -> S:07-00 map 62018
 # (590,340), S:18-01 13179 + 13181 (cờ ngày +1 ngay lúc vào) -> bước 2 bước, C:20-02 08 + C:14-01 NPC 1 -> S:14-01 kiểu 6
 # (hỏi lựa chọn) -> C:14-09 ``1e`` (30 = dòng đầu) + C:14-06 -> 4 trận liền (10 quái mỗi trận, S:14-01 kiểu 3 tự tới)
 # -> S:14-08, S:2f-0c thưởng -> C:0d-04.

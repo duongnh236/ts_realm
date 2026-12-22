@@ -65,14 +65,15 @@ TEAM = {
     17: {"name": "Tấn Công Giang Đông", "lv": (140, 450), "team": True},
     38: {"name": "Kế Trảm Xa Trụ", "lv": (170, 450), "team": True},
 }
-# Phó bản Bang Hội (capture VPN 21/12 18:36, vào 1 mình): mã 60, ngoài bản data-vi cũ. Tối đa 3 lượt / ngày, chỉ đánh
-# (chưa thấy quét / mua lượt trong capture nên không thử).
-GUILD = {
-    60: {"name": "Bình Định Khăn Vàng", "lv": (1, 450), "team": True, "guild": True, "runs": 3},
+# Bình Định Khăn Vàng (capture VPN 21/12, vào 1 mình; 4 trận gặp Trương Giác / Trương Bảo / Trương Lương): mã 60, ngoài
+# bản data-vi cũ. KHÔNG phải phó bản Bang Hội ("Boss tổ đội quân đoàn", 3 lượt / ngày, chưa có capture). Chưa rõ số lượt mỗi
+# ngày: đi tới khi server báo hết lượt (mã 4), chặn trên 3. Chỉ đánh (chưa thấy quét / mua lượt trong capture nên không thử).
+KHANVANG = {
+    60: {"name": "Bình Định Khăn Vàng", "lv": (1, 450), "team": True, "khanvang": True, "runs": 3},
 }
 SOLO = dict(DUNGEONS)
 DUNGEONS.update(TEAM)
-DUNGEONS.update(GUILD)
+DUNGEONS.update(KHANVANG)
 
 RESULT = {0: "thành công", 1: "không có phó bản này", 2: "không đúng cấp", 3: "đang ở trong phòng phó bản",
           4: "hết lượt", 5: "không vào được (đang ở trong tổ đội thì rời tổ đội trước)", 6: "phòng đầy", 7: "phòng không tồn tại", 8: "đang đánh",
@@ -104,7 +105,7 @@ def fits_level(client, did):
 
 
 def daily_max(did):
-    """Số lượt miễn phí mỗi ngày (PB Bang Hội 3, còn lại 1)."""
+    """Số lượt tối đa bot đi mỗi ngày (Bình Định Khăn Vàng: chặn trên 3, còn lại 1)."""
     return DUNGEONS.get(did, {}).get("runs", 1)
 
 
@@ -141,15 +142,15 @@ def dname(did):
     d = DUNGEONS.get(did)
     if not d:
         return "PB %d" % did
-    if d.get("guild"):
-        return "[Bang Hội] %s (PB %d)" % (d["name"], did)
+    if d.get("khanvang"):
+        return "%s (PB %d)" % (d["name"], did)
     return "%s%s (PB %d, lv %d-%d)" % ("[Đội] " if d.get("team") else "", d["name"], did, d["lv"][0], d["lv"][1])
 
 
 def ids_for(kind="all"):
-    """Danh sách id theo loại: "solo", "team", "guild" (Bang Hội) hoặc "all" (đơn trước, đội sau, không gồm Bang Hội)."""
-    if kind == "guild":
-        return sorted(GUILD)
+    """Danh sách id theo loại: "solo", "team", "khanvang" (Bình Định Khăn Vàng) hoặc "all" (đơn trước, đội sau, không gồm Khăn Vàng)."""
+    if kind == "khanvang":
+        return sorted(KHANVANG)
     solo, team = sorted(SOLO), list(TEAM)
     return solo if kind == "solo" else team if kind == "team" else solo + team
 
@@ -435,13 +436,13 @@ def run(client, ids=None, mode="sweep", buy=True, max_gold=None, max_buys=None, 
             if free_used and not buy:
                 log("  ✓ %s: đã đi hôm nay -> bỏ qua" % dname(did))
                 continue
-            guild = bool(DUNGEONS.get(did, {}).get("guild"))
+            kv = bool(DUNGEONS.get(did, {}).get("khanvang"))
             tries = 0
-            if guild and not (runs_done(client, did) or 0) >= daily_max(did) and not _in_team_pb(d, did):
+            if kv and not (runs_done(client, did) or 0) >= daily_max(did) and not _in_team_pb(d, did):
                 from .legend_rules import fill_lineup
                 fill_lineup(client, log=lambda m: log("  " + m), stop=should_stop)
             while not should_stop():
-                if guild:
+                if kv:
                     n, cap = runs_done(client, did), daily_max(did)
                     if tries >= cap or (n is not None and n >= cap and not _in_team_pb(d, did)):
                         row["note"] = row["note"] or "đủ %d lượt hôm nay" % cap
@@ -453,7 +454,7 @@ def run(client, ids=None, mode="sweep", buy=True, max_gold=None, max_buys=None, 
                     free_used = False
                     code, res = 4, {}
                 else:
-                    code, res = _one_run(d, did, "fight" if guild else mode if fight_ok else "sweep", log, should_stop)
+                    code, res = _one_run(d, did, "fight" if kv else mode if fight_ok else "sweep", log, should_stop)
                 if code == 0:
                     row["swept" if res.get("swept") else "fought"] += 1
                     st["runs"] += 1
@@ -463,7 +464,7 @@ def run(client, ids=None, mode="sweep", buy=True, max_gold=None, max_buys=None, 
                                                       _fmt(res.get("rewards"))))
                     sleep(0.8)
                     continue
-                if code == "lost":                 # PB Bang Hội: thua thì đi lượt kế (vẫn trong giới hạn lượt ngày)
+                if code == "lost":                 # Khăn Vàng: thua thì đi lượt kế (vẫn trong giới hạn lượt ngày)
                     row["lost"] = row.get("lost", 0) + 1
                     row["note"] = "thua %d lượt" % row["lost"]
                     log("  💀 %s: %s" % (dname(did), res.get("error")))
@@ -486,7 +487,7 @@ def run(client, ids=None, mode="sweep", buy=True, max_gold=None, max_buys=None, 
                     log("  ❌ %s: %s -> sang PB khác" % (dname(did), row["note"]))
                     break
                 # hết lượt -> mua thêm
-                if not buy or guild:
+                if not buy or kv:
                     row["note"] = "hết lượt (không mua thêm)"
                     log("  ⏹ %s: hết lượt miễn phí" % dname(did))
                     break
@@ -556,7 +557,7 @@ def _one_run(d, did, mode, log, should_stop):
             tr.detach()
         if r.get("stopped"):
             return "stopped", r
-        if DUNGEONS[did].get("guild") and (r.get("lost") or r.get("fights") and r.get("code") != 0):
+        if DUNGEONS[did].get("khanvang") and (r.get("lost") or r.get("fights") and r.get("code") != 0):
             return "lost", r
         if r.get("code") is None and r.get("error"):
             return "nofight", r

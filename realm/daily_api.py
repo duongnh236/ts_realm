@@ -30,7 +30,7 @@ _LOCK = threading.Lock()
 STEPS = [
     ("pb_solo", "🏰 Phó bản đơn"),
     ("pb_team", "🏰 Phó bản đội"),
-    ("pb_guild", "🏯 Phó bản Bang Hội"),
+    ("pb_kv", "🏯 Bình Định Khăn Vàng"),
     ("legend", "🏯 Ải truyền thuyết"),
     ("boss", "👹 Boss"),
     ("world", "🌍 Boss thế giới"),
@@ -38,7 +38,7 @@ STEPS = [
     ("escort", "🐎 Vận tiêu (phái khiển)"),
 ]
 TITLES = dict(STEPS)
-PB_KIND = {"pb_solo": "solo", "pb_team": "team", "pb_guild": "guild"}      # khoá việc -> loại PB (legend_pb.ids_for)
+PB_KIND = {"pb_solo": "solo", "pb_team": "team", "pb_kv": "khanvang"}      # khoá việc -> loại PB (legend_pb.ids_for)
 
 # ô 1..9 của bảng nhiệm vụ hằng ngày: (mã nhiệm vụ, tên, số lần cần)
 MISSIONS = [
@@ -123,7 +123,7 @@ def _pb_items(st):
     out = []
     for did, row in sorted((st.get("dungeons") or {}).items()):
         n = row.get("swept", 0) + row.get("fought", 0)
-        if row.get("lost"):                         # PB Bang Hội: thắng / thua từng lượt
+        if row.get("lost"):                         # Bình Định Khăn Vàng: thắng / thua từng lượt
             out.append({"name": row.get("name") or str(did), "done": n > 0,
                         "state": "thắng %d lượt, thua %d lượt" % (n, row["lost"])})
             continue
@@ -206,7 +206,7 @@ def _do_step(r, key, user, pw, o):
         # mặc định cố định (tab 🏰 Phó bản đã gộp vào Daily): quét trước, chưa quét được thì đánh; hết lượt thì mua
         # tới khi server báo đã mua tối đa; thiếu vàng thì legend_pb dừng cả lượt chạy.
         opts = {"kind": PB_KIND[key], "mode": o.get("pb_mode", "sweep"),
-                "buy": key != "pb_guild" and bool(o.get("pb_buy", True)), "smart": smart,
+                "buy": key != "pb_kv" and bool(o.get("pb_buy", True)), "smart": smart,
                 "max_gold": o.get("max_gold", ""), "max_buys": o.get("max_buys", "")}
         res = json.loads(pb_api.pb_start(r.tab, user, pw, json.dumps(opts)))
         sub, is_boss = pb_api, False
@@ -491,13 +491,13 @@ def _server_view(r, c):
         if not used:
             continue
         step["items"] = [{"name": P.dname(i), "done": u, "state": ("✓ đã đi hôm nay" if u else "chưa đi")
-                          + ((" (%d/%d lượt)" % (min(P.runs_done(c, i) or 0, P.daily_max(i)), P.daily_max(i)))
+                          + ((" (%d lượt)" % (P.runs_done(c, i) or 0))
                              if P.daily_max(i) > 1 else "")} for i, u in used.items()]
         n = sum(1 for u in used.values() if u)
         step["state"] = "đã đi hết hôm nay" if n == len(used) else "chưa chạy"
         lv = getattr(c, "level", None)
-        if key == "pb_guild":
-            step["note"] = "Tối đa 3 lượt mỗi ngày — bấm ▶ thì bot đi nốt số lượt còn lại, không mua thêm"
+        if key == "pb_kv":
+            step["note"] = "Bấm ▶ thì bot đi tới khi server báo hết lượt (nhiều nhất 3 lượt mỗi ngày), không mua thêm"
             continue
         step["note"] = "Theo server lúc đăng nhập%s: đã đi %d/%d PB — bấm ▶ thì bot chỉ đi PB chưa đi, PB đã đi thì " \
                        "chỉ mua thêm lượt" % ((" (nhân vật cấp %d)" % lv) if lv else "", n, len(used))

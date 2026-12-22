@@ -87,9 +87,9 @@ def pb_start(tab, user, pw, opts_json="{}"):
                 c = sess.connect(tab, user, pw, log=r.add)
             r.client = c
             r.add("Bắt đầu phó bản %s: %s, %s, vàng tối đa %s%s" % (
-                {"solo": "đơn", "team": "đội", "guild": "Bang Hội"}.get(kind, "đơn + đội"),
-                "quét (chưa quét được thì đánh)" if mode == "sweep" and kind != "guild" else "luôn vào đánh",
-                "tối đa 3 lượt / ngày" if kind == "guild" else "mua thêm lượt tới khi hết lượt mua" if buy else "không mua thêm lượt",
+                {"solo": "đơn", "team": "đội", "khanvang": "Bình Định Khăn Vàng"}.get(kind, "đơn + đội"),
+                "quét (chưa quét được thì đánh)" if mode == "sweep" and kind != "khanvang" else "luôn vào đánh",
+                "đi tới khi hết lượt, nhiều nhất 3 lượt / ngày" if kind == "khanvang" else "mua thêm lượt tới khi hết lượt mua" if buy else "không mua thêm lượt",
                 max_gold or "∞", (", mua tối đa %d lượt/PB" % max_buys) if max_buys else "")
                   + (" · AUTO thông minh" if smart else " · đánh thường"))
             from .vpn_tap import guard
