@@ -29,6 +29,15 @@ import struct
 import time
 
 CELL = 20
+# PB chỉ có 1 NPC ngay chỗ vào, nói chuyện chọn "đánh" rồi server tự nối các trận: không cần bản đồ / bước nhiệm vụ.
+# PB 60 "Bình Định Khăn Vàng" (Bang Hội), capture VPN 21/12 18:36: C:2f-02 ``3c 00 00`` -> C:2f-0c -> S:07-00 map 62018
+# (590,340), S:18-01 13179 + 13181 (cờ ngày +1 ngay lúc vào) -> bước 2 bước, C:20-02 08 + C:14-01 NPC 1 -> S:14-01 kiểu 6
+# (hỏi lựa chọn) -> C:14-09 ``1e`` (30 = dòng đầu) + C:14-06 -> 4 trận liền (10 quái mỗi trận, S:14-01 kiểu 3 tự tới)
+# -> S:14-08, S:2f-0c thưởng -> C:0d-04.
+SIMPLE = {
+    60: {"name": "Bình Định Khăn Vàng", "mission": 13179, "scene": 62018, "walk": [(590, 336), (590, 317)],
+         "npc": 1, "choice": 30, "fights": 4},
+}
 TALK_RANGE = (40, 25, 15)          # bán kính đứng nói NPC, thu nhỏ dần nếu server chê xa
 _DATA = None
 
@@ -43,7 +52,12 @@ def data():
 
 
 def known(did):
-    return str(did) in data()["dungeons"]
+    return did in SIMPLE or str(did) in data()["dungeons"]
+
+
+def scene_of(did):
+    """Map của PB đội ``did``, None khi chưa biết."""
+    return (SIMPLE.get(did) or data()["dungeons"].get(str(did)) or {}).get("scene")
 
 
 def blk(p):
@@ -202,6 +216,8 @@ class TeamRun:
             self.c._lg_missions = {}
         self.missions, self.npcpos = self.c._lg_missions, {}
         self.busy, self.ends, self.evts, self.warps = False, 0, 0, 0
+        self.choice = None                      # mã lựa chọn C:14-09 khi server hỏi (sự kiện kiểu 6)
+        self.fights = 0                         # số trận sự kiện đã vào (S:14-01 kiểu 3)
         self.last_pkt = time.time()
         self.moves = []                         # (x, y) đã gửi, cho test / nhật ký
         self.triggers = []                      # (op, sub, body) đã gửi
@@ -241,6 +257,10 @@ class TeamRun:
             self.busy = True
             self.evts += 1
             self.last_pkt = time.time()
+            if len(b) > 4 and b[4] == 3:
+                self.fights += 1
+            if len(b) > 4 and b[4] == 6 and self.choice is not None:
+                self.c.send(0x14, 0x09, bytes([self.choice]))
             from .legend_walk import bot_next
             if bot_next(self.c, b, self.log):                       # kiểu 3 = vào trận, không bấm tiếp; VPN: game tự bấm phần còn lại
                 self.c.send(0x14, 0x06)
@@ -372,9 +392,10 @@ class TeamRun:
     def run(self, did, should_stop=lambda: False, timeout=1800):
         """Tạo phòng 1 mình -> bắt đầu -> làm theo bước nhiệm vụ tới khi server báo hết PB -> rời.
         -> {"code", "rewards", "error", "turns"}"""
-        info = data()["dungeons"].get(str(did))
+        info = SIMPLE.get(did) or data()["dungeons"].get(str(did))
         if info is None:
             return {"code": None, "error": "chưa có dữ liệu kịch bản PB %s" % did}
+        steps = self._simple if did in SIMPLE else self._steps
         mf = info["mission"]
         d = self.d
         d.ev.clear()
@@ -383,7 +404,7 @@ class TeamRun:
             # đang đứng trong PB này (lần trước bấm Dừng): không tạo phòng mới, chạy tiếp từ bước hiện tại
             self.log("  ▶️ đang ở trong %s -> chạy tiếp từ bước %s" % (info.get("name", did),
                                                                    self.missions.get(mf) or "?"))
-            return self._steps(did, info, mf, should_stop, timeout)
+            return steps(did, info, mf, should_stop, timeout)
         self.missions.pop(mf, None)
         self._send_trigger(0x2F, 0x02, struct.pack("<HB", did, 0))
         r = d._take("2f02", 8)
@@ -398,7 +419,67 @@ class TeamRun:
         if not self._wait(lambda: self.warps > w0 and self.scene_id == info["scene"], 25):
             d._leave()
             return {"code": None, "error": "bắt đầu phòng xong nhưng không vào được map PB"}
-        return self._steps(did, info, mf, should_stop, timeout)
+        return steps(did, info, mf, should_stop, timeout)
+
+    def _simple(self, did, info, mf, should_stop, timeout):
+        """PB 1 NPC (SIMPLE): nói NPC, chọn đánh, đánh hết các trận server tự nối. Thua -> {"lost": True}."""
+        from . import legend_walk as W
+        d = self.d
+        self.c.send(0x0C, 0x01)
+        self.c.send(0x07, 0x01)
+        self.sleep(1.0)
+        self.choice = info["choice"]
+        self.fights, talks, quiet0, shown = 0, 0, None, 0
+        end = time.time() + min(timeout, 1200)
+        while time.time() < end and self.c.alive:
+            got = self._end()
+            if got is not None:
+                self.c.send(0x0C, 0x01)                 # đổi map xong (về chỗ cũ), như client
+                self.c.send(0x07, 0x01)
+                got["fights"] = self.fights
+                return got
+            if should_stop():
+                return {"code": None, "stopped": True, "error": "đã dừng — đứng tại chỗ trong PB, bấm Bắt đầu để chạy tiếp"}
+            if self.scene_id != info["scene"]:          # bị đưa ra ngoài mà không có thưởng = thua
+                if self._wait(self._has_end, 3):
+                    continue
+                self.c.send(0x0C, 0x01)
+                self.c.send(0x07, 0x01)
+                return {"code": None, "lost": True, "error": "bị đưa ra khỏi PB ở trận %d/%d" % (self.fights, info["fights"])}
+            if d.battle or self.busy:
+                quiet0 = None
+                if d.battle and shown != self.fights and d.mine:
+                    shown = self.fights
+                    self.log("  ⚔️ trận %d/%d: bên mình ra %d (nhân vật + %d võ tướng), %d quái" % (
+                        shown, info["fights"], len(d.mine), len(d.mine) - 1, len(d.foes)))
+                if self.busy and not d.battle and time.time() - self.last_pkt > 45:
+                    self.log("  ⚠️ sự kiện đứng 45s -> bấm tiếp")
+                    self.c.send(0x14, 0x06)
+                    self.last_pkt = time.time()
+                time.sleep(0.1)
+                continue
+            if self.fights:                             # hết sự kiện mà chưa có gói kết thúc: đợi 10s rồi coi là thua
+                quiet0 = quiet0 or time.time()
+                if time.time() - quiet0 > 10:
+                    d._leave()
+                    return {"code": None, "lost": True, "error": "thua ở trận %d/%d" % (self.fights, info["fights"])}
+                time.sleep(0.1)
+                continue
+            if talks >= 3:
+                d._leave()
+                return {"code": None, "error": "NPC %d không phản hồi" % info["npc"]}
+            talks += 1
+            for p in info["walk"] if talks == 1 else info["walk"][-1:]:
+                W.step(self.c, direction(self.pos or p, p), p[0], p[1])
+                self.moves.append(p)
+                self.pos = p
+                self.sleep(W.pace(self.step_delay) if self.sleep is time.sleep else self.step_delay)
+            e0 = self.ends
+            self.c.send(0x20, 0x02, b"\x08")
+            self._send_trigger(0x14, 0x01, struct.pack("<H", info["npc"]))
+            self._wait(lambda: self.busy or self.fights or self.ends > e0 or self._has_end(), 5)
+        d._leave()
+        return {"code": None, "error": "quá lâu chưa xong phó bản"}
 
     def _steps(self, did, info, mf, should_stop, timeout):
         d = self.d
