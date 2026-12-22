@@ -87,6 +87,12 @@ def _busy_other(tab):
             return "Tổ đội"
     except Exception:
         pass
+    try:
+        from . import week_api
+        if week_api.busy(tab):
+            return "PB tuần"
+    except Exception:
+        pass
     return None
 
 

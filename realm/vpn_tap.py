@@ -541,8 +541,8 @@ class guard:
 
 def _boss_busy():
     try:
-        from . import boss_api
-        return boss_api.busy(TAB)
+        from . import boss_api, week_api
+        return boss_api.busy(TAB) or week_api.busy(TAB)
     except Exception:
         return False
 
@@ -574,6 +574,15 @@ def vpn_overlay():
                            "max_losses": bs.get("max_losses", 0)}
             if r.running or not out["lines"]:
                 out["lines"] = list(r.lines[-4:])
+        from . import week_api
+        w = week_api._RUNS.get(TAB)
+        if w is not None and w.running:
+            ws = w.st or {}
+            out["boss"] = {"running": True, "title": "📅 " + (dict(week_api.STEPS).get(w.phase) or "PB tuần"),
+                           "state": w.note or ws.get("state", ""), "fights": ws.get("fights", 0),
+                           "wins": ws.get("wins", 0), "losses": ws.get("losses", 0),
+                           "max_losses": ws.get("max_losses", 0)}
+            out["lines"] = list(w.lines[-4:])
     except Exception:
         pass
     return json.dumps(out, ensure_ascii=False)
@@ -598,7 +607,8 @@ def legend_export(tab="VPN", folder=""):
     import glob
     tab = str(tab)
     out = []
-    for mod, title in (("pb_api", "Phó bản"), ("boss_api", "Boss · Ải · Tháp · Boss TG"), ("ltk_api", "2K")):
+    for mod, title in (("pb_api", "Phó bản"), ("boss_api", "Boss · Ải · Tháp · Boss TG"), ("ltk_api", "2K"),
+                       ("week_api", "PB tuần")):
         try:
             m = __import__("realm." + mod, fromlist=["_RUNS"])
             runs = dict(m._RUNS) if tab == "all" else {tab: m._RUNS.get(tab)}
