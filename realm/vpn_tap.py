@@ -223,7 +223,7 @@ class Tap:
         self.c.tab = TAB
         self.fighter = None
         self.turn_id = 0
-        self.user_acted = False
+        self._new_turn(False)
         self.auto_turns = 0
         self.auto_skipped = 0
         try:
@@ -233,9 +233,15 @@ class Tap:
             pass
         try:
             from .legend_smartai import Fighter
-            f = Fighter(self.c, smart=True, log=lambda m: self._line("🧠 " + m) if AUTO["on"] else None)
-            real = f._turn
-            f._turn = lambda: self._auto_turn(real)
+
+            class TapFighter(Fighter):
+                # chỉ ra lệnh khi AUTO 📡 bật nên luôn đánh thông minh: không theo client.live_smart (lg_live_set lúc
+                # Boss / PB đang chạy đặt False rồi không ai đặt lại -> bật lại AUTO ở cửa sổ nổi mà toàn Đấu Vật)
+                smart = property(lambda self: True)
+
+            f = TapFighter(self.c, smart=True, log=lambda m: self._line("🧠 " + m) if AUTO["on"] else None)
+            self._real_turn = f._turn
+            f._turn = self._auto_turn
             self.fighter = f
         except Exception:
             self.fighter = None
@@ -247,24 +253,56 @@ class Tap:
         except Exception:
             pass
 
-    def _auto_turn(self, real):
-        """S:34-01 tới lượt: AUTO bật thì đợi ``delay`` giây, game / người chơi chưa ra lệnh (C:32-01) thì bot ra."""
-        if not AUTO["on"] or not self.c.alive or _boss_busy():
+    def _new_turn(self, is_open):
+        self.turn_open = is_open      # đã S:34-01, server chưa đánh (S:32-01): còn nhận lệnh
+        self.acted = set()            # ô đã có lệnh tới server lượt này
+        self.bot_acted = False        # bot (AUTO 📡 / PB / 2K / Boss) đã ra lệnh lượt này
+        self.game_dropped = False     # lệnh lượt này của game đã bị chặn: game không gửi lại nữa
+
+    @staticmethod
+    def _only_ticks(pkt):
+        """S:32-01 chỉ có nhịp hiệu ứng đầu lượt (độc / Chú Hồn… tự trúng chính mình): server vẫn đang chờ lệnh
+        (pcap 14/12 và 18/12: lệnh gửi sau nhịp này vẫn được nhận)."""
+        try:
+            from .legend_smartai import parse_actions
+            acts = parse_actions(bytes(pkt[9:]))
+        except Exception:
+            return False
+        return bool(acts) and all((dc, dr) == (sc, sr) for sc, sr, _sk, tg in acts for dc, dr, _r, _a in tg)
+
+    def _auto_turn(self):
+        """S:34-01 tới lượt: AUTO bật thì đợi ``delay`` giây rồi bot ra lệnh cho đơn vị chưa có lệnh."""
+        if AUTO["on"]:
+            self._order(AUTO["delay"])
+
+    def resume(self):
+        """AUTO vừa bật lại giữa lượt: S:34-01 của lượt này qua rồi và lệnh của game bắt đầu bị chặn, không đánh ngay
+        thì server chờ hết giờ (pcap 21/12 19:34: tới 30 giây) = bật mà không chạy."""
+        if self.turn_open and self.fighter is not None and self.fighter.battle:
+            self._order(0.2)
+
+    def _order(self, delay):
+        if not self.c.alive or _boss_busy():
             return                                 # đang chạy Boss / Ải trên kết nối game: Fighter của Boss lo
         tid = self.turn_id
 
         def go():
-            time.sleep(AUTO["delay"])
+            time.sleep(delay)
             with _LOCK:
-                if not AUTO["on"] or tid != self.turn_id:
+                if tid != self.turn_id:
                     return
-                if self.user_acted:
+                if not AUTO["on"] and not self.game_dropped:
+                    return                         # vừa tắt AUTO; lệnh của game đã bị chặn thì bot đánh nốt lượt này
+                mine = {u.pos for u in self.fighter.units.values() if u.mine and u.alive}
+                if self.bot_acted or (self.acted and mine <= self.acted):
                     self.auto_skipped += 1
-                    self._line("🧠 lượt này người chơi đã ra lệnh — bot bỏ qua")
+                    self._line("🧠 lượt này đã có lệnh — bot bỏ qua")
                     return
+                skip = set(self.acted)             # người chơi ra lệnh dở (vd mới nhân vật): bot đánh nốt con còn lại
+                self.bot_acted = True
                 self.auto_turns += 1
             try:
-                real()
+                self._real_turn(skip)
             except Exception as e:
                 self._line("🧠 lỗi AUTO: %s" % e)
 
@@ -342,14 +380,24 @@ class Tap:
             self.c._game_next = time.time()          # game tự bấm "đi tiếp" (vd sau khi bot chạm OK hộp thoại)
         if d == "C" and not bot and (op, sub) == (0x78, 0x02) and len(pkt) >= 33:
             self.c.game_triple = struct.unpack_from("<3q", pkt, 9)    # game tự ghép hồn: bot bỏ 3 hồn này khi server trả
-        if d == "C" and (op, sub) == (0x32, 0x01) and (bot or not AUTO["on"]):
-            # AUTO bật thì lệnh lượt của game bị chặn (không tới server) -> không tính là đã ra lệnh
-            # người chơi / auto của game / bot PB · 2K · Boss đã ra lệnh lượt này -> AUTO 📡 không ra lệnh lần 2
-            # (pcap 14/12: PB ra lệnh ngay đầu lượt, 1,2 giây sau AUTO 📡 gửi thêm 1 bộ lệnh -> buff trùng)
-            self.user_acted = True
+        if d == "C" and (op, sub) == (0x32, 0x01):
+            if not bot and AUTO["on"]:
+                self.game_dropped = True             # AUTO bật: GameVpn chặn lệnh lượt của game, không tới server
+            else:
+                # người chơi / auto của game / bot PB · 2K · Boss đã ra lệnh -> AUTO 📡 không ra lệnh lần 2
+                # (pcap 14/12: PB ra lệnh ngay đầu lượt, 1,2 giây sau AUTO 📡 gửi thêm 1 bộ lệnh -> buff trùng)
+                pos = tuple(pkt[9:11])
+                self.acted.add(pos)
+                if bot:
+                    self.bot_acted = True
+                elif self.fighter is not None:       # lệnh cũ của bot còn sót: đừng tưởng server từ chối skill
+                    self.fighter.sent.pop(pos, None)
+                    self.fighter.sent_to.pop(pos, None)
         if d == "S" and (op, sub) == (0x34, 0x01):
             self.turn_id += 1
-            self.user_acted = False
+            self._new_turn(True)
+        elif d == "S" and (op == 0x0B and sub in (0x00, 0xFA) or (op, sub) == (0x32, 0x01) and not self._only_ticks(pkt)):
+            self.turn_open = False
         if d == "S":
             try:
                 self.c._on(bytes(pkt))
@@ -590,8 +638,12 @@ def vpn_overlay():
 
 def vpn_auto(on="false", delay=""):
     """Bật / tắt AUTO thông minh đánh hộ trong game thật (rule từng đơn vị lấy ở tab ⚔ Đội hình & Rule)."""
-    AUTO["on"] = str(on).lower() in ("1", "true", "yes", "on")
-    _apply_block()
+    with _LOCK:
+        was = AUTO["on"]
+        AUTO["on"] = str(on).lower() in ("1", "true", "yes", "on")
+        _apply_block()
+        if AUTO["on"] and not was and _TAP is not None:
+            _TAP.resume()
     try:
         if str(delay).strip():
             AUTO["delay"] = max(0.0, min(10.0, float(delay)))

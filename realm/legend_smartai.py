@@ -1778,7 +1778,8 @@ class Fighter:
             total += best
         return total or None
 
-    def _turn(self):
+    def _turn(self, skip=()):
+        """``skip``: ô đã có lệnh lượt này (người chơi bấm trước) -> không ra lệnh nữa."""
         self.turns += 1
         units = list(self.units.values())
         for u in units:                     # sót gói hết trạng thái (S:35-01): coi như hết sau 7 lượt
@@ -1786,7 +1787,8 @@ class Fighter:
                 if self.turns - t > 7:
                     setattr(u, STATUS_ATTR[k], 0)
                     del u.st_at[k]
-        mine = sorted((u for u in units if u.mine and u.alive and u.seal not in HARD), key=lambda u: not u.main)
+        mine = sorted((u for u in units if u.mine and u.alive and u.seal not in HARD and u.pos not in skip),
+                      key=lambda u: not u.main)
         foes = [u for u in units if not u.ally and u.alive]
         if not mine or not foes:
             return
