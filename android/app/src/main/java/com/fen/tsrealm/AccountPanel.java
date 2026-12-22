@@ -1855,7 +1855,7 @@ class AccountPanel extends LinearLayout {
     private final java.util.ArrayDeque<String> bossLines = new java.util.ArrayDeque<>();
 
     // ---------- 📋 Daily TS Legend (realm/daily_api.py): PB đơn → PB đội → Ải → Boss → Boss TG, rồi nhận quà ----------
-    private static final String[][] DAILY_STEPS = {{"pb_solo", "🏰 Phó bản đơn"}, {"pb_team", "🏰 Phó bản đội"}, {"pb_guild", "🏯 Phó bản Bang Hội"},
+    private static final String[][] DAILY_STEPS = {{"pb_solo", "🏰 Phó bản đơn"}, {"pb_team", "🏰 Phó bản đội"}, {"pb_khan", "🏯 Bình Định Khăn Vàng"}, {"guild", "🏯 Phó bản Bang Hội (Boss quân đoàn)"},
             {"legend", "🏯 Ải truyền thuyết"}, {"boss", "👹 Boss"}, {"world", "🌍 Boss thế giới"}, {"bossdb", "💀 Boss đặc biệt"}, {"escort", "🐎 Vận tiêu (phái khiển)"}};
     private final CheckBox[] dailyPick = new CheckBox[DAILY_STEPS.length];
     private final TextView[] dailyHead = new TextView[DAILY_STEPS.length];
@@ -1876,7 +1876,7 @@ class AccountPanel extends LinearLayout {
 
     private void buildDaily(Context c, LinearLayout sec) {
         LinearLayout card = Ui.card(c, "📋 Daily");
-        card.addView(Ui.text(c, "Bấm ▶ là bot làm lần lượt từ trên xuống: Phó bản đơn → Phó bản đội → Phó bản Bang Hội (3 lượt) → Ải truyền thuyết → Boss → "
+        card.addView(Ui.text(c, "Bấm ▶ là bot làm lần lượt từ trên xuống: Phó bản đơn → Phó bản đội → Bình Định Khăn Vàng → Phó bản Bang Hội (Boss quân đoàn, 3 lượt) → Ải truyền thuyết → Boss → "
                 + "Boss thế giới → Boss đặc biệt (1 trận) → Vận tiêu (nhận chuyến xong + phái tiếp), xong hết thì báo DONE và nhận quà nhiệm vụ "
                 + "hằng ngày. Việc nào xong thì có dấu ✓; chạm vào từng dòng để xổ ra xem chi tiết.", 12, Ui.DIM));
         card.addView(Ui.text(c, "🏰 Phó bản đơn + đội: quét trước (chưa quét được thì vào đánh), hết lượt thì mua thêm lượt tới khi "

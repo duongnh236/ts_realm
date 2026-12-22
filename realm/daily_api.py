@@ -30,7 +30,8 @@ _LOCK = threading.Lock()
 STEPS = [
     ("pb_solo", "🏰 Phó bản đơn"),
     ("pb_team", "🏰 Phó bản đội"),
-    ("pb_guild", "🏯 Phó bản Bang Hội"),
+    ("pb_khan", "🏯 Bình Định Khăn Vàng"),
+    ("guild", "🏯 Phó bản Bang Hội (Boss quân đoàn)"),
     ("legend", "🏯 Ải truyền thuyết"),
     ("boss", "👹 Boss"),
     ("world", "🌍 Boss thế giới"),
@@ -38,7 +39,7 @@ STEPS = [
     ("escort", "🐎 Vận tiêu (phái khiển)"),
 ]
 TITLES = dict(STEPS)
-PB_KIND = {"pb_solo": "solo", "pb_team": "team", "pb_guild": "guild"}      # khoá việc -> loại PB (legend_pb.ids_for)
+PB_KIND = {"pb_solo": "solo", "pb_team": "team", "pb_khan": "chain"}      # khoá việc -> loại PB (legend_pb.ids_for)
 
 # ô 1..9 của bảng nhiệm vụ hằng ngày: (mã nhiệm vụ, tên, số lần cần)
 MISSIONS = [
@@ -112,6 +113,8 @@ def _items_before(key):
         if key == "escort":
             return [{"name": "Nhận thưởng chuyến đã xong", "state": "chưa chạy", "done": False},
                     {"name": "Phái võ tướng rảnh đi tiếp", "state": "chưa chạy", "done": False}]
+        if key == "guild":
+            return [{"name": "Boss quân đoàn", "state": "chưa chạy", "done": False}]
         if key == "bossdb":
             return [{"name": "Đánh 1 trận Boss đặc biệt ×10", "state": "chưa chạy", "done": False}]
     except Exception:
@@ -123,7 +126,7 @@ def _pb_items(st):
     out = []
     for did, row in sorted((st.get("dungeons") or {}).items()):
         n = row.get("swept", 0) + row.get("fought", 0)
-        if row.get("lost"):                         # PB Bang Hội: thắng / thua từng lượt
+        if row.get("lost"):                         # PB 60: thắng / thua từng lượt
             out.append({"name": row.get("name") or str(did), "done": n > 0,
                         "state": "thắng %d lượt, thua %d lượt" % (n, row["lost"])})
             continue
@@ -195,6 +198,9 @@ def _do_step(r, key, user, pw, o):
                           "state": "phái %d võ tướng" % sent if sent else "không còn chỗ / võ tướng rảnh"}]
         r.add("✅ %s — nhận %d, phái %d" % (step["title"], took, sent))
         return
+    if key == "guild":
+        _guild(r, step, smart)
+        return
     if key == "bossdb":
         ok, why = _boss_special(r, smart)
         step["state"] = "xong" if ok else "lỗi"
@@ -206,7 +212,7 @@ def _do_step(r, key, user, pw, o):
         # mặc định cố định (tab 🏰 Phó bản đã gộp vào Daily): quét trước, chưa quét được thì đánh; hết lượt thì mua
         # tới khi server báo đã mua tối đa; thiếu vàng thì legend_pb dừng cả lượt chạy.
         opts = {"kind": PB_KIND[key], "mode": o.get("pb_mode", "sweep"),
-                "buy": key != "pb_guild" and bool(o.get("pb_buy", True)), "smart": smart,
+                "buy": key != "pb_khan" and bool(o.get("pb_buy", True)), "smart": smart,
                 "max_gold": o.get("max_gold", ""), "max_buys": o.get("max_buys", "")}
         res = json.loads(pb_api.pb_start(r.tab, user, pw, json.dumps(opts)))
         sub, is_boss = pb_api, False
@@ -369,6 +375,28 @@ def _claim(r):
 BOSS_SPECIAL_CMD = "/บอสพิเศษ เริ่ม 10"     # pcap 15/12 10:24: "Boss đặc biệt" cấp ×10, 3 lượt/ngày, thắng thua đều được
 
 
+def _guild(r, step, smart):
+    """🏯 Boss quân đoàn (legend_guild): đánh nốt số lượt còn lại hôm nay."""
+    from . import legend_guild as G
+    c = sess.alive(r.tab)
+    if c is None:
+        step["state"], step["note"] = "lỗi", "chưa kết nối"
+        r.add("❌ %s: chưa kết nối" % step["title"])
+        return
+    st = G.run(c, smart=smart, log=r.add, should_stop=r.stop.is_set)
+    step["note"] = st["why"]
+    step["items"] = _guild_items(st["runs"], st)
+    step["state"] = "đã dừng" if r.stop.is_set() and st["runs"] < G.MAX_RUNS else "lỗi" if st["error"] else "xong"
+    r.add("%s %s — %s" % ("✅" if step["state"] == "xong" else "⏹", step["title"], step["note"]))
+
+
+def _guild_items(n, st=None):
+    s = "đã đi %d/3 lượt hôm nay" % n
+    if st:
+        s += " (thắng %d, thua %d)" % (st["wins"], st["losses"])
+    return [{"name": "Boss quân đoàn", "done": n >= 3, "state": s}]
+
+
 def _boss_special(r, smart=True):
     """Đánh 1 trận Boss đặc biệt (lệnh chat như game). Thua cũng tính. -> (được?, ghi chú)."""
     c = sess.alive(r.tab)
@@ -482,7 +510,14 @@ def _server_view(r, c):
     để đăng nhập máy mới vẫn thấy PB nào hôm nay đã đi (trước đây chỉ nhớ trong app -> máy mới hiện chưa đi hết)."""
     if c is None or r.running:
         return
+    from . import legend_guild as G
     from . import legend_pb as P
+    g = r.steps.get("guild")
+    if g is not None and g["state"] in SERVER_IDLE:
+        n = G.runs_today(c)
+        g["state"] = "đã đi hết hôm nay" if n >= G.MAX_RUNS else "chưa chạy"
+        g["items"] = _guild_items(n)
+        g["note"] = "3 lượt mỗi ngày. Vào trận chỉ có 1 võ tướng, bot tự gọi thêm mỗi lượt 1 con cho đủ 4"
     for key, kind in PB_KIND.items():
         step = r.steps.get(key)
         if step is None or step["state"] not in SERVER_IDLE:
@@ -496,8 +531,10 @@ def _server_view(r, c):
         n = sum(1 for u in used.values() if u)
         step["state"] = "đã đi hết hôm nay" if n == len(used) else "chưa chạy"
         lv = getattr(c, "level", None)
-        if key == "pb_guild":
-            step["note"] = "Tối đa 3 lượt mỗi ngày — bấm ▶ thì bot đi nốt số lượt còn lại, không mua thêm"
+        if key == "pb_khan":
+            step["items"] = [dict(it, done=(P.runs_done(c, i) or 0) > 0, state="đã đi %d lượt hôm nay" % (P.runs_done(c, i) or 0))
+                             for it, i in zip(step["items"], used)]
+            step["note"] = "Đi tới khi server báo hết lượt (tối đa 3), không mua thêm"
             continue
         step["note"] = "Theo server lúc đăng nhập%s: đã đi %d/%d PB — bấm ▶ thì bot chỉ đi PB chưa đi, PB đã đi thì " \
                        "chỉ mua thêm lượt" % ((" (nhân vật cấp %d)" % lv) if lv else "", n, len(used))

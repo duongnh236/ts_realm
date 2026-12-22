@@ -1375,6 +1375,8 @@ class Fighter:
         self.ended_at = 0.0
         self.started_at = 0.0
         self.turns = 0
+        self.call_pets = False          # trận chỉ cho 1 võ tướng vào lúc đầu (Boss quân đoàn): mỗi lượt gọi thêm 1 con
+        self._called = {}               # mã võ tướng -> số lần đã gọi trong trận này
         self.my_skills = {}             # skill nhân vật -> cấp (S:08-0d)
         self.pets = {}                  # mã NPC -> thông tin skill (S:0f-08)
         self.sent = {}                  # ô -> skill đã gửi lượt này
@@ -1513,6 +1515,7 @@ class Fighter:
         self.sent = {}
         self.sent_to = {}
         self.refused_now = set()
+        self._called = {}
         self.ai.reset()
         if self.smart:
             try:
@@ -1778,9 +1781,37 @@ class Fighter:
             total += best
         return total or None
 
+    def _call_pet(self, skip):
+        """Gọi 1 võ tướng đang mang mà chưa có trên sân (C:13-01 thay lệnh nhân vật lượt này). Con đã ra sân rồi chết thì
+        không gọi lại; gọi 2 lần không ra thì thôi. -> ô nhân vật nếu đã gọi, None nếu không."""
+        me = next((u for u in self.units.values() if u.main and u.alive), None)
+        if me is None or me.pos in skip or me.seal in HARD:
+            return None
+        here = {u.rid for u in self.units.values() if u.mine and not u.main}
+        for n in here:
+            self._called[n] = 9
+        if len(here) >= 4:
+            return None
+        r = getattr(self.c, "roster", None) or {}
+        have = [p["npc"] for _s, p in sorted((r.get("pets") or {}).items()) if p.get("npc")]
+        line = [n for n in r.get("lineup") or [] if n in have]
+        n = next((n for n in line + have if self._called.get(n, 0) < 2), None)
+        if n is None:
+            return None
+        self._called[n] = self._called.get(n, 0) + 1
+        d = npc_info(n)
+        self._say("[L%d] 📣 gọi %s ra trận (đang có %d võ tướng)" % (
+            self.turns, d[4] if d and len(d) > 4 and d[4] else "võ tướng %d" % n, len(here)))
+        self.c.send(0x13, 0x01, struct.pack("<H", n))
+        return me.pos
+
     def _turn(self, skip=()):
         """``skip``: ô đã có lệnh lượt này (người chơi bấm trước) -> không ra lệnh nữa."""
         self.turns += 1
+        if self.call_pets:
+            called = self._call_pet(skip)
+            if called is not None:
+                skip = tuple(skip) + (called,)
         units = list(self.units.values())
         for u in units:                     # sót gói hết trạng thái (S:35-01): coi như hết sau 7 lượt
             for k, t in list(u.st_at.items()):
