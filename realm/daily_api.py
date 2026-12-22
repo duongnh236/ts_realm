@@ -239,6 +239,9 @@ def daily_start(tab, user, pw, opts_json="{}"):
     from . import boss_api, pb_api
     if boss_api.busy(tab) or (pb_api._RUNS.get(tab) and pb_api._RUNS[tab].running):
         return _j({"ok": False, "error": "tab đang chạy Phó bản / Boss — dừng trước"})
+    from . import week_api
+    if week_api.busy(tab):
+        return _j({"ok": False, "error": "tab đang chạy PB tuần — dừng trước"})
     try:
         o = json.loads(opts_json or "{}")
     except ValueError:

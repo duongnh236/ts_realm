@@ -140,12 +140,12 @@ class AccountPanel extends LinearLayout {
 
     // ---------- giao diện ----------
     /** Các mục (tab con) của một tài khoản: chỉ hiện một mục, khỏi phải kéo dài. */
-    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎁 Xổ quà", "👻 Hồn", "👤 Tài khoản", "🏰 Phó bản", "🗼 2K", "🎪 Hoạt động · Event", "⚔ Đội hình & Rule", "🎒 Tủ đồ", "👥 Tổ đội", "📋 Daily", "🎡 Vòng quay"};
+    private static final String[] SECTIONS = {"▶ Chạy", "🗼 2K", "⚔ Đội hình", "📊 Trận", "⚗ Hợp đồ", "🎬 Sân đấu", "🎁 Xổ quà", "👻 Hồn", "👤 Tài khoản", "🏰 Phó bản", "🗼 2K", "🎪 Hoạt động · Event", "⚔ Đội hình & Rule", "🎒 Tủ đồ", "👥 Tổ đội", "📋 Daily", "🎡 Vòng quay", "📅 PB tuần"};
     private static final int SEC_RUN = 0, SEC_2K = 1, SEC_LO = 2, SEC_FIGHT = 3, SEC_CB = 4, SEC_STAGE = 5, SEC_LOHK = 6,
-            SEC_SOUL = 7, SEC_ACC = 8, SEC_PB = 9, SEC_LTK = 10, SEC_BOSS = 11, SEC_RULE = 12, SEC_INV = 13, SEC_PARTY = 14, SEC_DAILY = 15, SEC_SPIN = 16;
+            SEC_SOUL = 7, SEC_ACC = 8, SEC_PB = 9, SEC_LTK = 10, SEC_BOSS = 11, SEC_RULE = 12, SEC_INV = 13, SEC_PARTY = 14, SEC_DAILY = 15, SEC_SPIN = 16, SEC_WEEK = 17;
 
     /** Mục chỉ có ở TS Legend (Lật ô, Hồn, Phó bản, 2K, Boss · Ải). */
-    private static boolean legendOnly(int idx) { return idx == SEC_LOHK || idx == SEC_SOUL || idx == SEC_LTK || idx == SEC_BOSS || idx == SEC_RULE || idx == SEC_INV || idx == SEC_PARTY || idx == SEC_DAILY; }
+    private static boolean legendOnly(int idx) { return idx == SEC_LOHK || idx == SEC_SOUL || idx == SEC_LTK || idx == SEC_BOSS || idx == SEC_RULE || idx == SEC_INV || idx == SEC_PARTY || idx == SEC_DAILY || idx == SEC_WEEK; }
     private final LinearLayout[] secViews = new LinearLayout[SECTIONS.length];
     private final TextView[] secChips = new TextView[SECTIONS.length];
     private int curSec = -1;
@@ -232,6 +232,7 @@ class AccountPanel extends LinearLayout {
         if (idx == SEC_LTK) pollLtk();
         if (idx == SEC_BOSS) { pollBoss(); renderEventCal(); pollEventCal(false); }
         if (idx == SEC_PARTY) pollParty();
+        if (idx == SEC_WEEK) pollWeek();
         if (idx == SEC_DAILY) { pollDaily(); pollGift(); }
         if (idx == SEC_LOHK && xqTab == 1) pollSpin();
         if (idx == SEC_RULE) pollRule();
@@ -311,7 +312,7 @@ class AccountPanel extends LinearLayout {
         bar.setPadding(p, 0, p, Ui.dp(c, 6));
         // 📋 Daily đứng trước 🎰 Lật ô, 👥 Tổ đội đứng trước 🏰 Phó bản
         final int[] chipOrder = {SEC_RUN, SEC_2K, SEC_LO, SEC_FIGHT, SEC_CB, SEC_STAGE, SEC_DAILY, SEC_LOHK, SEC_SPIN, SEC_SOUL, SEC_ACC,
-                SEC_PARTY, SEC_PB, SEC_LTK, SEC_BOSS, SEC_RULE, SEC_INV};
+                SEC_PARTY, SEC_WEEK, SEC_PB, SEC_LTK, SEC_BOSS, SEC_RULE, SEC_INV};
         for (int k = 0; k < chipOrder.length; k++) {
             final int idx = chipOrder[k];
             secChips[idx] = chip(c, SECTIONS[idx], v -> showSection(idx));
@@ -343,6 +344,7 @@ class AccountPanel extends LinearLayout {
             secChips[SEC_PARTY].setVisibility(GONE);
             secChips[SEC_DAILY].setVisibility(GONE);
             secChips[SEC_SPIN].setVisibility(GONE);
+            secChips[SEC_WEEK].setVisibility(GONE);
         }
 
         bodyScroll = new ScrollView(c);
@@ -358,7 +360,8 @@ class AccountPanel extends LinearLayout {
         LinearLayout secLohk = section(c, body, SEC_LOHK), secSoul = section(c, body, SEC_SOUL), secPb = section(c, body, SEC_PB),
                 secLtk = section(c, body, SEC_LTK), secBoss = section(c, body, SEC_BOSS),
                 secRule = section(c, body, SEC_RULE), secInv = section(c, body, SEC_INV),
-                secParty = section(c, body, SEC_PARTY), secDaily = section(c, body, SEC_DAILY), secSpin = section(c, body, SEC_SPIN);
+                secParty = section(c, body, SEC_PARTY), secDaily = section(c, body, SEC_DAILY), secSpin = section(c, body, SEC_SPIN),
+                secWeek = section(c, body, SEC_WEEK);
 
         // đăng nhập
         loginCard = Ui.card(c, "Tài khoản");
@@ -587,6 +590,7 @@ class AccountPanel extends LinearLayout {
         buildSoul(c, secSoul);
         buildPb(c, secPb);
         buildParty(c, secParty);                       // trước 2K: ô tên / tab bot / thứ tự mời nằm ở 👥 Tổ đội
+        buildWeek(c, secWeek);                         // sau 👥 Tổ đội: dùng tên / tab bot của mục đó
         buildLtk(c, secLtk);
         buildBoss(c, secBoss);
         pollEventCal(false);
@@ -750,6 +754,7 @@ class AccountPanel extends LinearLayout {
         if (pbRunning) { toast("Đang chạy phó bản — dừng phó bản (📋 Daily) trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         if (partyRunning) { toast("Tab này đang ở 👥 Tổ đội — dừng bên đó trước"); return; }
+        if (weekRunning) { toast("Đang đi PB tuần — dừng bên 📅 PB tuần trước"); return; }
         if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 🎪 Hoạt động trước"); return; }
         prefs.edit().putBoolean("lk_auto", lkAuto.isChecked()).putString("lk_auto_gold", lkAutoGold.getText().toString())
                 .putString("lk_target", lkTarget.getText().toString())
@@ -1137,6 +1142,7 @@ class AccountPanel extends LinearLayout {
         if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         if (partyRunning) { toast("Tab này đang ở 👥 Tổ đội — dừng bên đó trước"); return; }
+        if (weekRunning) { toast("Đang đi PB tuần — dừng bên 📅 PB tuần trước"); return; }
         if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 🎪 Hoạt động trước"); return; }
         if (!pbSolo.isChecked() && !pbTeam.isChecked()) { toast("Chọn PB đơn hoặc PB đội"); return; }
         prefs.edit().putBoolean("pb_solo", pbSolo.isChecked()).putBoolean("pb_team", pbTeam.isChecked())
@@ -1424,6 +1430,7 @@ class AccountPanel extends LinearLayout {
         if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         if (partyRunning) { toast("Tab này đang ở 👥 Tổ đội — dừng bên đó trước"); return; }
+        if (weekRunning) { toast("Đang đi PB tuần — dừng bên 📅 PB tuần trước"); return; }
         if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 🎪 Hoạt động trước"); return; }
         SharedPreferences.Editor ed = prefs.edit();
         for (int i = 0; i < ltkNames.length; i++) ed.putString("ltk_name" + i, ltkNames[i].getText().toString().trim());
@@ -1557,6 +1564,274 @@ class AccountPanel extends LinearLayout {
         boolean on = !(partyRunning || ltkRunning);
         for (View v : ltkNames) if (v != null) v.setEnabled(on);
         for (View v : new View[]{ltkBots, ltkBotsFirst}) if (v != null) v.setEnabled(on);
+    }
+
+    // ---------- 📅 PB tuần TS Legend (realm/week_api.py): thường (tạo phòng, mời, kích) rồi liền tới đặc biệt (tổ đội) ----------
+    private final EditText[] weekNames = new EditText[4];
+    private CheckBox weekNormal, weekSpecial, weekRecruit;
+    private EditText weekLoss;
+    private Button weekStart, weekGo, weekStop;
+    private TextView weekTitle, weekState, weekParty, weekLog;
+    private final TextView[] weekStep = new TextView[3], weekCount = new TextView[2];
+    private final android.widget.ProgressBar[] weekBar = new android.widget.ProgressBar[2];
+    private LinearLayout weekPeople;
+    private boolean weekRunning, weekPolling;
+    private int weekNext;
+    private String weekPhase = "";
+    private final java.util.ArrayDeque<String> weekLines = new java.util.ArrayDeque<>();
+    private static final int[] WEEK_COLOR = {0xFF4C8DFF, 0xFFF2B33D};     // thường xanh, đặc biệt vàng
+
+    private void buildWeek(Context c, LinearLayout sec) {
+        int gap = Ui.dp(c, 6);
+        LinearLayout card = Ui.card(c, "📅 Phó bản tuần · TS Legend");
+        card.addView(Ui.text(c, "Đi liền một mạch: PB tuần thường (40 ải, tạo phòng) xong thì ra lập tổ đội rồi đi tiếp PB tuần đặc biệt (40 ải). "
+                + "Cái nào tuần này đi rồi thì bot tự bỏ qua.", 12, Ui.DIM));
+
+        weekNormal = Ui.check(c, "1️⃣ PB tuần thường", prefs.getBoolean("week_normal", true));
+        weekNormal.setTypeface(Typeface.DEFAULT_BOLD);
+        weekNormal.setTextColor(WEEK_COLOR[0]);
+        card.addView(weekNormal);
+        card.addView(label(c, "🧑 Người mời vào phòng (tên nhân vật, tối đa 4)"));
+        for (int i = 0; i < weekNames.length; i += 2) {
+            LinearLayout r = Ui.row(c);
+            for (int j = i; j < i + 2; j++) {
+                weekNames[j] = Ui.field(c, "Tên người mời " + (j + 1), false);
+                weekNames[j].setText(prefs.getString("week_name" + j, ""));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+                lp.bottomMargin = Ui.dp(c, 8);
+                if (j > i) lp.leftMargin = gap;
+                r.addView(weekNames[j], lp);
+            }
+            card.addView(r);
+        }
+        card.addView(Ui.text(c, "Đủ người trong danh sách và đã Sẵn sàng thì bot bắt đầu ngay. Ai vào mà khác tên thì bot kích ra.", 12, Ui.DIM));
+        weekRecruit = Ui.check(c, "📢 Rao phòng lên kênh thế giới tới khi đủ người", prefs.getBoolean("week_recruit", true));
+        card.addView(weekRecruit);
+
+        weekSpecial = Ui.check(c, "2️⃣ PB tuần đặc biệt", prefs.getBoolean("week_special", true));
+        weekSpecial.setTypeface(Typeface.DEFAULT_BOLD);
+        weekSpecial.setTextColor(WEEK_COLOR[1]);
+        card.addView(weekSpecial);
+        weekParty = Ui.text(c, "", 12, 0xFF8FC1FF);
+        weekParty.setOnClickListener(v -> showSection(SEC_PARTY));
+        card.addView(weekParty);
+        card.addView(label(c, "Thua tối đa mỗi phó bản (0 = không giới hạn)"));
+        weekLoss = Ui.number(c, "3", prefs.getString("week_loss", "3"));
+        card.addView(weekLoss);
+
+        LinearLayout r1 = Ui.row(c);
+        r1.setPadding(0, Ui.dp(c, 8), 0, 0);
+        weekStart = Ui.button(c, "▶  Đi PB tuần", Ui.OK);
+        weekStart.setOnClickListener(v -> onWeekStart());
+        weekGo = Ui.button(c, "⏩  Vào luôn", Ui.ACCENT);
+        weekGo.setOnClickListener(v -> Py.call(x -> { if (!x.optBoolean("ok")) toast(x.optString("error")); pollWeek(); }, "week_go", tab));
+        r1.addView(weekStart);
+        r1.addView(weekGo);
+        card.addView(r1);
+        LinearLayout r2 = Ui.row(c);
+        weekStop = Ui.button(c, "■  Dừng", Ui.BAD);
+        weekStop.setOnClickListener(v -> Py.call(x -> pollWeek(), "week_stop", tab));
+        r2.addView(weekStop);
+        card.addView(r2);
+
+        LinearLayout box = new LinearLayout(c);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(Ui.round(c, Ui.FIELD, 12));
+        box.setPadding(gap * 2, gap * 2, gap * 2, gap * 2);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
+        blp.topMargin = gap * 2;
+        card.addView(box, blp);
+        weekTitle = Ui.text(c, "📅 Chưa chạy", 18, Ui.TEXT);
+        weekTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        box.addView(weekTitle);
+        LinearLayout steps = Ui.row(c);
+        steps.setPadding(0, gap, 0, gap);
+        for (int i = 0; i < 3; i++) {
+            weekStep[i] = ltkChip(c, "", Ui.DIM);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.rightMargin = gap;
+            steps.addView(weekStep[i], lp);
+        }
+        box.addView(steps);
+        for (int i = 0; i < 2; i++) {
+            weekCount[i] = Ui.text(c, "", 13, WEEK_COLOR[i]);
+            box.addView(weekCount[i]);
+            weekBar[i] = new android.widget.ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal);
+            weekBar[i].setMax(40);
+            weekBar[i].setProgressTintList(android.content.res.ColorStateList.valueOf(WEEK_COLOR[i]));
+            weekBar[i].setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Ui.LINE));
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, Ui.dp(c, 8));
+            plp.topMargin = gap / 2;
+            plp.bottomMargin = gap;
+            box.addView(weekBar[i], plp);
+        }
+        weekState = Ui.text(c, "", 14, Ui.TEXT);
+        box.addView(weekState);
+        weekPeople = new LinearLayout(c);
+        weekPeople.setOrientation(LinearLayout.VERTICAL);
+        weekPeople.setPadding(0, gap, 0, 0);
+        box.addView(weekPeople);
+
+        card.addView(label(c, "📜 Nhật ký (mới nhất ở trên)"));
+        weekLog = Ui.text(c, "", 12, Ui.TEXT);
+        weekLog.setTypeface(Typeface.MONOSPACE);
+        weekLog.setTextIsSelectable(true);
+        weekLog.setLineSpacing(0, 1.1f);
+        weekLog.setBackground(Ui.round(c, 0xFF181B21, 10));
+        weekLog.setPadding(gap * 2, gap, gap, gap);
+        card.addView(weekLog);
+        sec.addView(card);
+        applyWeek(null, -1);
+        refreshWeek();
+    }
+
+    private List<String> weekNameList() {
+        List<String> out = new ArrayList<>();
+        for (EditText e : weekNames) {
+            String s = e.getText().toString().trim();
+            if (!s.isEmpty()) out.add(s);
+        }
+        return out;
+    }
+
+    private void onWeekStart() {
+        String u = lkUser.getText().toString().trim();
+        String pw = lkPass.getText().toString();
+        if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
+        if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
+        if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
+        if (spRunning || pbRunning || ltkRunning || bossRunning || dailyRunning || partyRunning) { toast("Đang chạy việc khác — dừng trước"); return; }
+        boolean normal = weekNormal.isChecked(), special = weekSpecial.isChecked();
+        if (!normal && !special) { toast("Chọn PB tuần thường hoặc đặc biệt"); return; }
+        List<String> names = weekNameList();
+        if (normal && names.isEmpty()) { toast("Nhập tên người cần mời vào phòng"); return; }
+        if (special && names.isEmpty() && ltkNameList().isEmpty() && !ltkBots.isChecked()) { toast("Nhập tên người cần mời ở 👥 Tổ đội"); return; }
+        SharedPreferences.Editor ed = prefs.edit();
+        for (int i = 0; i < weekNames.length; i++) ed.putString("week_name" + i, weekNames[i].getText().toString().trim());
+        for (int i = 0; i < ltkNames.length; i++) ed.putString("ltk_name" + i, ltkNames[i].getText().toString().trim());
+        ed.putBoolean("week_normal", normal).putBoolean("week_special", special).putBoolean("week_recruit", weekRecruit.isChecked())
+                .putString("week_loss", weekLoss.getText().toString().trim()).apply();
+        JSONObject o = new JSONObject();
+        try {
+            JSONObject p = new JSONObject();
+            p.put("names", new JSONArray(ltkNameList())).put("bots", ltkBots.isChecked())
+                    .put("place", partyHere.isChecked() ? "here" : "home")
+                    .put("invite_order", ltkBotsFirst.isChecked() ? "bots_first" : "names_first");
+            o.put("normal", normal).put("special", special).put("names", new JSONArray(names))
+                    .put("recruit", weekRecruit.isChecked()).put("smart", smartOn())
+                    .put("max_losses", weekLoss.getText().toString().trim()).put("party", p);
+        } catch (Exception ignored) {}
+        pushRules();
+        weekLines.clear();
+        weekNext = 0;
+        weekLog.setText("");
+        weekRunning = true;
+        refreshWeek();
+        toast("📅 Bắt đầu PB tuần…");
+        Py.call(x -> { if (!x.optBoolean("ok")) { weekRunning = false; toast(x.optString("error")); refreshWeek(); } pollWeek(); },
+                "week_start", tab, u, pw, o.toString());
+    }
+
+    private void pollWeek() {
+        if (weekPolling || weekLog == null) return;
+        weekPolling = true;
+        Py.call(x -> {
+            weekPolling = false;
+            JSONArray ls = x.optJSONArray("lines");
+            if (ls != null) for (int i = 0; i < ls.length(); i++) {
+                weekLines.addLast(ls.optString(i));
+                while (weekLines.size() > LTK_LOG_MAX) weekLines.removeFirst();
+            }
+            weekNext = x.optInt("next", weekNext);
+            weekRunning = x.optBoolean("running");
+            if (ls != null && ls.length() > 0) {
+                android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
+                java.util.Iterator<String> it = weekLines.descendingIterator();
+                while (it.hasNext()) {
+                    ltkAppend(sb, it.next().replace("  🧠 ", ""));
+                    if (it.hasNext()) sb.append('\n');
+                }
+                weekLog.setText(sb);
+            }
+            applyWeek(x.optJSONObject("week"), x.optInt("normal_done", -1));
+            refreshWeek();
+        }, "week_status", tab, weekNext);
+    }
+
+    private void applyWeek(JSONObject w, int normalDone) {
+        if (weekTitle == null) return;
+        Context c = getContext();
+        List<String> pn = ltkNameList();
+        weekParty.setText("👥 Mời vào tổ đội: " + (pn.isEmpty() ? "chưa điền tên, dùng tên ở phòng bên trên" : TextUtils.join(", ", pn))
+                + (ltkBots.isChecked() ? " + tab bot rảnh" : "") + ". Bấm đây để sửa ở tab 👥 Tổ đội ›");
+        weekPeople.removeAllViews();
+        weekPhase = w == null ? "" : w.optString("phase");
+        String[] keys = {"normal", "special"}, names = {"PB thường", "PB đặc biệt"};
+        for (int i = 0; i < 2; i++) {
+            JSONObject p = w == null ? null : w.optJSONObject(keys[i]);
+            int done = p != null ? p.optInt("done") : i == 0 && normalDone >= 0 ? normalDone : 0;
+            weekBar[i].setProgress(done);
+            int cur = p == null || p.isNull("current") ? 0 : p.optInt("current");
+            weekCount[i].setText(names[i] + "  " + done + "/40" + (cur > 0 ? "  ·  đang ải " + cur : "")
+                    + (p != null && p.optInt("losses") > 0 ? "  ·  thua " + p.optInt("losses") : ""));
+        }
+        JSONArray st = w == null ? null : w.optJSONArray("steps");
+        String[] chips = {"1 · Thường", "2 · Tổ đội", "3 · Đặc biệt"};
+        for (int i = 0; i < 3; i++) {
+            JSONObject s = st == null ? null : st.optJSONObject(i);
+            String v = s == null ? "" : s.optString("state");
+            int col = "done".equals(v) ? Ui.OK : "run".equals(v) ? Ui.ACCENT : "fail".equals(v) ? Ui.BAD : "stop".equals(v) ? Ui.WARN : Ui.DIM;
+            weekStep[i].setText(("done".equals(v) ? "✅ " : "run".equals(v) ? "▶ " : "fail".equals(v) ? "❌ " : "stop".equals(v) ? "⏹ "
+                    : "skip".equals(v) ? "⏭ " : "") + chips[i]);
+            weekStep[i].setTextColor(col);
+            weekStep[i].setBackground(Ui.round(c, (col & 0x00FFFFFF) | 0x33000000, 99));
+        }
+        if (w == null) {
+            weekTitle.setText(weekRunning ? "📅 Đang chuẩn bị…" : "📅 Chưa chạy");
+            weekTitle.setTextColor(Ui.TEXT);
+            weekState.setText("Điền tên người cần mời rồi bấm ▶ Đi PB tuần.");
+            weekState.setTextColor(Ui.DIM);
+            return;
+        }
+        String note = w.optString("note");
+        boolean ok = !weekRunning && note.startsWith("XONG");
+        weekTitle.setText("normal".equals(weekPhase) ? "🚪 PB tuần thường" : "party".equals(weekPhase) ? "👥 Đang lập tổ đội"
+                : "special".equals(weekPhase) ? "✨ PB tuần đặc biệt" : "guest".equals(weekPhase) ? "🤖 Tab phụ trong phòng"
+                : ok ? "🎉 Xong phó bản tuần" : weekRunning ? "📅 Đang chuẩn bị…" : "📅 Đã dừng");
+        weekTitle.setTextColor(ok ? Ui.OK : weekRunning ? Ui.TEXT : Ui.WARN);
+        weekState.setText((w.optBoolean("in_battle") ? "⚔ " : "") + note);
+        weekState.setTextColor(ok ? Ui.OK : note.startsWith("lỗi") ? Ui.BAD : Ui.TEXT);
+        for (String k : new String[]{"room", "members"}) {
+            JSONArray ms = w.optJSONArray(k);
+            for (int i = 0; ms != null && i < ms.length(); i++) {
+                JSONObject m = ms.optJSONObject(i);
+                if (m == null) continue;
+                LinearLayout row = Ui.row(c);
+                row.setPadding(0, Ui.dp(c, 3), 0, Ui.dp(c, 3));
+                TextView nm = Ui.text(c, "🧑 " + m.optString("name"), 14, Ui.TEXT);
+                nm.setTypeface(Typeface.DEFAULT_BOLD);
+                row.addView(nm, new LinearLayout.LayoutParams(Ui.dp(c, 130), -2));
+                String s = m.optString("state");
+                TextView ch = ltkChip(c, (m.optBoolean("ok") ? "✅ " : "") + s,
+                        m.optBoolean("ok") ? Ui.OK : s.startsWith("người lạ") ? Ui.BAD : s.startsWith("đã") ? Ui.ACCENT : Ui.DIM);
+                ch.setSingleLine(false);
+                row.addView(ch, new LinearLayout.LayoutParams(0, -2, 1f));
+                weekPeople.addView(row);
+            }
+        }
+    }
+
+    private void refreshWeek() {
+        if (weekStart == null) return;
+        weekStart.setEnabled(!weekRunning);
+        weekStart.setAlpha(weekRunning ? 0.4f : 1f);
+        boolean go = weekRunning && ("normal".equals(weekPhase) || "party".equals(weekPhase));
+        weekGo.setEnabled(go);
+        weekGo.setAlpha(go ? 1f : 0.4f);
+        weekStop.setEnabled(weekRunning);
+        weekStop.setAlpha(weekRunning ? 1f : 0.4f);
+        for (View v : weekNames) v.setEnabled(!weekRunning);
+        for (View v : new View[]{weekNormal, weekSpecial, weekRecruit, weekLoss}) v.setEnabled(!weekRunning);
     }
 
     // ---------- Boss + Ải truyền thuyết TS Legend (realm/boss_api.py, dùng chung kết nối TS Legend) ----------
@@ -1737,6 +2012,7 @@ class AccountPanel extends LinearLayout {
         if (pbRunning) { toast("Đang chạy phó bản — dừng phó bản (📋 Daily) trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         if (partyRunning) { toast("Tab này đang ở 👥 Tổ đội — dừng bên đó trước"); return; }
+        if (weekRunning) { toast("Đang đi PB tuần — dừng bên 📅 PB tuần trước"); return; }
         if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 🎪 Hoạt động trước"); return; }
         JSONObject o = new JSONObject();
         try {
@@ -2025,7 +2301,7 @@ class AccountPanel extends LinearLayout {
         if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
         if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
         if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
-        if (pbRunning || ltkRunning || bossRunning || dailyRunning || partyRunning) { toast("Đang chạy việc khác — dừng trước"); return; }
+        if (pbRunning || ltkRunning || bossRunning || dailyRunning || partyRunning || weekRunning) { toast("Đang chạy việc khác — dừng trước"); return; }
         String mode = spX1.isChecked() ? "x1" : spX2.isChecked() ? "x2" : "x3";
         prefs.edit().putString("sp_mode", mode).putString("sp_target", spTarget.getText().toString())
                 .putString("sp_gold", spGold.getText().toString()).putBoolean("sp_auto", spAuto.isChecked())
@@ -2579,7 +2855,7 @@ class AccountPanel extends LinearLayout {
      */
     private void goEvent(String mode, String name) {
         if (mode == null) return;
-        if (bossRunning || ltkRunning || dailyRunning) { toast("Đang chạy việc khác — bấm Dừng trước rồi Đi ngay lại"); return; }
+        if (bossRunning || ltkRunning || dailyRunning || weekRunning) { toast("Đang chạy việc khác — bấm Dừng trước rồi Đi ngay lại"); return; }
         boolean ltk = "2k".equals(mode), daily = "world".equals(mode) || "bossdb".equals(mode);
         if (!ltk && !daily && evRadio.get(mode) == null) { toast(name + ": bot chưa làm được"); return; }
         Context c = getContext();
@@ -2688,7 +2964,7 @@ class AccountPanel extends LinearLayout {
      * Python (realm/boss_api.run_chain) lo phần chờ giờ mở, bỏ event đã xong / hết giờ, sang event kế, Dừng là dừng cả chuỗi.
      */
     private void goChain() {
-        if (bossRunning || ltkRunning || dailyRunning) { toast("Đang chạy việc khác — bấm Dừng trước"); return; }
+        if (bossRunning || ltkRunning || dailyRunning || weekRunning) { toast("Đang chạy việc khác — bấm Dừng trước"); return; }
         java.util.Calendar now = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
         int wd = (now.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7;
         int min = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE);
@@ -2811,6 +3087,7 @@ class AccountPanel extends LinearLayout {
         if (pbRunning) { toast("Đang chạy phó bản — dừng phó bản (📋 Daily) trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         if (partyRunning) { toast("Tab này đang ở 👥 Tổ đội — dừng bên đó trước"); return; }
+        if (weekRunning) { toast("Đang đi PB tuần — dừng bên 📅 PB tuần trước"); return; }
         String mode = bossModeTower.isChecked() ? "tower" : bossModeVs.isChecked() ? "vucsau"
                 : bossModeWorld.isChecked() ? "world" : bossModeBc.isChecked() ? "bcdb" : bossModeLd.isChecked() ? "loidai"
                 : bossModeTg.isChecked() ? "tamgioi" : bossModeTt.isChecked() ? "thiengioi"
@@ -3902,6 +4179,7 @@ class AccountPanel extends LinearLayout {
         if (pbRunning) { toast("Đang chạy phó bản — dừng phó bản (📋 Daily) trước"); return; }
         if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 🎪 Hoạt động trước"); return; }
         if (partyRunning) { toast("Đang lập tổ đội — đợi đủ đội hoặc dừng bên 👥 Tổ đội trước"); return; }
+        if (weekRunning) { toast("Đang đi PB tuần — dừng bên 📅 PB tuần trước"); return; }
         prefs.edit().putBoolean("ltk_smart", ltkSmart.isChecked()).putBoolean("ltk_cart", ltkCart.isChecked())
                 .putString("ltk_fails", ltkFails.getText().toString()).apply();
         JSONObject o = new JSONObject();
@@ -3930,6 +4208,7 @@ class AccountPanel extends LinearLayout {
         if (pbRunning) { toast("Đang chạy phó bản — dừng phó bản (📋 Daily) trước"); return; }
         if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 🎪 Hoạt động trước"); return; }
         if (partyRunning) { toast("Đang lập tổ đội — dừng bên 👥 Tổ đội trước"); return; }
+        if (weekRunning) { toast("Đang đi PB tuần — dừng bên 📅 PB tuần trước"); return; }
         SharedPreferences.Editor ed = prefs.edit();
         for (int i = 0; i < ltkNames.length; i++) ed.putString("ltk_name" + i, ltkNames[i].getText().toString().trim());
         ed.putBoolean("ltk_bots", ltkBots.isChecked()).putBoolean("ltk_auto", ltkAuto.isChecked())
@@ -4726,6 +5005,7 @@ class AccountPanel extends LinearLayout {
         if (pbRunning) { toast("Đang chạy phó bản — dừng phó bản (📋 Daily) trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         if (partyRunning) { toast("Tab này đang ở 👥 Tổ đội — dừng bên đó trước"); return; }
+        if (weekRunning) { toast("Đang đi PB tuần — dừng bên 📅 PB tuần trước"); return; }
         if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 🎪 Hoạt động trước"); return; }
         hnLoading = true;
         hnLoaded = false;
@@ -4742,6 +5022,7 @@ class AccountPanel extends LinearLayout {
         if (pbRunning) { toast("Đang chạy phó bản — dừng phó bản (📋 Daily) trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         if (partyRunning) { toast("Tab này đang ở 👥 Tổ đội — dừng bên đó trước"); return; }
+        if (weekRunning) { toast("Đang đi PB tuần — dừng bên 📅 PB tuần trước"); return; }
         if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 🎪 Hoạt động trước"); return; }
         saveSoulOpts();
         hnRunning = true;
@@ -4877,6 +5158,7 @@ class AccountPanel extends LinearLayout {
         if (pbRunning) { toast("Đang chạy phó bản — dừng phó bản (📋 Daily) trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         if (partyRunning) { toast("Tab này đang ở 👥 Tổ đội — dừng bên đó trước"); return; }
+        if (weekRunning) { toast("Đang đi PB tuần — dừng bên 📅 PB tuần trước"); return; }
         if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 🎪 Hoạt động trước"); return; }
         if (hnRunning) { toast("Đang ghép / rút — dừng trước"); return; }
         if (!hnAlive) { toast("Chưa kết nối — bấm ⟳ Tải lại túi hồn trước"); return; }
@@ -4897,6 +5179,7 @@ class AccountPanel extends LinearLayout {
         if (pbRunning) { toast("Đang chạy phó bản — dừng phó bản (📋 Daily) trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
         if (partyRunning) { toast("Tab này đang ở 👥 Tổ đội — dừng bên đó trước"); return; }
+        if (weekRunning) { toast("Đang đi PB tuần — dừng bên 📅 PB tuần trước"); return; }
         if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 🎪 Hoạt động trước"); return; }
         if (hnRunning) { toast("Đang ghép / rút — dừng trước"); return; }
         if (!hnAlive) { toast("Chưa kết nối — bấm ⟳ Tải lại túi hồn trước"); return; }
@@ -6168,6 +6451,7 @@ class AccountPanel extends LinearLayout {
             if (ltkRunning || curSec == SEC_LTK) pollLtk();
             if (bossRunning || curSec == SEC_BOSS) pollBoss();
             if (partyRunning || curSec == SEC_PARTY) pollParty();
+            if (weekRunning || curSec == SEC_WEEK) pollWeek();
             if (dailyRunning || curSec == SEC_DAILY) pollDaily();
             if (curSec == SEC_DAILY) pollGift();
             if (spRunning || !spBusy.isEmpty() || (curSec == SEC_LOHK && xqTab == 1)) pollSpin();
