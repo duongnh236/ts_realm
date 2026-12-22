@@ -61,8 +61,13 @@ def inv_equip(tab, unit, bag_slot):
         return _j({"ok": False, "error": "chưa kết nối"})
     if (getattr(c, "roster", None) or {}).get("battle"):
         return _j({"ok": False, "error": "đang trong trận — đợi hết trận rồi thay"})
-    I.equip(c, int(unit), int(bag_slot))
-    return _j({"ok": True})
+    if _BUSY.get(tab):
+        return _j({"ok": False, "error": "đang thay đồ"})
+    try:
+        ok = I.equip_wait(c, int(unit), int(bag_slot))
+    except Exception as e:                                  # VPN rớt / không chèn được gói
+        return _j({"ok": False, "error": str(e)})
+    return _j({"ok": True} if ok else {"ok": False, "error": "game không nhận lệnh mặc món này"})
 
 
 def inv_apply(tab, unit, items_json="[]"):
@@ -83,9 +88,15 @@ def inv_apply(tab, unit, items_json="[]"):
 
     def work():
         try:
-            n, miss = I.apply_set(c, unit, items, log=lambda m: _add(tab, m))
-            _add(tab, "✅ Thay xong %d món%s" % (n, (" · không thấy trong túi: " + ", ".join(miss)) if miss else
-                                              "" if n else " (đang mặc đúng bộ rồi)"))
+            n, miss, refused = I.apply_set(c, unit, items, log=lambda m: _add(tab, m))
+            m = "%s Thay xong %d món" % ("⚠️" if miss or refused else "✅", n)
+            if miss:
+                m += " · không thấy trong túi %d đang mở (thử đổi túi trong game): " % I.state(c)["bag_no"] + ", ".join(miss)
+            if refused:
+                m += " · game không nhận: " + ", ".join(refused)
+            if not (n or miss or refused):
+                m += " (đang mặc đúng bộ rồi)"
+            _add(tab, m)
         except Exception as e:
             _add(tab, "Lỗi thay đồ: %s" % e)
         finally:
