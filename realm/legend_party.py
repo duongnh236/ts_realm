@@ -42,19 +42,15 @@ def _wait(c, cond, timeout, stop, sleep):
 
 
 def walk(c, pts, stop, sleep=time.sleep, log=print, warped=None):
-    """Đi theo các điểm. VPN: game tự đi tới điểm cuối (tự gửi C:14-08 khi bước vào cửa); bot: bước ~85 px / 0,4 s."""
+    """Đi theo các điểm. VPN: dắt nhân vật trong game đi theo đường (game tự gửi C:14-08 khi bước vào cửa); bot: bước
+    ~85 px / 0,4 s."""
     from . import legend_walk as W
     from .legend_team import direction
     if not pts:
         return True
     vpn = bool(getattr(c, "vpn", False))
-    if vpn and not getattr(c, "_walk_fallback", False):
-        p = pts[-1]
-        q = getattr(c, "pos", None) or pts[0]
-        W.step(c, direction(q, p), p[0], p[1])
-        W.arrive(c, p, timeout=25.0, near=40, sleep=sleep, log=log, warped=warped)
-        if not getattr(c, "_walk_fallback", False):
-            return True
+    if vpn:
+        return W.follow(c, pts, warped=warped, stop=stop, sleep=sleep, log=log) or _alive(c, stop)
     cur = getattr(c, "pos", None) or pts[0]
     for p in tk.resample(cur, pts, step=85):
         if not _alive(c, stop):
@@ -62,8 +58,7 @@ def walk(c, pts, stop, sleep=time.sleep, log=print, warped=None):
         if warped is not None and warped():
             return True
         W.step(c, direction(cur, p), p[0], p[1])
-        if not vpn or getattr(c, "_walk_fallback", False):
-            c.pos = p
+        c.pos = p
         cur = p
         sleep(W.pace(0.4))
     return True

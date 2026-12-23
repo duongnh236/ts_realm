@@ -299,19 +299,15 @@ class _Ctx:
                                                        (" — server: " + why[:120]) if why else "")
 
     def walk(self, pts, warped=None):
-        """Đi theo đường đã ghi tới điểm cuối. Bot: bước ~85 px / 0,4 s. VPN: cho nhân vật trong game tự đi tới điểm
-        cuối (game tự tìm đường, đi vào cửa / vùng thì game tự gửi C:14-08). -> False nếu bị dừng / mất kết nối."""
+        """Đi theo đường đã ghi tới điểm cuối. Bot: bước ~85 px / 0,4 s. VPN: dắt nhân vật trong game đi
+        theo từng đoạn của đường đó (đi vào cửa / vùng thì game tự gửi C:14-08). -> False nếu bị dừng / mất kết nối."""
         from . import legend_walk as W
         from .legend_team import direction
         if not pts:
             return True
-        if self.vpn and not getattr(self.c, "_walk_fallback", False):
-            p = pts[-1]
-            q = getattr(self.c, "pos", None) or pts[0]
-            W.step(self.c, direction(q, p), p[0], p[1])
-            W.arrive(self.c, p, timeout=12.0, near=40, sleep=self.sleep, log=self.log, warped=warped)
-            if not getattr(self.c, "_walk_fallback", False):
-                return True
+        if self.vpn:
+            ok = W.follow(self.c, pts, warped=warped, stop=self.stop, sleep=self.sleep, log=self.log)
+            return ok or (self.c.alive and not self.stop())
         from .tower2k import resample
         cur = getattr(self.c, "pos", None) or pts[0]
         for p in resample(cur, pts, step=85):
@@ -322,8 +318,7 @@ class _Ctx:
             if self.battle:
                 self.wait_end()
             W.step(self.c, direction(cur, p), p[0], p[1])
-            if not self.vpn or getattr(self.c, "_walk_fallback", False):
-                self.c.pos = p
+            self.c.pos = p
             cur = p
             self.sleep(W.pace(0.4))
         return True

@@ -72,6 +72,8 @@ class VpnClient(SoulClient):
         self.alive = False
         self.user = "Game thật"
         self.sent_frames = 0
+        self.walk_log = []               # [(giờ, (x, y))] các bước C:06-01 game vừa gửi
+        self.door_at = 0.0               # giờ game gửi C:14-08 gần nhất (chạm cửa / vùng)
 
     def connect(self, *a, **k):
         raise RuntimeError("chế độ Game thật: đăng nhập trong app game, không đăng nhập lại từ bot")
@@ -238,6 +240,7 @@ class Tap:
                 # chỉ ra lệnh khi AUTO 📡 bật nên luôn đánh thông minh: không theo client.live_smart (lg_live_set lúc
                 # Boss / PB đang chạy đặt False rồi không ai đặt lại -> bật lại AUTO ở cửa sổ nổi mà toàn Đấu Vật)
                 smart = property(lambda self: True)
+                holds_game = False
 
             f = TapFighter(self.c, smart=True, log=lambda m: self._line("🧠 " + m) if AUTO["on"] else None)
             self._real_turn = f._turn
@@ -252,6 +255,22 @@ class Tap:
                 sess._SESS[TAB] = self.c           # Lật ô / Hồn / Rule của tab VPN dùng kết nối này
         except Exception:
             pass
+        self.refresh_block()
+
+    def bot_fighting(self):
+        """Đang có bộ đánh của bot (PB · Daily · Tháp · Boss · 2K…) lo trận trên kết nối này. Bot gắn vào giữa trận thì
+        trận đó nó không theo dõi được -> chưa tính, để game đánh nốt."""
+        for fn in list(self.c.listeners):
+            f = getattr(fn, "__self__", None)
+            if getattr(f, "holds_game", False) and (f.battle or not (self.fighter and self.fighter.battle)):
+                return True
+        return False
+
+    def refresh_block(self):
+        held = self.bot_fighting()
+        if held != _HELD[0]:
+            _HELD[0] = held
+            _apply_block()
 
     def _new_turn(self, is_open):
         self.turn_open = is_open      # đã S:34-01, server chưa đánh (S:32-01): còn nhận lệnh
@@ -291,7 +310,7 @@ class Tap:
             with _LOCK:
                 if tid != self.turn_id:
                     return
-                if not AUTO["on"] and not self.game_dropped:
+                if not (AUTO["on"] or self.game_dropped):
                     return                         # vừa tắt AUTO; lệnh của game đã bị chặn thì bot đánh nốt lượt này
                 mine = {u.pos for u in self.fighter.units.values() if u.mine and u.alive}
                 if self.bot_acted or (self.acted and mine <= self.acted):
@@ -307,6 +326,25 @@ class Tap:
                 self._line("🧠 lỗi AUTO: %s" % e)
 
         threading.Thread(target=go, daemon=True, name="vpn-auto").start()
+
+    def _rescue(self):
+        """Lệnh lượt của game vừa bị chặn vì bot đang lo trận: bot không ra lệnh thì server chờ hết giờ (~30 giây)
+        -> sau 2,5 giây chưa thấy lệnh nào của bot thì AUTO 📡 đánh thay lượt này."""
+        tid = self.turn_id
+
+        def go():
+            time.sleep(RESCUE)
+            with _LOCK:
+                if tid != self.turn_id or not self.turn_open or self.bot_acted or self.fighter is None:
+                    return
+                self.bot_acted = True
+            self._line("🧠 bot không ra lệnh lượt này — AUTO đánh thay")
+            try:
+                self._real_turn(())
+            except Exception as e:
+                self._line("🧠 lỗi AUTO: %s" % e)
+
+        threading.Thread(target=go, daemon=True, name="vpn-rescue").start()
 
     def new_file(self):
         if self.pcap is not None:
@@ -372,8 +410,12 @@ class Tap:
         if d == "C" and not bot and (op, sub) == (0x06, 0x01) and len(pkt) >= 14:
             try:
                 self.c.pos = struct.unpack_from("<HH", pkt, 10)   # game tự đi: giữ vị trí cho bot (Boss thế giới)
+                self.c.walk_log.append((time.time(), self.c.pos))      # legend_walk.follow
+                del self.c.walk_log[:-40]
             except Exception:
                 pass
+        if d == "C" and not bot and (op, sub) == (0x14, 0x08):
+            self.c.door_at = time.time()             # game chạm cửa / vùng sự kiện: nhân vật dừng tại đó
         if d == "C" and not bot and (op, sub) not in ((0x06, 0x01), (0x0A, 0x00)):
             self.c.last_game_act = time.time()       # người chơi đang thao tác: 🎁 quà bạn bè đợi rồi mới chèn gói
         if d == "C" and not bot and (op, sub) == (0x14, 0x06):
@@ -381,8 +423,10 @@ class Tap:
         if d == "C" and not bot and (op, sub) == (0x78, 0x02) and len(pkt) >= 33:
             self.c.game_triple = struct.unpack_from("<3q", pkt, 9)    # game tự ghép hồn: bot bỏ 3 hồn này khi server trả
         if d == "C" and (op, sub) == (0x32, 0x01):
-            if not bot and AUTO["on"]:
-                self.game_dropped = True             # AUTO bật: GameVpn chặn lệnh lượt của game, không tới server
+            if not bot and (AUTO["on"] or _HELD[0]):
+                if not self.game_dropped and not self.bot_acted and (_HELD[0] or _boss_busy()):
+                    self._rescue()
+                self.game_dropped = True             # GameVpn chặn lệnh lượt của game, không tới server
             else:
                 # người chơi / auto của game / bot PB · 2K · Boss đã ra lệnh -> AUTO 📡 không ra lệnh lần 2
                 # (pcap 14/12: PB ra lệnh ngay đầu lượt, 1,2 giây sau AUTO 📡 gửi thêm 1 bộ lệnh -> buff trùng)
@@ -393,6 +437,12 @@ class Tap:
                 elif self.fighter is not None:       # lệnh cũ của bot còn sót: đừng tưởng server từ chối skill
                     self.fighter.sent.pop(pos, None)
                     self.fighter.sent_to.pop(pos, None)
+        if d == "C" and bot and (op, sub) == (0x13, 0x01) and self.turn_open and self.fighter is not None:
+            # bot gọi võ tướng = lệnh lượt này của nhân vật: ra thêm lệnh nhân vật là mất lượt gọi (pcap 23/12)
+            me = next((u.pos for u in self.fighter.units.values() if u.main), None)
+            if me is not None:
+                self.acted.add(me)
+                self.bot_acted = True
         if d == "S" and (op, sub) == (0x34, 0x01):
             self.turn_id += 1
             self._new_turn(True)
@@ -403,6 +453,8 @@ class Tap:
                 self.c._on(bytes(pkt))
             except Exception:
                 self.errors += 1
+            if op == 0x0B or (op, sub) == (0x34, 0x01):
+                self.refresh_block()
             if op == 0x0B and sub == 0x00 and self.fighter is not None:
                 self.last_battle = self._battle()
 
@@ -532,6 +584,8 @@ def swallow_reply(code, secs=8.0):
         pass
 
 
+RESCUE = 2.5           # giây đợi bot ra lệnh sau khi lệnh lượt của game bị chặn
+_HELD = [False]        # bot đang lo trận (Tap.bot_fighting): chặn lệnh lượt của game
 _BOT_BLOCK = []        # gói game bot (Boss / sự kiện…) đang chặn
 GAME_CMD = 0x3201      # C:32-01 lệnh lượt của game
 
@@ -545,15 +599,22 @@ def block(codes):
 
 def _apply_block():
     """pcap 16/12 00:17: auto của game gửi C:32-01 (Đấu Vật) ngay 20 ms sau S:34-01 -> AUTO 📡 đợi 1,2 s thấy "người
-    chơi đã ra lệnh" nên lượt nào cũng bỏ qua = bật mà không chạy. AUTO bật: chặn lệnh lượt của game, bot ra lệnh."""
+        người chơi đã ra lệnh" nên lượt nào cũng bỏ qua = bật mà không chạy. AUTO bật: chặn lệnh lượt của game, bot ra lệnh.
+    pcap 23/12: server lấy lệnh tới SAU CÙNG của mỗi ô. PB / Daily / Boss quân đoàn của bot đang đánh mà auto của game gửi
+    sau 20–50 ms thì đè lệnh bot (mất lượt gọi võ tướng, skill chồng nhau) -> bot đang lo trận cũng chặn."""
     codes = list(_BOT_BLOCK)
-    if AUTO["on"] and GAME_CMD not in codes:
+    if (AUTO["on"] or _HELD[0]) and GAME_CMD not in codes:
         codes.append(GAME_CMD)
     try:
         from java import jarray, jclass, jint
         jclass("com.fen.tsrealm.GameVpn").block(jarray(jint)(codes))
     except Exception:
         pass
+
+
+def refresh_block():
+    if _TAP is not None:
+        _TAP.refresh_block()
 
 
 def hide_talk(on):

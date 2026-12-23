@@ -19,6 +19,7 @@ Giao thức lấy từ capture VPN 19/12/2026 17:50–18:28 (legend_vpn_20261219
 """
 from __future__ import annotations
 
+import math
 import re
 import struct
 import time
@@ -31,7 +32,8 @@ TOTAL = 18
 class Tower:
     """Dữ liệu riêng của 1 tháp 18 tầng (Địa Ngục ở file này, Thiên Đường ở legend_heaven.py)."""
 
-    def __init__(self, mode, title, icon, act, base, out, fight, guards, routes, exit_npc=3, npc_stages=()):
+    def __init__(self, mode, title, icon, act, base, out, fight, guards, routes, exit_npc=3, npc_stages=(),
+                 ends=()):
         self.mode, self.title, self.icon = mode, title, icon
         self.act = act                           # thân C:4d-03
         self.base = base                         # tầng n = map base + n
@@ -39,6 +41,27 @@ class Tower:
         self.guards, self.routes = guards, routes
         self.exit_npc = exit_npc                 # NPC tầng 18 bấm để mở hộp thoại Về thành
         self.npc_stages = npc_stages             # (tầng, ải) phải bấm NPC thay vì chạm
+        self.ends = ends                         # chỗ đứng khi chạm thần canh 3 từng tầng
+
+    def touch(self, floor, stage):
+        """Chỗ nhân vật đứng lúc game báo chạm vùng thần canh (C:14-08) trong capture đi tay. Ải 1, 2 = điểm đầu của
+        đường sang ải kế; ải phải bấm NPC -> None."""
+        if (floor, stage) in self.npc_stages:
+            return None
+        return self.routes[floor - 1][stage][0] if stage < 3 else self.ends[floor - 1]
+
+    def vpn_route(self, floor, stage, route, pos=None):
+        """Game thật: đường đã ghi dừng trước vùng thần canh tới ~90 px -> nối tới chỗ chạm + 40 px, bước vào là game tự
+        báo chạm. Dừng ngoài vùng (tới 22/12) thì phải đợi bot tự gửi, rồi lúc đi ải sau lại vướng đúng vùng này."""
+        t = self.touch(floor, stage)
+        if t is None:
+            return route
+        if math.dist(route[-1], t) > 150:        # Thiên Đường tầng 18 ải 1: đoạn đi tay không dẫn tới vùng
+            route = []
+        q = route[-2] if len(route) > 1 and math.dist(route[-1], t) < 5 else route[-1] if route else pos or t
+        n = math.dist(q, t)
+        over = [(int(t[0] + (t[0] - q[0]) * 40 / n), int(t[1] + (t[1] - q[1]) * 40 / n))] if n else []
+        return list(route) + [t] + over
 
     def floor_of(self, scene):
         """Map -> tầng 1..18, ngoài tháp = None."""
@@ -161,13 +184,18 @@ ROUTES = [
     ),
 ]
 
+# Chỗ đứng lúc chạm cai ngục 3 của từng tầng (C:06-01 đầu tiên sau trận)
+ENDS = [(520, 1023), (534, 1030), (566, 1039), (497, 1034), (487, 1021), (505, 1023),
+        (512, 1030), (478, 1032), (486, 1030), (482, 1035), (454, 1031), (440, 1033),
+        (441, 1021), (478, 1030), (505, 1032), (479, 1026), (459, 1030), (546, 314)]
+
 _GO = r"(?:Địa Ngục|Thang Thiên) tầng %s: đi tới chạm (.+?) (?:cai ngục|thần canh)"
 _NEXT = re.compile(r"[Qq]ua ải (\d)/3!")
 _FLOOR = re.compile(r"[Qq]ua tầng (\d+)!")
 
 
 HELL = Tower("dianguc", "18 Tầng Địa Ngục", "🔥", b"\x07\x01", 60910, "/นรก ออก", "/นรก สู้", GUARDS, ROUTES,
-             npc_stages=((18, 2),))
+             npc_stages=((18, 2),), ends=ENDS)
 
 
 def parse_sys(pkt):
@@ -267,17 +295,17 @@ def run_tower(tw, client, max_losses=3, smart=True, log=print, should_stop=lambd
         client.send(0x20, 0x02, b"\x08")
         client.send(0x14, 0x01, struct.pack("<H", stage))
 
-    def challenge(stage, route, by_npc):
+    def challenge(floor, stage, route, by_npc):
         """Đi tới cai ngục rồi chạm / bấm. -> "fight", hộp thoại (chữ, nút) hoặc None (server không cho đánh)."""
         n0 = ctx.fighter.battles
         t0 = time.time()
         fighting = (lambda: ctx.battle or ctx.fighter.battles > n0)
-        ctx.walk(route, warped=fighting)
+        ctx.walk(tw.vpn_route(floor, stage, route, getattr(client, "pos", None)) if ctx.vpn else route, warped=fighting)
         if fighting():
             return "fight"
         if should_stop() or not client.alive:
             return None
-        if ctx.vpn and ctx.wait_start(n0, 2.5):          # game đi vào vùng cai ngục thì tự gửi C:14-08
+        if ctx.vpn and not by_npc and ctx.wait_start(n0, 0.6):   # game đi vào vùng cai ngục thì tự gửi C:14-08
             return "fight"
 
         def answer(timeout):
@@ -358,7 +386,7 @@ def run_tower(tw, client, max_losses=3, smart=True, log=print, should_stop=lambd
             st["current"] = st["floor"] = floor
             st["state"] = "Tầng %d/18 · ải %d/3 · %s" % (floor, stage, name)
             paths = tw.routes[floor - 1]
-            if retry:
+            if retry and not ctx.vpn:                      # VPN: đi từ điểm gần chỗ đang đứng nhất
                 route = paths[stage - 1][-2:]
             elif resumed and stage > 1:
                 route = [p for r in paths[:stage] for p in r]
@@ -370,7 +398,7 @@ def run_tower(tw, client, max_losses=3, smart=True, log=print, should_stop=lambd
             t0 = time.time()
             ctx.d.turns = 0
             again = False
-            r = challenge(stage, route, by_npc)
+            r = challenge(floor, stage, route, by_npc)
             if r is None:
                 if should_stop():
                     break

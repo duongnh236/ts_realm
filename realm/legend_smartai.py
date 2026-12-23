@@ -336,9 +336,10 @@ HAND_SLOT = 3       # EItemFitType.Equip_Hand: ô trang bị thứ 3 = vũ khí
 def _equip_blocks():
     """Độ dài có thể của khối 6 ô trang bị trong S:0f-08. Client H5 cũ: 6 x ThingData 35 byte = 210. Server TS
     Legend hiện tại (capture 10/12): ô trống 14 byte, ô có đồ 56 byte (ThingData nằm từ byte 35 của ô... khớp
-    Id / số lượng / cấp cường hoá) -> 84 + 42 x số ô có đồ."""
-    out = [THING * EQUIPS]
-    out += [14 * EQUIPS + 42 * k for k in range(EQUIPS + 1)]
+    Id / số lượng / cấp cường hoá) -> 84 + 42 x số ô có đồ. Đúng cho mọi capture tới 23/12: 6 x 35 + 21 cho mỗi món
+    Thần Trang (kind 90) = 210 + 21k -> thử trước."""
+    out = [THING * EQUIPS + 21 * k for k in range(EQUIPS + 1)]
+    out += [L for L in (14 * EQUIPS + 42 * k for k in range(EQUIPS + 1)) if L not in out]
     return out
 
 
@@ -367,11 +368,12 @@ def _pet_head(b, o):
 
 
 def _pet_head_full(b, o):
-    """Như _pet_head + cấp 1..250 và độ dài tên hợp lý (tránh trùng nhầm mã đồ trong khối trang bị)."""
+    """Như _pet_head + độ dài tên hợp lý (tránh trùng nhầm mã đồ trong khối trang bị). KHÔNG chặn trần cấp:
+    22/12 võ tướng lên cấp 251, chỗ này đòi <= 250 nên bỏ mất 3/4 võ tướng (tủ đồ, gọi võ tướng, skill vũ khí)."""
     if not _pet_head(b, o):
         return False
     q = o + 3 + 4 + 1 + 4 + 2 + 12 + 1 + 1 + 1 + 2
-    if not (q < len(b) and b[o + 7] <= 250 and b[q] <= 48 and q + 1 + b[q] + 3 <= len(b)):
+    if not (q < len(b) and b[q] <= 48 and q + 1 + b[q] + 3 <= len(b)):
         return False
     lvs = b[q + 1 + b[q]:q + 1 + b[q] + 3]
     return 1 <= max(lvs) and max(lvs) <= 20              # cấp 3 skill: con thật luôn có skill cấp >= 1
@@ -457,7 +459,7 @@ def parse_pets(b):
             slot, nid, lv, name, lvs, q = _pet_rec(b, o)
         except (struct.error, IndexError):
             break
-        L = next((L for L in _equip_blocks() if q + L + 9 <= len(b) and
+        L = next((L for L in lens(q) if q + L + 9 <= len(b) and
                   (k == n - 1 or _pet_head_full(b, q + L + 9))), None)
         if L is None:
             break
@@ -1346,14 +1348,32 @@ class SmartAI:
 
 
 # ---------------------------------------------------------------- theo dõi trận + gửi lệnh
+def _vpn_auto_on(c):
+    if not getattr(c, "vpn", False):
+        return False
+    from . import vpn_tap
+    return bool(vpn_tap.AUTO["on"])
+
+
+def _vpn_refresh(c):
+    """Báo vpn_tap tính lại có phải chặn lệnh lượt của game không (bot vừa gắn / gỡ bộ đánh)."""
+    if getattr(c, "vpn", False):
+        from . import vpn_tap
+        vpn_tap.refresh_block()
+
+
 class Fighter:
     """Gắn vào LegendClient (listener): theo dõi trận, mỗi S:34-01 gửi lệnh cho nhân vật + võ tướng của mình.
 
     ``smart`` False = đánh thường (Đấu Vật) vào con địch đầu tiên như legend_pb. ``result`` sau mỗi trận:
     "won" / "lost" / None."""
 
+    holds_game = True               # game thật (VPN): đang gắn thì lệnh lượt của game bị chặn, chỉ bot ra lệnh
+
     @property
     def smart(self):
+        if _vpn_auto_on(self.c):         # 🧠 AUTO 📡 đang bật thì trận nào cũng đánh thông minh, kể cả bot mở lúc tắt
+            return True
         v = getattr(self.c, "live_smart", None)
         return self._smart if v is None else bool(v)
 
@@ -1395,12 +1415,14 @@ class Fighter:
                 except Exception:
                     pass
         client.listeners.append(self.on_packet)
+        _vpn_refresh(client)
 
     def detach(self):
         try:
             self.c.listeners.remove(self.on_packet)
         except ValueError:
             pass
+        _vpn_refresh(self.c)
 
     def _say(self, msg):
         self.lines.append(msg)
@@ -1783,7 +1805,7 @@ class Fighter:
 
     def _call_pet(self, skip):
         """Gọi 1 võ tướng đang mang mà chưa có trên sân (C:13-01 thay lệnh nhân vật lượt này). Con đã ra sân rồi chết thì
-        không gọi lại; gọi 2 lần không ra thì thôi. -> ô nhân vật nếu đã gọi, None nếu không."""
+        không gọi lại; gọi 3 lần không ra thì thôi. -> ô nhân vật nếu đã gọi, None nếu không."""
         me = next((u for u in self.units.values() if u.main and u.alive), None)
         if me is None or me.pos in skip or me.seal in HARD:
             return None
@@ -1795,7 +1817,7 @@ class Fighter:
         r = getattr(self.c, "roster", None) or {}
         have = [p["npc"] for _s, p in sorted((r.get("pets") or {}).items()) if p.get("npc")]
         line = [n for n in r.get("lineup") or [] if n in have]
-        n = next((n for n in line + have if self._called.get(n, 0) < 2), None)
+        n = next((n for n in line + have if self._called.get(n, 0) < 3), None)
         if n is None:
             return None
         self._called[n] = self._called.get(n, 0) + 1

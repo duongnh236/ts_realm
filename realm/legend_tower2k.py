@@ -113,11 +113,11 @@ class LegendTower:
         lc.listeners.append(self.on_packet)
 
     def detach(self):
-        for fn in (self.on_packet, self.fighter.on_packet):
-            try:
-                self.lc.listeners.remove(fn)
-            except ValueError:
-                pass
+        try:
+            self.lc.listeners.remove(self.on_packet)
+        except ValueError:
+            pass
+        self.fighter.detach()
 
     # ---- thuộc tính kiểu GameClient
     @property

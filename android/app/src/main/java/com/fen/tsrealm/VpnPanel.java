@@ -138,7 +138,8 @@ final class VpnPanel extends LinearLayout {
         ca.addView(Ui.text(c, "Tới lượt thì đợi vài giây: nếu fen / auto của game chưa ra lệnh thì bot ra lệnh cho nhân vật "
                 + "+ võ tướng theo rule ở 🎰 › ⚔ Đội hình & Rule. Fen bấm trước thì bot nhường lượt đó. Nên TẮT auto của game.",
                 12, Ui.DIM));
-        auto = Ui.check(c, "Bật AUTO thông minh trong game thật (cùng công tắc ở ⚔ Đội hình & Rule)", tools.smartOn());
+        auto = Ui.check(c, "Bật AUTO đánh hộ khi fen tự chơi (Daily / Phó bản / Tháp của bot theo công tắc ở ⚔ Đội hình & Rule)",
+                autoOn(tools));
         ca.addView(auto);
         LinearLayout dr = Ui.row(c);
         dr.addView(Ui.text(c, "Đợi người chơi (giây)", 13, Ui.TEXT), new LayoutParams(0, -2, 1f));
@@ -219,10 +220,26 @@ final class VpnPanel extends LinearLayout {
         }, "legend_export", "all", dir.getAbsolutePath());
     }
 
+    /** AUTO đánh hộ (📡, cửa sổ nổi) có công tắc riêng. Tới 1.4.64 nó ghi đè công tắc 🧠 chung của bot: tắt ở cửa sổ nổi
+     *  là Daily / Phó bản / quân đoàn chạy sau đó toàn đánh thường (VPN 23/12). Giá trị chung đã lưu không còn tin được
+     *  -> bản mới đặt lại bật 1 lần. */
+    private boolean autoOn(AccountPanel tools) {
+        android.content.SharedPreferences p = act.getSharedPreferences("vpn", Context.MODE_PRIVATE);
+        if (!p.contains("auto_on")) {
+            p.edit().putBoolean("auto_on", tools.smartOn()).apply();
+            tools.setSmart(true, false);
+        }
+        return p.getBoolean("auto_on", true);
+    }
+
+    private void saveAuto(boolean on) {
+        act.getSharedPreferences("vpn", Context.MODE_PRIVATE).edit().putBoolean("auto_on", on).apply();
+    }
+
     private void pushAuto() {
         String d = autoDelay.getText().toString().trim();
         act.getSharedPreferences("vpn", Context.MODE_PRIVATE).edit().putString("auto_delay", d).apply();
-        acc.setSmart(auto.isChecked(), false);
+        saveAuto(auto.isChecked());
         Py.call(x -> toast(x.optBoolean("on") ? "🧠 AUTO bật · đợi " + x.optDouble("delay") + " giây" : "AUTO tắt"),
                 "vpn_auto", String.valueOf(auto.isChecked()), d);
     }
@@ -405,7 +422,7 @@ final class VpnPanel extends LinearLayout {
                 syncing = true;
                 auto.setChecked(au.optBoolean("on"));
                 syncing = false;
-                acc.setSmart(au.optBoolean("on"), false);   // đổi ở nút 🧠 cửa sổ nổi: lưu lại cho lần sau
+                saveAuto(au.optBoolean("on"));   // đổi ở nút 🧠 cửa sổ nổi: lưu lại cho lần sau
             }
             autoState.setText((au.optBoolean("on") ? "● Đang bật" : "○ Tắt") + "  ·  bot đã đánh " + au.optInt("turns")
                     + " lượt, nhường " + au.optInt("skipped") + " lượt  ·  " + x.optInt("bot_frames") + " gói bot đã gửi");

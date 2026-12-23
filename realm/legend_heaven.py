@@ -130,8 +130,13 @@ ROUTES = [
     ),
 ]
 
+# Chỗ đứng lúc chạm thần canh 3 của từng tầng (C:06-01 đầu tiên sau trận)
+ENDS = [(483, 335), (456, 335), (517, 335), (491, 337), (492, 336), (479, 336),
+        (509, 327), (479, 329), (489, 338), (518, 332), (516, 330), (545, 325),
+        (524, 337), (508, 331), (513, 332), (514, 331), (456, 337), (412, 286)]
+
 HEAVEN = Tower("thienduong", "18 Tầng Thiên Đường", "☁️", b"\x08\x01", 60930, "/สวรรค์ ออก", "/สวรรค์ สู้", GUARDS,
-               ROUTES, exit_npc=2)
+               ROUTES, exit_npc=2, ends=ENDS)
 
 
 def run_thienduong(client, **kw):
