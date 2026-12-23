@@ -1348,26 +1348,34 @@ class SmartAI:
 
 
 # ---------------------------------------------------------------- theo dõi trận + gửi lệnh
-def _vpn_refresh(c):
-    """Báo vpn_tap tính lại có phải chặn lệnh lượt của game không (bot vừa gắn / gỡ bộ đánh)."""
-    if getattr(c, "vpn", False):
-        from . import vpn_tap
-        vpn_tap.refresh_block()
+def auto_on(c):
+    """Kết nối game thật (VPN): công tắc 🧠 AUTO. Kết nối bot tự đăng nhập: luôn True (không có ai khác ra lệnh)."""
+    if not getattr(c, "vpn", False):
+        return True
+    from . import vpn_tap
+    return bool(vpn_tap.AUTO["on"])
+
+
+def fight_label(c, smart):
+    """Chữ cho nhật ký: ai đánh trận."""
+    if not auto_on(c):
+        return "AUTO tắt: auto của game / fen tự đánh"
+    return "AUTO thông minh" if smart or getattr(c, "vpn", False) else "đánh thường"
 
 
 class Fighter:
     """Gắn vào LegendClient (listener): theo dõi trận, mỗi S:34-01 gửi lệnh cho nhân vật + võ tướng của mình.
 
     ``smart`` False = đánh thường (Đấu Vật) vào con địch đầu tiên như legend_pb. ``result`` sau mỗi trận:
-    "won" / "lost" / None."""
+    "won" / "lost" / None.
 
-    holds_game = True               # game thật (VPN): đang gắn thì lệnh lượt của game bị chặn, chỉ bot ra lệnh
+    Game thật (VPN): 🧠 AUTO bật thì luôn đánh thông minh (GameVpn chặn lệnh lượt của game); AUTO tắt thì KHÔNG ra lệnh,
+    chỉ theo dõi trận — auto của game hoặc người chơi đánh (Dương 23/12)."""
 
     @property
     def smart(self):
         if getattr(self.c, "vpn", False):    # game thật: 1 công tắc 🧠 AUTO chung cho mọi chức năng, đổi là ăn ngay
-            from . import vpn_tap
-            return bool(vpn_tap.AUTO["on"])
+            return auto_on(self.c)
         v = getattr(self.c, "live_smart", None)
         return self._smart if v is None else bool(v)
 
@@ -1391,6 +1399,7 @@ class Fighter:
         self.turns = 0
         self.call_pets = False          # trận chỉ cho 1 võ tướng vào lúc đầu (Boss quân đoàn): mỗi lượt gọi thêm 1 con
         self._called = {}               # mã võ tướng -> số lần đã gọi trong trận này
+        self._recall = None             # võ tướng đã gọi lượt này (AUTO tắt, xem game_ordered)
         self.my_skills = {}             # skill nhân vật -> cấp (S:08-0d)
         self.pets = {}                  # mã NPC -> thông tin skill (S:0f-08)
         self.sent = {}                  # ô -> skill đã gửi lượt này
@@ -1409,14 +1418,12 @@ class Fighter:
                 except Exception:
                     pass
         client.listeners.append(self.on_packet)
-        _vpn_refresh(client)
 
     def detach(self):
         try:
             self.c.listeners.remove(self.on_packet)
         except ValueError:
             pass
-        _vpn_refresh(self.c)
 
     def _say(self, msg):
         self.lines.append(msg)
@@ -1441,8 +1448,12 @@ class Fighter:
             elif sub == 0x00:
                 self._end()
         elif op == 0x34 and sub == 0x01:
+            self._recall = None
             if self.battle:
-                self._turn()
+                if auto_on(self.c):
+                    self._turn()
+                else:
+                    self.turns += 1
         elif op == 0x32 and sub == 0x01:
             self._actions(parse_actions(b))
         elif op == 0x33 and sub == 0x01 and len(b) >= 1:
@@ -1820,6 +1831,22 @@ class Fighter:
             self.turns, d[4] if d and len(d) > 4 and d[4] else "võ tướng %d" % n, len(here)))
         self.c.send(0x13, 0x01, struct.pack("<H", n))
         return me.pos
+
+    def game_ordered(self, pos):
+        """VPN, AUTO tắt, trận phải gọi thêm võ tướng (Boss quân đoàn): game / fen vừa ra lệnh cho ô ``pos``. Là nhân vật
+        thì gọi võ tướng NGAY SAU lệnh đó: server lấy lệnh tới sau cùng và ~0,1 giây sau lệnh cuối mới đánh (pcap 23/12);
+        gọi trước như lúc AUTO bật thì bị lệnh của game đè mất. Game gửi lại lệnh trong cùng lượt thì gọi lại đúng con đó."""
+        if not (self.call_pets and self.battle):
+            return
+        me = next((u for u in self.units.values() if u.main), None)
+        if me is None or me.pos != tuple(pos):
+            return
+        if self._recall is not None:
+            self.c.send(0x13, 0x01, struct.pack("<H", self._recall))
+            return
+        before = dict(self._called)
+        if self._call_pet(()) is not None:
+            self._recall = next((n for n, k in self._called.items() if k < 9 and k != before.get(n, 0)), None)
 
     def _turn(self, skip=()):
         """``skip``: ô đã có lệnh lượt này (người chơi bấm trước) -> không ra lệnh nữa."""

@@ -25,6 +25,7 @@ import struct
 import time
 
 from .legend_events import _Ctx, _base, _finish, _human, _lost, _stages, _too_many, _won, menu_buttons
+from .legend_smartai import fight_label
 
 TOTAL = 18
 
@@ -349,7 +350,7 @@ def run_tower(tw, client, max_losses=3, smart=True, log=print, should_stop=lambd
             err = ctx.activity(tw.act, lambda s: floor_of(s) is not None, title)
             if err:
                 return _finish(ctx, st, title, "dừng: " + err + ("" if "server:" in err else why(t_map)))
-        log("%s %s · %s · thua tối đa %s" % (tw.icon, title, "AUTO thông minh" if ctx.fighter.smart else "đánh thường",
+        log("%s %s · %s · thua tối đa %s" % (tw.icon, title, fight_label(client, ctx.fighter.smart),
                                               max_losses or "∞"))
         replay = False               # đang đi lại tầng đã nhận thưởng để xuống tầng lúc nãy ra
         floor = None                 # tầng đang đánh; stage = ải 1..3

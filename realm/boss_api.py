@@ -14,6 +14,7 @@ import time
 
 from . import legend_boss as B
 from . import legend_session as sess
+from .legend_smartai import fight_label
 
 _RUNS = {}
 _LOCK = threading.Lock()
@@ -297,11 +298,11 @@ def _run_mode(r, c, mode, o, max_losses, smart, should_stop):
     r.st["max_losses"] = max_losses
     if mode in EVENTS:
         r.add("%s %s · %s · thua tối đa %s" % (EVENTS[mode][0], EVENTS[mode][1],
-                                              "AUTO thông minh" if smart else "đánh thường",
+                                              fight_label(c, smart),
                                               max_losses or "∞"))
     elif mode not in ("tower", "world", "vucsau"):
         r.add("%s %s · %s · thua tối đa %s" % (B.MODES[mode]["icon"], B.MODES[mode]["name"],
-                                              "AUTO thông minh" if smart else "đánh thường",
+                                              fight_label(c, smart),
                                               max_losses or "∞"))
     if getattr(c, "vpn", False):            # game thật: nút thoát / nhận quà trên bảng cũ của game không
         from . import vpn_tap                # được kéo nhân vật ra khỏi ải bot đang đánh

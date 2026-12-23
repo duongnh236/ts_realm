@@ -28,6 +28,7 @@ import time
 from . import legend_pb as P
 from .legend_events import parse_msg
 from .legend_luanhoi import COUNTER, chat_cmd
+from .legend_smartai import fight_label
 
 ACT = b"\x0c\x01"                    # C:4d-03 thân y như client
 TOP = 100
@@ -217,7 +218,7 @@ def run(client, max_losses=3, smart=True, log=print, should_stop=lambda: False, 
         for i in range(max(1, fl - 3), fl):
             row(i)["done"] = 1
         log("🕳 %s · đã qua tầng %d tuần này · đánh từ tầng %d tới %d · %s · thua tối đa %s"
-            % (TITLE, b, fl, top, "AUTO thông minh" if fighter.smart else "đánh thường", max_losses or "∞"))
+            % (TITLE, b, fl, top, fight_label(client, fighter.smart), max_losses or "∞"))
         while not should_stop():
             if fl > top:
                 return done("XONG — đã qua tầng %d" % (fl - 1))

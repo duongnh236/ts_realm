@@ -16,6 +16,7 @@ import time
 
 from . import legend_session as sess
 from . import legend_tower2k as LT
+from .legend_smartai import fight_label
 
 _RUNS = {}
 _LOCK = threading.Lock()
@@ -180,7 +181,7 @@ def ltk_start(leader_tab, user="", pw="", member_tabs_json="[]", opts_json="{}")
                 if r.tower is not None:
                     bots.append(r.tower)
             lead.add("2K TS Legend: %s, %s%s%s" % (
-                "AUTO thông minh" if smart else "đánh thường",
+                fight_label(c, smart),
                 "cất võ tướng vào xe ngựa" if opts.get("pet_mode") == "cart" else "dùng võ tướng",
                 (" · tab bot: " + ", ".join(b._label for b in bots)) if bots else "",
                 (" · người ngoài: " + ", ".join(names)) if names else ""))

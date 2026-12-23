@@ -522,7 +522,6 @@ final class GameOverlay {
         }
         JSONObject au = x.optJSONObject("auto");
         showAuto(au != null && au.optBoolean("on"));
-        if (!autoOn && x.optBoolean("bot")) sb.append("\n⚠ AUTO đang tắt: bot chỉ đánh thường");
         JSONObject bs = x.optJSONObject("boss");
         bossRunning = bs != null && bs.optBoolean("running");
         bossBtn.setText(bossRunning ? "■ Dừng" : "👹 Boss");

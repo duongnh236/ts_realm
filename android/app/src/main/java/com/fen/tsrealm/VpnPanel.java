@@ -135,10 +135,10 @@ final class VpnPanel extends LinearLayout {
         body.addView(card);
 
         LinearLayout ca = Ui.card(c, "🧠 AUTO thông minh đánh hộ");
-        ca.addView(Ui.text(c, "Bật: bot ra lệnh cho nhân vật + võ tướng theo rule ở 🎰 › ⚔ Đội hình & Rule, bấm đánh trong game không "
-                + "ăn. Tắt: fen tự đánh, còn Daily / phó bản / tháp của bot chỉ đánh thường.",
+        ca.addView(Ui.text(c, "Bật: bot đánh mọi trận theo rule ở 🎰 › ⚔ Đội hình & Rule, lệnh đánh trong game không ăn. Tắt: bot không "
+                + "ra lệnh đánh, auto của game hoặc fen tự đánh — Daily / phó bản / tháp thì bot chỉ dẫn đường, vào trận.",
                 12, Ui.DIM));
-        auto = Ui.check(c, "Bật AUTO thông minh (cùng 1 công tắc với ⚔ Đội hình & Rule và nút 🧠 ở cửa sổ nổi)", firstSmart(tools));
+        auto = Ui.check(c, "Bật AUTO thông minh (cùng 1 công tắc với ⚔ Đội hình & Rule và nút 🧠 ở cửa sổ nổi)", tools.smartOn());
         ca.addView(auto);
         LinearLayout dr = Ui.row(c);
         dr.addView(Ui.text(c, "Đợi người chơi (giây)", 13, Ui.TEXT), new LayoutParams(0, -2, 1f));
@@ -150,7 +150,7 @@ final class VpnPanel extends LinearLayout {
         auto.setOnCheckedChangeListener((b, on) -> {
             if (syncing) return;
             setAuto(on);
-            toast(on ? "🧠 AUTO bật" : "AUTO tắt: fen tự đánh, bot chỉ đánh thường");
+            toast(on ? "🧠 AUTO bật" : "AUTO tắt: dùng auto của game hoặc tự đánh");
         });
         acc.smartWatch = this::showAuto;
         autoDelay.setOnFocusChangeListener((v, f) -> { if (!f) pushDelay(); });
@@ -231,17 +231,6 @@ final class VpnPanel extends LinearLayout {
                 post(() -> Toast.makeText(getContext(), m, Toast.LENGTH_LONG).show());
             }, "legend-export").start();
         }, "legend_export", "all", dir.getAbsolutePath());
-    }
-
-    /** Tới 1.4.64 tắt 🧠 ở cửa sổ nổi là công tắc chung đã lưu thành tắt, Daily / quân đoàn chạy sau đó toàn đánh thường
-     *  (VPN 23/12) -> bản mới bật lại 1 lần, từ đó mọi nút là 1 công tắc. */
-    private boolean firstSmart(AccountPanel tools) {
-        android.content.SharedPreferences p = act.getSharedPreferences("vpn", Context.MODE_PRIVATE);
-        if (!p.getBoolean("one_smart", false)) {
-            p.edit().putBoolean("one_smart", true).apply();
-            tools.setSmart(true, false);
-        }
-        return tools.smartOn();
     }
 
     /** Nút 🧠 ở cửa sổ nổi + ô ở trang này: đổi công tắc chung. */

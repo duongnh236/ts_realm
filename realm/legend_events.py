@@ -42,6 +42,7 @@ import time
 
 from . import legend_pb as P
 from .legend_luanhoi import chat_cmd
+from .legend_smartai import fight_label
 
 # ---------------------------------------------------------------- dữ liệu
 BC_TOTAL = 40
@@ -220,7 +221,7 @@ class _Ctx:
         self.sleep = sleep
         self.vpn = bool(getattr(client, "vpn", False))
         self.d = P.Dungeon(client, log=log)
-        f = self.fighter = self.d.ai = Fighter(client, smart=smart, log=lambda m: log("  🧠 " + m) if f.smart else None)
+        f = self.fighter = self.d.ai = Fighter(client, smart=smart, log=lambda m: log("  🧠 " + m) if f.smart or f.call_pets else None)
         self.w = _Watch(client)
 
         class _Rn:                                  # boss_api đọc st["_runner"].fighter / .d
@@ -400,7 +401,7 @@ def run_bachchien(client, max_losses=3, smart=True, log=print, should_stop=lambd
         sync(inf)
         nxt, total = inf[0], inf[1]
         log("📅 %s: ải kế %d/%d · %s · thua tối đa %s" % (title, min(nxt, total), total,
-                                                         "AUTO thông minh" if ctx.fighter.smart else "đánh thường",
+                                                         fight_label(client, ctx.fighter.smart),
                                                          max_losses or "∞"))
         if nxt > total:
             return _finish(ctx, st, title, "XONG — tuần này đã qua đủ %d ải (1 tuần đi 1 lần)" % total)
@@ -642,7 +643,7 @@ def run_tamgioi(client, max_losses=3, smart=True, log=print, should_stop=lambda:
             if why:
                 return _finish(ctx, st, title, "dừng: " + why)
             sleep(_human(1.5, 3.0))
-        log("⛩ %s · %s · thua tối đa %s" % (title, "AUTO thông minh" if ctx.fighter.smart else "đánh thường",
+        log("⛩ %s · %s · thua tối đa %s" % (title, fight_label(client, ctx.fighter.smart),
                                              max_losses or "∞"))
         stuck = reenter = 0
         while not should_stop():
@@ -925,7 +926,7 @@ def run_thiengioi(client, max_losses=0, smart=True, log=print, should_stop=lambd
             st["title"] = title
         if not way_cmd[0] and way:
             way_cmd[0] = "/40พิเศษ " + way
-        log("🌌 %s · %s · thua tối đa %s" % (title, "AUTO thông minh" if ctx.fighter.smart else "đánh thường",
+        log("🌌 %s · %s · thua tối đa %s" % (title, fight_label(client, ctx.fighter.smart),
                                               max_losses or "∞"))
         if m is None and path and way and path != way:
             log("ℹ️ Đang đứng ở %s nên đi đường này (thưởng tầng mỗi ngày 1 lần, đường nào cũng được)" % title)

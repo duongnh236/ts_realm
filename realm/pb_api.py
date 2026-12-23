@@ -15,6 +15,7 @@ import time
 
 from . import legend_pb as P
 from . import legend_session as sess
+from .legend_smartai import fight_label
 
 _RUNS = {}
 _LOCK = threading.Lock()
@@ -91,7 +92,7 @@ def pb_start(tab, user, pw, opts_json="{}"):
                 "quét (chưa quét được thì đánh)" if mode == "sweep" and kind != "chain" else "luôn vào đánh",
                 "đi tới khi server báo hết lượt" if kind == "chain" else "mua thêm lượt tới khi hết lượt mua" if buy else "không mua thêm lượt",
                 max_gold or "∞", (", mua tối đa %d lượt/PB" % max_buys) if max_buys else "")
-                  + (" · AUTO thông minh" if smart else " · đánh thường"))
+                  + " · " + fight_label(c, smart))
             from .vpn_tap import guard
             with guard(c, [0x0D04], r.add, "chặn lệnh rời phó bản của game trong lúc bot chạy (bảng kết quả cứ đóng)"):
                 P.run(c, ids=ids, mode=mode, buy=buy, max_gold=max_gold, max_buys=max_buys, log=r.add,

@@ -3378,13 +3378,14 @@ class AccountPanel extends LinearLayout {
     private void buildRule(Context c, LinearLayout sec) {
         LinearLayout card = Ui.card(c, "⚔ Đội hình & Rule · AUTO thông minh");
         lgSmart = Ui.check(c, "🧠 AUTO thông minh — 1 công tắc cho mọi chức năng (Phó bản, 2K, Tháp, Boss TG, event…)"
-                + ("VPN".equals(tab) ? " và cả lúc fen tự đánh tay trong game. Cùng 1 công tắc với nút 🧠 ở cửa sổ nổi và trang 📡" : "")
-                + ". Tắt = đánh thường.", smartOn());
+                + ("VPN".equals(tab) ? ". Cùng 1 công tắc với nút 🧠 ở cửa sổ nổi và trang 📡. Tắt = auto của game hoặc fen tự đánh, bot không ra lệnh."
+                    : ". Tắt = đánh thường."), smartOn());
         lgSmart.setTypeface(Typeface.DEFAULT_BOLD);
         lgSmart.setOnCheckedChangeListener((b, on) -> {
             if (smartSyncing) return;
             setSmart(on, true);
-            toast(on ? "🧠 AUTO thông minh: bật" : "AUTO thông minh: tắt (đánh thường)");
+            toast(on ? "🧠 AUTO thông minh: bật" : "VPN".equals(tab) ? "AUTO tắt: dùng auto của game hoặc tự đánh"
+                    : "AUTO thông minh: tắt (đánh thường)");
         });
         card.addView(lgSmart);
         card.addView(Ui.text(c, "Bấm ⚔ / 💤 trên võ tướng để cho ra trận / nghỉ (tối đa 4) — gửi lên game ngay, cả lúc bot đang "
