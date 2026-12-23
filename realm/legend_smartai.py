@@ -1348,13 +1348,6 @@ class SmartAI:
 
 
 # ---------------------------------------------------------------- theo dõi trận + gửi lệnh
-def _vpn_auto_on(c):
-    if not getattr(c, "vpn", False):
-        return False
-    from . import vpn_tap
-    return bool(vpn_tap.AUTO["on"])
-
-
 def _vpn_refresh(c):
     """Báo vpn_tap tính lại có phải chặn lệnh lượt của game không (bot vừa gắn / gỡ bộ đánh)."""
     if getattr(c, "vpn", False):
@@ -1372,8 +1365,9 @@ class Fighter:
 
     @property
     def smart(self):
-        if _vpn_auto_on(self.c):         # 🧠 AUTO 📡 đang bật thì trận nào cũng đánh thông minh, kể cả bot mở lúc tắt
-            return True
+        if getattr(self.c, "vpn", False):    # game thật: 1 công tắc 🧠 AUTO chung cho mọi chức năng, đổi là ăn ngay
+            from . import vpn_tap
+            return bool(vpn_tap.AUTO["on"])
         v = getattr(self.c, "live_smart", None)
         return self._smart if v is None else bool(v)
 

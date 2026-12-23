@@ -660,7 +660,8 @@ def vpn_overlay():
     """Bản tóm tắt cho cửa sổ nổi trên game (GameOverlay.java): trận, AUTO, Boss / Ải, vài dòng log."""
     t = _TAP
     out = {"running": t is not None, "connected": False, "char": "", "battle": None,
-           "auto": {"on": AUTO["on"], "turns": 0, "skipped": 0}, "boss": None, "lines": []}
+           "auto": {"on": AUTO["on"], "turns": 0, "skipped": 0}, "boss": None, "lines": [],
+           "bot": t is not None and _HELD[0]}
     if t is not None:
         st = t.status()
         out["connected"], out["char"] = st["connected"], st["char"]
@@ -698,7 +699,8 @@ def vpn_overlay():
 
 
 def vpn_auto(on="false", delay=""):
-    """Bật / tắt AUTO thông minh đánh hộ trong game thật (rule từng đơn vị lấy ở tab ⚔ Đội hình & Rule)."""
+    """Công tắc 🧠 AUTO của game thật (app gọi từ AccountPanel.setSmart: ⚔ Đội hình & Rule, tab 📡, cửa sổ nổi là 1).
+    Bật: đánh hộ lúc fen tự chơi + bot (Daily, phó bản, tháp…) đánh theo rule. Tắt: fen tự đánh, bot chỉ đánh thường."""
     with _LOCK:
         was = AUTO["on"]
         AUTO["on"] = str(on).lower() in ("1", "true", "yes", "on")

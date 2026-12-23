@@ -294,7 +294,7 @@ final class GameOverlay {
         body.addView(info);
         LinearLayout btns = Ui.row(c);
         autoBtn = small(c, "🧠 AUTO");
-        autoBtn.setOnClickListener(v -> Py.call(x -> poll(), "vpn_auto", String.valueOf(!autoOn), ""));
+        autoBtn.setOnClickListener(v -> toggleAuto());
         bossBtn = small(c, "👹 Boss");
         bossBtn.setOnClickListener(v -> boss("boss"));
         legendBtn = small(c, "🏯 Ải");
@@ -439,6 +439,25 @@ final class GameOverlay {
         }
     }
 
+    /** 🧠 = đúng công tắc ở ⚔ Đội hình & Rule và trang 📡 (AccountPanel.setSmart). */
+    private void toggleAuto() {
+        boolean on = !autoOn;
+        showAuto(on);
+        if (panel instanceof VpnPanel) ((VpnPanel) panel).setAuto(on);
+        else {                                           // chưa mở trang 📡 lần nào: lưu thẳng, trang mở sau tự đọc
+            ctx.getSharedPreferences("tab_VPN", Context.MODE_PRIVATE).edit().putBoolean("lg_smart", on)
+                    .putBoolean("pb_smart", on).putBoolean("ltk_smart", on).putBoolean("boss_smart", on).apply();
+            Py.call(x -> {}, "vpn_auto", String.valueOf(on), "");
+        }
+        poll();
+    }
+
+    private void showAuto(boolean on) {
+        autoOn = on;
+        autoBtn.setText(on ? "🧠 AUTO: BẬT" : "🧠 AUTO: tắt");
+        autoBtn.setBackground(Ui.round(ctx, on ? Ui.OK : Ui.FIELD, 12));
+    }
+
     private void toggle() {
         expanded = !expanded;
         body.setVisibility(expanded ? View.VISIBLE : View.GONE);
@@ -502,9 +521,8 @@ final class GameOverlay {
             }
         }
         JSONObject au = x.optJSONObject("auto");
-        autoOn = au != null && au.optBoolean("on");
-        autoBtn.setText(autoOn ? "🧠 AUTO: BẬT" : "🧠 AUTO: tắt");
-        autoBtn.setBackground(Ui.round(ctx, autoOn ? Ui.OK : Ui.FIELD, 12));
+        showAuto(au != null && au.optBoolean("on"));
+        if (!autoOn && x.optBoolean("bot")) sb.append("\n⚠ AUTO đang tắt: bot chỉ đánh thường");
         JSONObject bs = x.optJSONObject("boss");
         bossRunning = bs != null && bs.optBoolean("running");
         bossBtn.setText(bossRunning ? "■ Dừng" : "👹 Boss");

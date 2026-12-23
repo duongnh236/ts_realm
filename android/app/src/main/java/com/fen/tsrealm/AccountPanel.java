@@ -1105,8 +1105,7 @@ class AccountPanel extends LinearLayout {
         pbMaxBuys = Ui.number(c, "0 = tới khi server báo hết", prefs.getString("pb_max_buys", "0"));
         pbSmart = Ui.check(c, "AUTO thông minh khi vào đánh (skill, hồi máu, giải trạng thái…)", smartOn());
         pbSmart.setOnCheckedChangeListener((b, on) -> {
-            prefs.edit().putBoolean("pb_smart", on).apply();
-            if (pbRunning) liveSet("smart", on);
+            setSmart(on, true);
         });
         card.addView(pbSweep);
         card.addView(pbBuy);
@@ -1247,8 +1246,7 @@ class AccountPanel extends LinearLayout {
         ltkSmart = Ui.check(c, "🧠 AUTO thông minh (skill theo tình huống: khống chế, AoE, kết liễu, giải trạng thái, "
                 + "hồi máu / hồi sinh, khiên, buff; tính SP; lỗi thì đánh thường)", smartOn());
         ltkSmart.setOnCheckedChangeListener((b, on) -> {
-            prefs.edit().putBoolean("ltk_smart", on).apply();
-            if (ltkRunning) liveSet("smart", on);
+            setSmart(on, true);
         });
         card.addView(label(c, "Võ tướng"));
         android.widget.RadioGroup rg = new android.widget.RadioGroup(c);
@@ -2758,8 +2756,7 @@ class AccountPanel extends LinearLayout {
         bossSmart = Ui.check(c, "🧠 AUTO thông minh (skill vũ khí / hồn, khống chế, hồi máu, hồi sinh…; tắt thì đánh thường)",
                 smartOn());
         bossSmart.setOnCheckedChangeListener((b, on) -> {
-            prefs.edit().putBoolean("boss_smart", on).apply();
-            if (bossRunning) liveSet("smart", on);
+            setSmart(on, true);
         });
         bossMaxLoss = Ui.number(c, "3", prefs.getString("boss_max_loss", "3"));
         LinearLayout fr = Ui.row(c);
@@ -3354,17 +3351,20 @@ class AccountPanel extends LinearLayout {
         return prefs.getBoolean("lg_smart", prefs.getBoolean("boss_smart", true));
     }
 
-    /** Lưu công tắc chung + các ô cũ (ô ẩn, các chức năng vẫn đọc) — đang chạy thì áp dụng ngay (liveSet). */
+    Runnable smartWatch;                                 // VpnPanel: đổi theo ô AUTO của trang 📡
+
+    /** Chỗ DUY NHẤT đổi công tắc 🧠 AUTO: ⚔ Đội hình & Rule, trang 📡, nút 🧠 cửa sổ nổi, hộp Đi ngay đều gọi vào đây nên
+     *  luôn giống nhau. Lưu công tắc chung + các ô cũ (các chức năng vẫn đọc); đang chạy thì áp dụng ngay (liveSet). */
     void setSmart(boolean on, boolean pushVpn) {
+        if (smartSyncing) return;
         prefs.edit().putBoolean("lg_smart", on).putBoolean("pb_smart", on).putBoolean("ltk_smart", on)
                 .putBoolean("boss_smart", on).apply();
-        for (CheckBox b : new CheckBox[]{pbSmart, ltkSmart, bossSmart})
+        smartSyncing = true;
+        for (CheckBox b : new CheckBox[]{lgSmart, pbSmart, ltkSmart, bossSmart})
             if (b != null && b.isChecked() != on) b.setChecked(on);
-        if (lgSmart != null && lgSmart.isChecked() != on) {
-            smartSyncing = true;
-            lgSmart.setChecked(on);
-            smartSyncing = false;
-        }
+        smartSyncing = false;
+        if (pbRunning || ltkRunning || bossRunning || dailyRunning || weekRunning) liveSet("smart", on);
+        if (smartWatch != null) smartWatch.run();
         if (pushVpn && "VPN".equals(tab))                // chạy tay trong game thật: AUTO đánh hộ theo rule
             Py.call(x -> {}, "vpn_auto", String.valueOf(on), "");
     }
@@ -3378,7 +3378,7 @@ class AccountPanel extends LinearLayout {
     private void buildRule(Context c, LinearLayout sec) {
         LinearLayout card = Ui.card(c, "⚔ Đội hình & Rule · AUTO thông minh");
         lgSmart = Ui.check(c, "🧠 AUTO thông minh — 1 công tắc cho mọi chức năng (Phó bản, 2K, Tháp, Boss TG, event…)"
-                + ("VPN".equals(tab) ? " và cả lúc fen tự đánh tay trong game (bot đợi ~1 giây, fen bấm trước thì bot nhường)" : "")
+                + ("VPN".equals(tab) ? " và cả lúc fen tự đánh tay trong game. Cùng 1 công tắc với nút 🧠 ở cửa sổ nổi và trang 📡" : "")
                 + ". Tắt = đánh thường.", smartOn());
         lgSmart.setTypeface(Typeface.DEFAULT_BOLD);
         lgSmart.setOnCheckedChangeListener((b, on) -> {
