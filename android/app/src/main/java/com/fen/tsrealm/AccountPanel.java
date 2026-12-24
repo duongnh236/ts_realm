@@ -2901,8 +2901,7 @@ class AccountPanel extends LinearLayout {
         Button cancel = Ui.button(c, "Huỷ", Ui.LINE);
         br.addView(cancel);
         br.addView(run);
-        box.addView(br);
-        android.app.Dialog d = popup(box);
+        android.app.Dialog d = popup(box, br);
         cancel.setOnClickListener(v -> d.dismiss());
         final EditText fLoss = loss, fFloor = floor, fFails = fails, fGoal = goal;
         final CheckBox fCart = cart;
@@ -3042,9 +3041,8 @@ class AccountPanel extends LinearLayout {
         Button cancel = Ui.button(c, "Huỷ", Ui.LINE);
         br.addView(cancel);
         br.addView(run);
-        box.addView(br);
         relabel.run();
-        android.app.Dialog d = popup(box);
+        android.app.Dialog d = popup(box, br);
         cancel.setOnClickListener(v -> d.dismiss());
         run.setOnClickListener(v -> {
             if (order.isEmpty()) return;
@@ -4859,7 +4857,7 @@ class AccountPanel extends LinearLayout {
         lv.setAdapter(ad);
         lv.setDivider(new android.graphics.drawable.ColorDrawable(Ui.LINE));
         lv.setDividerHeight(1);
-        box.addView(lv, new LinearLayout.LayoutParams(-1, Ui.dp(c, 380)));
+        box.addView(lv, new LinearLayout.LayoutParams(-1, Ui.dp(c, 380), 1f));   // màn hình thấp thì danh sách co lại, nút Xong vẫn hiện
         q.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int n) {}
             @Override public void onTextChanged(CharSequence s, int a, int b, int n) {}
@@ -4897,6 +4895,26 @@ class AccountPanel extends LinearLayout {
         d.getWindow().setType(android.os.Build.VERSION.SDK_INT >= 26
                 ? android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                 : android.view.WindowManager.LayoutParams.TYPE_PHONE);
+    }
+
+    /** Hộp thoại dài: phần setting (thẻ card) cuộn được, hàng nút ghim ở đáy nên màn hình nhỏ / xoay ngang vẫn bấm được. */
+    private android.app.Dialog popup(LinearLayout card, View buttons) {
+        Context c = getContext();
+        LinearLayout outer = new LinearLayout(c);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setBackground(card.getBackground());
+        outer.setPadding(card.getPaddingLeft(), card.getPaddingTop(), card.getPaddingRight(), card.getPaddingBottom());
+        card.setBackground(null);
+        card.setPadding(0, 0, 0, 0);
+        ScrollView sv = new ScrollView(c);
+        sv.setScrollbarFadingEnabled(false);             // luôn hiện thanh cuộn để biết còn nội dung bên dưới
+        sv.addView(card, new android.widget.FrameLayout.LayoutParams(-1, -2));
+        outer.addView(sv, new LinearLayout.LayoutParams(-1, -2, 1f));   // cao quá màn hình thì chỉ phần này co lại
+        outer.addView(buttons, new LinearLayout.LayoutParams(-1, -2));
+        android.app.Dialog d = popup(outer);
+        if (d.getWindow() != null)                       // mở bàn phím nhập số thì hộp co lại, nút không bị che
+            d.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        return d;
     }
 
     private android.app.Dialog popup(View content) {
