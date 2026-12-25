@@ -31,6 +31,9 @@ FEET, UNIT = (1245, 645), 2.9               # chân nhân vật trên màn (came
 NUDGE = [(0.35, 0, 0), (0.65, 0, 0), (1, -30, 12), (1, 30, 12), (1, 0, 30), (1, -25, -20), (1, 25, -20)]
 YES, NO = (1924, 944), (724, 944)            # hộp hỏi quét và hộp mua lượt: cùng chỗ, phân biệt bằng "hoiquet" / "hoimua"
 TOP_PRICE = 300                             # giá mua 1 lượt cao nhất từng thấy (phó bản đội lần 3); cao hơn thì không mua
+# bảng nhiệm vụ ngày của game 2.7 (xem trên máy 25/12, khác bảng cũ ở daily_api.MISSIONS)
+MISSION = {47: "phó bản đơn", 48: "Boss thế giới", 49: "tặng quà bạn", 50: "Ải", 51: "phó bản đội",
+           52: "rút võ tướng hoặc thẻ", 53: "Boss đặc biệt", 54: "vận tiêu", 55: "chiến đấu"}
 LIMIT = 21 * 60                             # hạn của phó bản là 20 phút
 MENU, PB_BTN, ESC_BTN = (2330, 1010), (1552, 1000), (1682, 872)
 CARD = [(x, y) for y in (264, 444, 624) for x in (900, 1660)]
@@ -556,6 +559,40 @@ class Daily(Setup):
         return self.shut((1955, 146), "vantieu")
 
     # ---- chạy
+    def step(self, name, fn, *args):
+        """Làm 1 mục; mục này lỗi thì ghi lý do, đóng bảng đang mở rồi làm mục kế. -> False = phải ngưng hẳn."""
+        if fn(*args):
+            return True
+        why, self.why = self.why or "không rõ", ""
+        if not self._ok():                                      # bấm Dừng, rớt mạng, game bị che, đang trong trận…
+            return False
+        if self.t.c.scene in [scene_of(d) for d in RUN]:        # kẹt trong phó bản: đừng bấm menu ở đó
+            self.why = why
+            return False
+        self.skip.append("%s: %s" % (name, why))
+        self.poor = True                                        # không rõ đang ở đâu thì đừng mua lượt nữa
+        got = self.see("hoi")
+        if got and got["hoi"]:
+            self._tap(*NO, wait=0.5)
+        self.pb_open = False
+        for xy, panel in (((2002, 66), "pb"), ((1955, 146), "vantieu")):
+            got = self.see(panel)
+            if got and got[panel] and not self.shut(xy, panel):
+                break
+        if self.menu():                                         # về được màn chính có menu thì mới đi tiếp
+            self.why = ""
+            return True
+        self.why = why
+        return False
+
+    def missions(self):
+        """"xong x/9, còn: …" theo bảng nhiệm vụ ngày của server (S:5b-01 lúc đăng nhập, S:5b-02 khi xong thêm)."""
+        j = getattr(self.t.c, "jgg", None)
+        if not j:
+            return "chưa đọc được bảng nhiệm vụ ngày: đăng nhập lại game khi VPN đang bật"
+        left = [MISSION.get(m, "nhiệm vụ %d" % m) for m in sorted(j) if not j[m]]
+        return "nhiệm vụ ngày xong %d/%d%s" % (len(j) - len(left), len(j), ", còn: " + ", ".join(left) if left else "")
+
     def _run(self):
         from . import tap_fight as TF
         from . import vpn_tap as V
@@ -570,19 +607,21 @@ class Daily(Setup):
         c.listeners.append(self._listen)
         try:
             self.say("bắt đầu, đừng chạm màn hình")
+            self.say(self.missions())
             ok, here = True, next((d for d in RUN if scene_of(d) == c.scene), None)
             if here:                                                # đang đứng trong phó bản (lần trước Dừng): đi nốt
                 self.inside = True
                 ok = self.walk(P.DUNGEONS[here]["name"], c.scene)
                 self.inside, self.began = False, time.time()
-            ok = ok and self.sweep("team") and self.sweep("solo")
+            ok = ok and self.step("phó bản đội", self.sweep, "team") and self.step("phó bản đơn", self.sweep, "solo")
             if ok and self.pb_open:
                 ok = self.shut((2002, 66), "pb")
-            ok = ok and self.escort()
+                self.pb_open = False
+            ok = ok and self.step("vận tiêu", self.escort)
             if self.runs and ok and not V.AUTO["on"]:
                 self.say("🧠 AUTO đang tắt: bot chỉ đi, trận thì fen hoặc auto của game đánh")
             for k, did in self.runs:                                # lâu nhất (tới 20 phút / cái) nên để cuối
-                ok = ok and self.dungeon(k, did)
+                ok = ok and self.step(P.DUNGEONS[did]["name"], self.dungeon, k, did)
             if ok and (self.see("menu") or {}).get("menu"):
                 self._tap(*MENU, wait=0.3)
         finally:
@@ -592,6 +631,7 @@ class Daily(Setup):
                 sum(self.bought.values()), self.gold) if self.gold else ""))
         for m in self.skip:
             self.say("· " + m)
+        self.say(self.missions())
         self.say(("✅ " if ok else "⏹ ngưng: %s. " % (self.why or "không rõ")) + ("đã " + ", ".join(self.done) if self.done else "không có gì để làm"))
 
 

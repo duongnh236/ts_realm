@@ -624,6 +624,9 @@ class LegendClient:
                 j = parse_jiugongge(pkt)
                 if j is not None:
                     self.jgg = j
+            if (pkt[6], pkt[7]) == (0x5B, 0x02) and len(pkt) >= 13 and pkt[9:12] == b"\x01\x01\x00" and \
+                    getattr(self, "jgg", None) is not None:      # vừa xong + nhận quà ô 1..9 (mã 47..55)
+                self.jgg[46 + pkt[12]] = True
             if pkt[6] in (0x0F, 0x13) or (pkt[6] == 0x0B and pkt[7] in (0xFA, 0x00)):   # đội hình (legend_rules)
                 try:
                     from . import legend_rules
