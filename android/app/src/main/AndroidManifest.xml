@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <!-- nút ⟳ Cập nhật: tải APK từ GitHub Release rồi mở trình cài đặt -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- chế độ 📡 Game thật: cửa sổ bot nổi trên game (GameOverlay), người dùng tự bật trong cài đặt -->
@@ -48,6 +49,18 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Giữ kết nối các tài khoản TS Online do người dùng bật khi app chạy nền" />
         </service>
+        <!-- Android 8-10: nhìn màu nút của game bằng quyền quay màn hình (Trợ năng chỉ chụp được từ Android 11) -->
+        <service
+            android:name=".ShotService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+        <activity
+            android:name=".ShotActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode" />
         <!-- Chế độ 📡 Game thật: VPN chỉ bắt app game TS Legend tới server game, đọc gói (GameVpn.java) -->
         <service
             android:name=".TapService"

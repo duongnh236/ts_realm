@@ -163,7 +163,8 @@ class Daily(TE.Events, Setup):
             boxes += [int(fx * self.ratio * self.high), int(fy * self.high), max(2, int(w * k)), max(2, int(h * k))]
         v = self.look(boxes)
         if not v or len(v) != 3 * len(areas):
-            self.why = "không chụp được màn hình: tắt rồi bật lại Trợ năng cho TS Realm"
+            self.why = "không chụp được màn hình: tắt rồi bật lại Trợ năng cho TS Realm" if _can_shot() else \
+                "quyền nhìn màn hình đã tắt: bấm lại 📋 Daily để cấp"
             return None
         out, self.rgb = {n: True for n in names}, {}
         for i, (n, a) in enumerate(areas):
@@ -1269,7 +1270,12 @@ def toggle(tap, opts=None):
     if not TF.ready():
         return False, "bật Trợ năng cho TS Realm trước"
     if not _can_shot():
-        return False, "máy này dưới Android 11 nên bot không nhìn được màn hình: Daily chưa chạy được, đánh trận vẫn được"
+        try:
+            asked = bool(TF._java("askShot"))
+        except Exception:
+            asked = False
+        return False, ("Android dưới 11 phải cho bot nhìn màn hình: bấm Bắt đầu ngay ở hộp vừa hiện, về game rồi bấm lại"
+                       if asked else "chưa xin được quyền nhìn màn hình: tắt rồi bật lại Trợ năng cho TS Realm")
     if tap.fighter is not None and tap.fighter.battle:
         return False, "đang trong trận, đánh xong hãy bấm"
     if TS.running():

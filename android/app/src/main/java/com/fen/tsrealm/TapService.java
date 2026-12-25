@@ -74,9 +74,21 @@ public class TapService extends AccessibilityService {
         return front;
     }
 
-    /** Android 11 trở lên mới cho Trợ năng chụp màn hình (📋 Daily cần nhìn màu nút). */
+    /** Bot nhìn được màu nút chưa (📋 Daily cần): Android 11 trở lên bằng Trợ năng, dưới đó bằng ShotService. */
     public static boolean canShot() {
-        return android.os.Build.VERSION.SDK_INT >= 30;
+        return android.os.Build.VERSION.SDK_INT >= 30 || ShotService.ready();
+    }
+
+    /** Android 8-10: hiện hộp xin quyền nhìn màn hình. */
+    public static boolean askShot() {
+        TapService s = self;
+        if (s == null || canShot()) return false;
+        try {
+            ShotActivity.ask(s);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     @Override
@@ -172,7 +184,19 @@ public class TapService extends AccessibilityService {
      */
     public static int[] colors(int[] boxes) {
         TapService s = self;
-        if (s == null || android.os.Build.VERSION.SDK_INT < 30) return null;
+        if (s == null) return null;
+        if (android.os.Build.VERSION.SDK_INT < 30) {
+            if (!ShotService.ready()) return null;
+            boolean over = GameOverlay.hideFor(boxes);
+            try {
+                if (over) Thread.sleep(150);                 // đợi khung hình không còn bảng nổi
+                return ShotService.colors(boxes);
+            } catch (InterruptedException e) {
+                return null;
+            } finally {
+                if (over) GameOverlay.reveal();
+            }
+        }
         boolean hid = GameOverlay.hideFor(boxes);
         final java.util.concurrent.SynchronousQueue<int[]> q = new java.util.concurrent.SynchronousQueue<>();
         try {
