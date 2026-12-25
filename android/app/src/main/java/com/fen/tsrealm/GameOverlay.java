@@ -586,6 +586,8 @@ final class GameOverlay {
                 }
             }
         }
+        if (conn && !x.optString("count").isEmpty() && x.optJSONObject("battle") == null)
+            sb.append("\n📋 ").append(x.optString("count"));             // Daily hôm nay đã đi mấy / mấy
         JSONObject au = x.optJSONObject("auto");
         showAuto(au != null && au.optBoolean("on"));
         boolean locked = x.optBoolean("read_only"), daily = x.optBoolean("daily");

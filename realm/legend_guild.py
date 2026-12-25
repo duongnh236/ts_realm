@@ -15,13 +15,16 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import re
 import struct
+import threading
 import time
 
 from . import legend_pb as P
 
 BOSS = 220
 MAX_RUNS = 3
+_LOCK = threading.Lock()
 
 
 def _path():
@@ -48,14 +51,35 @@ def runs_today(client, kind=""):
     return int(row.get("n", 0)) if isinstance(row, dict) and row.get("day") == _today() else 0
 
 
+def known(client, kind=""):
+    """Hôm nay đã đọc / đếm được mục này lần nào chưa."""
+    row = _load().get(kind + str(getattr(client, "player_id", None)))
+    return isinstance(row, dict) and row.get("day") == _today()
+
+
 def _remember(client, n, kind=""):
-    d = {k: v for k, v in _load().items() if isinstance(v, dict) and v.get("day") == _today()}
-    d[kind + str(client.player_id)] = {"day": _today(), "n": n}
-    try:
-        with open(_path(), "w", encoding="utf-8") as f:
-            json.dump(d, f)
-    except OSError:
-        pass
+    with _LOCK:                                         # luồng VPN và luồng Daily cùng ghi
+        d = {k: v for k, v in _load().items() if isinstance(v, dict) and v.get("day") == _today()}
+        d[kind + str(getattr(client, "player_id", None))] = {"day": _today(), "n": n}
+        try:
+            with open(_path() + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(d, f)
+            os.replace(_path() + ".tmp", _path())
+        except OSError:
+            pass
+
+
+def server_runs(b):
+    """S:02-0a chữ "\\x01r<đã vào>\\x1f<tối đa>\\x1f…" -> số lượt Boss quân đoàn đã vào hôm nay, None nếu không phải."""
+    m = re.search(rb"\x01r(\d+)\x1f(\d+)\x1f", bytes(b))
+    return int(m.group(1)) if m else None
+
+
+def world_runs(b):
+    """S:02-0a "ท้าทาย บอสโลก … ครั้งที่ 1/5" lúc vào trận -> lần thứ mấy hôm nay của Boss thế giới."""
+    t = bytes(b).decode("utf-8", "replace")
+    m = re.search(r"(\d+)/(\d+)", t) if "บอสโลก" in t and "ท้าทาย" in t else None
+    return int(m.group(1)) if m else None
 
 
 def run(client, smart=True, log=print, should_stop=lambda: False, state=None, sleep=time.sleep):

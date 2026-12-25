@@ -466,6 +466,12 @@ class Tap:
             me = next((u.pos for u in self.fighter.units.values() if u.main), None)
             if me is not None:
                 self.acted.add(me)
+        if self.c.signed and self.c.player_id and op in (0x02, 0x0B, 0x2F, 0x49, 0x54):
+            try:
+                from . import tap_count
+                tap_count.track(self.c, d, op, sub, bytes(pkt[9:]))
+            except Exception:
+                self.errors += 1
         if self.c.signed and self.fighter is not None:
             if d == "C" and op == 0x2F and sub in (0x02, 0x0A):     # phòng Boss quân đoàn: trận chỉ ra sẵn 1 võ tướng, phải gọi thêm
                 self.fighter.call_pets = sub == 0x02 and struct.unpack_from("<H", pkt, 9)[0] == 220
@@ -676,6 +682,17 @@ class guard:
         return False
 
 
+def daily_count(c):
+    """Dòng "đã đi mấy / mấy" của Daily hôm nay (tap_count), "" khi chưa biết nhân vật."""
+    if not getattr(c, "player_id", None):
+        return ""
+    try:
+        from . import tap_count
+        return tap_count.summary(c)
+    except Exception:
+        return ""
+
+
 def vpn_overlay():
     """Bản tóm tắt cho cửa sổ nổi trên game (GameOverlay.java): trận, AUTO, Boss / Ải, vài dòng log."""
     t = _TAP
@@ -690,6 +707,7 @@ def vpn_overlay():
         from . import tap_daily
         out["setup"] = tap_setup.running()
         out["daily"] = tap_daily.running()
+        out["count"] = daily_count(t.c) if st["read_only"] else ""
         out["connected"], out["char"] = st["connected"], st["char"]
         out["auto"] = st["auto"]
         b = st.get("battle")

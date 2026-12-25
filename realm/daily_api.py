@@ -514,6 +514,19 @@ def _server_view(r, c):
     để đăng nhập máy mới vẫn thấy PB nào hôm nay đã đi (trước đây chỉ nhớ trong app -> máy mới hiện chưa đi hết)."""
     if c is None or r.running:
         return
+    if getattr(c, "signed", False) and getattr(c, "player_id", None):       # game 2.7: Daily chạy ở cửa sổ nổi (tap_daily)
+        from . import tap_count
+        for key, rows in tap_count.view(c).items():
+            step = r.steps.get(key)
+            if step is None or not rows:
+                continue
+            n, most = tap_count.total(rows)
+            step["items"] = [{"name": name, "done": a is not None and a >= b,
+                              "state": ("chưa rõ" if a is None else "đã đi %d/%d lượt" % (a, b)) + ((" · " + note) if note else "")}
+                             for name, a, b, note in rows]
+            step["state"] = "chưa rõ" if n == "?" else "xong" if n >= most else "đã đi %d/%d lượt" % (n, most)
+            step["note"] = "Đếm theo game thật. Lượt đi trước khi bật VPN có thể thiếu"
+        return
     from . import legend_guild as G
     from . import legend_pb as P
     g = r.steps.get("guild")

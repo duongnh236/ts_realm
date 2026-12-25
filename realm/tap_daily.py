@@ -15,7 +15,6 @@ Vị trí đo trên màn 2400x1080 ngày 25/12.
 """
 from __future__ import annotations
 
-import re
 import struct
 import threading
 import time
@@ -24,6 +23,7 @@ from . import legend_boss as B
 from . import legend_guild as Q
 from . import legend_pb as P
 from . import legend_worldboss as WB
+from . import tap_count as TC
 from .legend_team import Scene, blk, scene_of
 from .tap_setup import H, Setup
 
@@ -218,9 +218,9 @@ class Daily(Setup):
     def _listen(self, pkt):
         if (pkt[6], pkt[7]) == (0x02, 0x0A):
             self.panel.update(B.parse_panel(pkt) or {})
-            m = re.search(rb"\x01r(\d+)\x1f(\d+)\x1f", bytes(pkt[9:]))      # Boss quân đoàn: lượt đã vào, tối đa
-            if m:
-                Q._remember(self.t.c, int(m.group(1)))
+            n = Q.server_runs(pkt[9:])                              # Boss quân đoàn: lượt đã vào
+            if n is not None:
+                Q._remember(self.t.c, n)
         if pkt[6] in (0x2F, 0x56, 0x1F, 0x14, 0x07, 0x54):
             self.got.append((pkt[6], pkt[7], bytes(pkt[9:])))
 
@@ -540,7 +540,7 @@ class Daily(Setup):
                 self.skip.append("Boss đặc biệt: server không cho vào (chắc hết lượt)")
                 return (not (self.see("choncap") or {}).get("choncap") or self.shut(SPECIAL_X, "choncap")) and \
                     (not (self.see("hoatdong") or {}).get("hoatdong") or self.shut((2002, 66), "hoatdong"))
-            n += 1
+            n = max(n + 1, Q.runs_today(self.t.c, "x10:"))         # tap_count cũng đếm theo gói
             Q._remember(self.t.c, n, "x10:")
             self.done.append("đánh Boss đặc biệt")
         return True
@@ -931,6 +931,7 @@ class Daily(Setup):
         try:
             self.say("bắt đầu, đừng chạm màn hình")
             self.say(self.missions())
+            self.say("hôm nay đã đi: " + TC.summary(c))
             ok, here = True, next((d for d in RUN + (EVENT,) if scene_of(d) == c.scene), None)
             if here:                                                # đang đứng trong phó bản (lần trước Dừng): đi nốt
                 self.inside = True
@@ -962,6 +963,7 @@ class Daily(Setup):
         for m in self.skip:
             self.say("· " + m)
         self.say(self.missions())
+        self.say("hôm nay đã đi: " + TC.summary(c))
         self.say(("✅ " if ok else "⏹ ngưng: %s. " % (self.why or "không rõ")) + ("đã " + ", ".join(
             m if self.done.count(m) == 1 else "%s x%d" % (m, self.done.count(m)) for m in dict.fromkeys(self.done)) if self.done else "không có gì để làm"))
 
