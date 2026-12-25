@@ -658,7 +658,7 @@ from .event_schedule import event_schedule  # noqa: E402,F401  (📆 lịch ho�
 from .spin_api import spin_buy, spin_open, spin_prizes, spin_start, spin_status, spin_stop  # noqa: E402,F401  (🎡 Vòng Quay TS Legend)
 from .rules_api import lg_deploy, lg_live_set, lg_roster, lg_rules_set  # noqa: E402,F401  (đội hình + rule AUTO TS Legend)
 from .items_api import inv_apply, inv_equip, inv_icons, inv_state  # noqa: E402,F401  (🎒 Rương + 👕 Tủ đồ TS Legend)
-from .vpn_tap import legend_export, vpn_auto, vpn_daily, vpn_layout, vpn_new_file, vpn_overlay, vpn_setup_keys, vpn_status, vpn_target  # noqa: E402,F401  (chế độ 📡 Game thật · VPN)
+from .vpn_tap import legend_export, vpn_auto, vpn_layout, vpn_new_file, vpn_overlay, vpn_setup_keys, vpn_status, vpn_tap_daily, vpn_target  # noqa: E402,F401  (chế độ 📡 Game thật · VPN)
 
 
 def busy_count():

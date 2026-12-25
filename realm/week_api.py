@@ -117,7 +117,7 @@ def _do_normal(r, c, o):
     vpn = bool(getattr(c, "vpn", False))
     if vpn:                                 # game thật: không để game tự rời PB / mở phòng khác giữa chừng
         vpn_tap.block([0x0D04, 0x2F02, 0x2F0A, 0x2F0C])
-        r.add(vpn_tap.HANDS_OFF if getattr(c, "signed", False) else "📡 Game thật: lệnh tạo / rời phòng của game bị chặn trong lúc bot chạy PB tuần")
+        r.add("📡 Game thật: lệnh tạo / rời phòng của game bị chặn trong lúc bot chạy PB tuần")
     try:
         W.run_normal(c, names, r.go, recruit=o.get("recruit", True) is not False, max_losses=o["max_losses"],
                      smart=smart, log=r.add, should_stop=r.stop.is_set, state=r.st, party_lead=lead, extra_ids=ids)
@@ -226,6 +226,8 @@ def _work(r, user, pw, o):
 
 def week_start(tab, user="", pw="", opts_json="{}"):
     tab = str(tab)
+    if sess.locked(tab):
+        return _j({"ok": False, "error": sess.LOCKED})
     old = _RUNS.get(tab)
     if old is not None and old.running:
         return _j({"ok": False, "error": "PB tuần đang chạy rồi"})

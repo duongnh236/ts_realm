@@ -125,7 +125,7 @@ class Runner:
                 if k == "2f0c":
                     del d.ev[i]
                     time.sleep(1.0)
-                    d._leave(result=True)
+                    d._leave()
                     return {"code": v["code"], "rewards": v.get("rewards") or [], "turns": d.turns,
                             "secs": int(time.time() - t0), "error": ""}
             time.sleep(0.1)

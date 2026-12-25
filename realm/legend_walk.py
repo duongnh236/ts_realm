@@ -20,12 +20,6 @@ def is_vpn(c):
     return bool(getattr(c, "vpn", False))
 
 
-def game_walks(c):
-    """Nhân vật do game tự đi (bot chèn S:006-001). False: bot tự gửi từng bước C:006-001 — bot tự đăng nhập, hoặc game 2.7
-    / game không chịu đi theo (``_walk_fallback``)."""
-    return is_vpn(c) and not getattr(c, "_walk_fallback", False)
-
-
 def _down(frame):
     try:
         from java import jclass

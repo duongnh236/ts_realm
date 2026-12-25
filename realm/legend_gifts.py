@@ -232,10 +232,6 @@ def _kick(c, why):
         tab = getattr(c, "tab", None)
         if tab is None or not auto_on(tab):
             return
-        if getattr(c, "vpn", False):
-            from . import vpn_tap
-            if not vpn_tap.may_auto(c):
-                return
         recv, give, mails = todo(c)
         if why == "new":                       # trong ngày: bạn mới tặng / sang ngày mới -> không đụng thư
             mails = []

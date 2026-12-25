@@ -114,6 +114,8 @@ def ltk_tabs():
 
 def ltk_start(leader_tab, user="", pw="", member_tabs_json="[]", opts_json="{}"):
     leader_tab = str(leader_tab)
+    if sess.locked(leader_tab):
+        return _j({"ok": False, "error": sess.LOCKED})
     try:
         opts = json.loads(opts_json or "{}")
     except ValueError:

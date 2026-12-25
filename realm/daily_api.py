@@ -243,8 +243,22 @@ def _do_step(r, key, user, pw, o):
                             (" (%s)" % step["note"]) if step["note"] else ""))
 
 
+def _tap_start(opts_json):
+    from . import tap_daily, vpn_tap
+    try:
+        o = json.loads(opts_json or "{}")
+    except ValueError:
+        o = {}
+    if tap_daily.running():
+        return _j({"ok": False, "error": "Daily đang chạy rồi"})
+    ok, msg = tap_daily.toggle(vpn_tap._TAP, tap_daily.options(o))
+    return _j({"ok": ok, "error": "" if ok else msg, "open_game": ok})
+
+
 def daily_start(tab, user, pw, opts_json="{}"):
     tab = str(tab)
+    if sess.locked(tab):                                        # game 2.7: bot tự bấm trong game (tap_daily)
+        return _tap_start(opts_json)
     if tab == "VPN" and sess.alive(tab) is None:
         return _j({"ok": False, "error": "Chưa thấy game nối server: bật VPN rồi đăng nhập game, xong bấm lại"})
     r = _run(tab)
@@ -286,10 +300,6 @@ def daily_start(tab, user, pw, opts_json="{}"):
                     break
                 if k not in keys or r.steps[k]["state"] == "xong":
                     continue
-                if tab == "VPN" and sess.alive(tab) is None:
-                    r.add("⛔ Game rớt kết nối: vào lại game rồi bấm ▶ Daily, bot làm tiếp các việc còn lại")
-                    r.stop.set()
-                    break
                 _do_step(r, k, user, pw, o)
             r.current = ""
             if not r.stop.is_set():
@@ -312,6 +322,11 @@ def daily_start(tab, user, pw, opts_json="{}"):
 
 def daily_stop(tab):
     r = _RUNS.get(str(tab))
+    if str(tab) == "VPN":
+        from . import tap_daily
+        if tap_daily.running():
+            tap_daily.toggle(None)
+            return _j({"ok": True})
     if r:
         r.stop.set()
         r.add("Đang dừng (xong trận / lượt đang chạy rồi dừng)…")
@@ -498,6 +513,8 @@ def _dispatch(r):
 
 def daily_claim(tab):
     tab = str(tab)
+    if sess.locked(tab):
+        return _j({"ok": False, "error": "Game 2.7 tự nhận quà ngay khi xong từng nhiệm vụ, khỏi bấm"})
     r = _run(tab)
     r.tab = tab
     if r.claiming:
@@ -515,6 +532,19 @@ def _server_view(r, c):
     """Trước khi chạy: điền trạng thái PB đơn / đội theo dữ liệu server lúc đăng nhập (S:18-06, legend_pb.daily_used),
     để đăng nhập máy mới vẫn thấy PB nào hôm nay đã đi (trước đây chỉ nhớ trong app -> máy mới hiện chưa đi hết)."""
     if c is None or r.running:
+        return
+    if getattr(c, "signed", False) and getattr(c, "player_id", None):       # game 2.7: Daily chạy ở cửa sổ nổi (tap_daily)
+        from . import tap_count
+        for key, rows in tap_count.view(c).items():
+            step = r.steps.get(key)
+            if step is None or not rows:
+                continue
+            n, most = tap_count.total(rows)
+            step["items"] = [{"name": name, "done": a is not None and a >= b,
+                              "state": ("chưa rõ" if a is None else "đã đi %d/%d lượt" % (a, b)) + ((" · " + note) if note else "")}
+                             for name, a, b, note in rows]
+            step["state"] = "chưa rõ" if n == "?" else "xong" if n >= most else "đã đi %d/%d lượt" % (n, most)
+            step["note"] = "Đếm theo game thật. Lượt đi trước khi bật VPN có thể thiếu"
         return
     from . import legend_guild as G
     from . import legend_pb as P
@@ -563,6 +593,10 @@ def daily_status(tab, since=0):
     ok |= {mid for mid, got in jgg.items() if got}         # ô đã nhận quà (server gửi lúc đăng nhập, S:05b-01)
     missions = [{"id": mid, "name": name, "need": n, "claimed": mid in ok, "manual": MANUAL.get(mid, "")}
                 for mid, name, n in MISSIONS]
-    return _j({"running": r.running, "claiming": r.claiming, "current": r.current, "next": nxt, "lines": lines,
+    tap = False
+    if str(tab) == "VPN":
+        from . import tap_daily
+        tap = tap_daily.running()
+    return _j({"running": r.running or tap, "claiming": r.claiming, "current": r.current, "next": nxt, "lines": lines,
                "steps": [r.steps[k] for k in r.order], "missions": missions, "claim": r.claim,
                "connected": sess.alive(tab) is not None})

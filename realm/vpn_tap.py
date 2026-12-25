@@ -57,10 +57,11 @@ def _inject(frame: bytes) -> bool:
 
 _INJECT_ERR = [""]
 
-# Game từ 2.7 (25/12): mỗi gói có thêm 8 byte xác thực ở cuối. Bot chặn lệnh đánh C:32-01 của game là rớt ngay (pcap 25/12
-# 09:01:32) nên lệnh đánh do Trợ năng bấm trong game (tap_fight). Việc khác (phó bản, Daily, Boss, tháp, 2K, quà…) bot gửi
-# gói như v1.4.66, KHÔNG có 8 byte đó và không giả nó. Server có nhận hay không thì ``Tap.proof`` ghi lại.
+# Game từ 2.7 (25/12): mỗi gói có thêm 8 byte xác thực ở cuối; bot bỏ / chèn gói là phiên bị ngắt: chặn 5 gói C:32-01 của
+# game (25/12 09:01), và v1.4.81 gửi thử đúng 1 gói hỏi giá C:54-01 không có 8 byte (25/12 23:33) thì rớt sau 0,1 giây.
+# GameVpn khi đó chỉ chuyển nguyên byte (Conn.signed), ở đây chỉ đọc.
 SIG_LEN = 8
+READ_ONLY = "game bản mới (2.7) khoá gói tin: VPN chỉ xem, bot không ra lệnh được"
 
 
 from .legend_soul import SoulClient     # noqa: E402
@@ -91,9 +92,11 @@ class VpnClient(SoulClient):
     def send(self, op, sub, body=b""):
         if not self.alive:
             raise ConnectionError("game chưa nối server (VPN)")
-        if self.signed and (op, sub) in ((0x32, 0x01), (0x32, 0x02)):
+        if self.signed and (op, sub) in ((0x32, 0x01), (0x32, 0x02)) and self.taps is not None:
             self.taps.add(body, sub == 0x02)
             return
+        if self.signed:
+            raise ConnectionError(READ_ONLY)
         if (op, sub) in SWALLOW_REPLY:
             swallow_reply(SWALLOW_REPLY[(op, sub)])
         if not _inject(LL.frame(op, sub, body)):
@@ -259,7 +262,6 @@ class Tap:
                 # chỉ ra lệnh khi AUTO 📡 bật nên luôn đánh thông minh: không theo client.live_smart (lg_live_set lúc
                 # Boss / PB đang chạy đặt False rồi không ai đặt lại -> bật lại AUTO ở cửa sổ nổi mà toàn Đấu Vật)
                 smart = property(lambda self: True)
-                by_tap = True
 
             f = TapFighter(self.c, smart=True, log=lambda m: self._line("🧠 " + m) if AUTO["on"] else None)
             self._real_turn = f._turn
@@ -268,11 +270,6 @@ class Tap:
         except Exception:
             self.fighter = None
         self.last_battle = None
-        self.touched = None           # (giờ, việc) lần cuối bot đụng vào luồng gói: gửi gói của mình / giấu gói server
-        self.first_bot = 0.0          # giờ bot gửi gói đầu tiên của phiên game 2.7 này
-        self.asked = {}               # gói bot vừa gửi (op, sub) -> giờ
-        self.replied = False          # server đã trả lời ít nhất 1 gói của bot
-        self.judged = False
         try:
             from . import legend_session as sess
             with sess._LOCK:
@@ -323,7 +320,7 @@ class Tap:
                 return
             if delay <= 1.2:                       # 1,2 = mức mặc định; người chơi tự đặt lâu hơn thì giữ
                 delay = min(delay, tap_fight.DELAY)
-        elif self._bot_fighters():
+        if self._bot_fighters():
             delay = max(delay, 0.5)                # bot (Daily, Boss, tháp…) ra lệnh ngay đầu lượt: đợi thấy lệnh đó
         tid = self.turn_id
 
@@ -369,12 +366,9 @@ class Tap:
                 self._reset_client()               # phiên mới (game đăng nhập lại): làm lại trạng thái
             self.conns[cid] = {"open": time.time(), "C": 0, "S": 0, "closed": None}
             self.c.alive = True
-            self.touched = None
             self._line("🔌 game nối server (#%d) %s" % (cid, info))
         elif kind == "drop":
             self._line("🚫 chặn gói game %s-%s (bot đang đánh)" % (info[:2], info[2:]))
-        elif kind == "hide":
-            self.touched = (time.time(), "giấu %s khỏi game" % info)
         elif kind == "close":
             c = self.conns.get(cid)
             if c is not None:
@@ -382,7 +376,6 @@ class Tap:
             if not any(v.get("closed") is None for v in self.conns.values()):
                 self.c.alive = False
             self._line("⛔ ngắt kết nối #%d %s" % (cid, info))
-            self.proof(info)
             self.buf.pop((cid, "C"), None)
             self.buf.pop((cid, "S"), None)
 
@@ -418,15 +411,8 @@ class Tap:
         op, sub = pkt[6], pkt[7]
         if not self.c.signed and ((op, sub) == (0x8D, 0x03) or d == "C" and not bot and (op, sub) == (0x0A, 0x00) and len(pkt) > 9):
             self.c.signed = True
-            self.c._walk_fallback = True         # không chèn được S:06-01 để game tự đi (thiếu 8 byte): bot tự gửi bước đi
-            self._line("🔑 game 2.7: đánh trận bằng Trợ năng, chức năng khác gửi gói tin")
-        if bot and self.c.signed:
-            self.touched = (time.time(), "gửi gói %02x-%02x" % (op, sub))
-            self.first_bot = self.first_bot or time.time()
-            self.asked[(op, sub)] = time.time()
-        elif d == "S" and self.first_bot and not self.judged:
-            self._judge(op, sub)
-        if self.c.signed and not bot and op != 0x8D and len(pkt) >= 9 + SIG_LEN:
+            self._line("🔒 " + READ_ONLY)
+        if self.c.signed and op != 0x8D and len(pkt) >= 9 + SIG_LEN:
             pkt = pkt[:-SIG_LEN]                 # bỏ 8 byte xác thực để các bộ đọc gói chạy như cũ
         if not (d == "S" and (op, sub) in ((0x34, 0x01), (0x14, 0x01))):     # bỏ bớt gói lặp lại liên tục
             nm = NAMES.get((op, sub), "")
@@ -447,8 +433,8 @@ class Tap:
             self.c._game_next = time.time()          # game tự bấm "đi tiếp" (vd sau khi bot chạm OK hộp thoại)
         if d == "C" and not bot and (op, sub) == (0x78, 0x02) and len(pkt) >= 33:
             self.c.game_triple = struct.unpack_from("<3q", pkt, 9)    # game tự ghép hồn: bot bỏ 3 hồn này khi server trả
-        if d == "C" and self.c.signed and not bot:
-            self.taps.out.append((time.time(), op, sub, bytes(pkt[9:])))     # tap_fight / tap_setup đợi game gửi lệnh
+        if d == "C" and self.c.signed:
+            self.taps.out.append((time.time(), op, sub, bytes(pkt[9:])))     # tap_setup / tap_daily đợi game gửi lệnh
             del self.taps.out[:-60]
         if (op, sub) in ((0x28, 0x01), (0x28, 0x02)) and (d == "S") == (sub == 1):
             (self.taps.on_keys if sub == 1 else self.taps.on_key_edit)(bytes(pkt[9:]))    # phím tắt của game
@@ -510,29 +496,6 @@ class Tap:
             if op == 0x0B and sub == 0x00 and self.fighter is not None:
                 self.last_battle = self._battle()
 
-    def _judge(self, op, sub):
-        """30 giây sau gói đầu tiên bot gửi trong phiên 2.7 mà game còn nối: server nhận gói của bot, hay lờ đi?"""
-        at = self.asked.get((op, sub), 0)
-        if time.time() - at < 3 and not any(o == op and s == sub and a > at - 3 for a, o, s, _b in self.taps.out):
-            self.replied = True                      # trả lời cùng mã với gói bot vừa gửi, mà game thì không gửi gói đó
-        if time.time() - self.first_bot > 30:
-            self.judged = True
-            if self.replied:
-                _accepted(True)
-            self._line("✅ Game 2.7: server nhận gói bot gửi, không rớt" if self.replied else
-                       "⛔ Game 2.7: 30 giây rồi server chưa trả lời gói nào bot gửi")
-
-    def proof(self, info):
-        """Game 2.7 vừa rớt: nói rõ có phải ngay sau khi bot đụng vào luồng gói không (file 📤 Xuất log cũng có)."""
-        if not self.c.signed or self.touched is None:
-            return
-        at, what = self.touched
-        gap = time.time() - at
-        if gap <= 5:
-            self._line("⛔ Rớt %.1f giây sau khi bot %s (%s)" % (gap, what, info))
-            if time.time() - self.first_bot < 30:
-                _accepted(False)
-
     def _line(self, m):
         line = time.strftime("%H:%M:%S ") + m
         self.lines.append(line)
@@ -540,7 +503,7 @@ class Tap:
         if m[:1] not in "⬆⬇🤖":                 # lời của bot giữ riêng: trong thành, dòng gói tin đẩy hết chỉ sau 7 giây
             self.said.append(line)
             del self.said[:-MAX_LINES]
-            if m[:1] in "🧠👆⛔✅":                 # lệnh đánh, lần chạm hụt, chỗ bị rớt: có trong file 📤 Xuất log
+            if m[:1] in "🧠👆":                    # lệnh đánh và lần chạm hụt: có trong file 📤 Xuất log
                 try:
                     from . import legend_log
                     legend_log.write("Đánh", m)
@@ -590,34 +553,6 @@ class Tap:
             "bot_frames": self.c.sent_frames,
             "pcap": self.pcap.path if self.pcap else "", "pcap_size": self.pcap.size if self.pcap else 0,
         }
-
-
-def _accepted(new=None):
-    """Server game 2.7 có nhận gói bot gửi không: True / False / None = chưa biết. ``new``: ghi lại, nhớ qua lần mở app sau."""
-    path = os.path.join(os.environ.get("HOME") or ".", "legend_27.json")
-    if new is not None:
-        _ACCEPT[:] = [new]
-        try:
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump({"accepted": new}, f)
-        except OSError:
-            pass
-    elif not _ACCEPT:
-        try:
-            with open(path, encoding="utf-8") as f:
-                _ACCEPT.append(json.load(f).get("accepted"))
-        except (OSError, ValueError, AttributeError):
-            _ACCEPT.append(None)
-    return _ACCEPT[0]
-
-
-_ACCEPT = []
-
-
-def may_auto(c):
-    """Việc bot tự làm không ai bấm (🎁 quà lúc đăng nhập): game 2.7 thì chỉ khi đã thấy server nhận gói của bot, không thì
-    server mà từ chối là vừa đăng nhập đã rớt, đăng nhập lại cũng rớt."""
-    return not getattr(c, "signed", False) or _accepted() is True
 
 
 _TAP = None
@@ -715,7 +650,7 @@ def _apply_block():
     của mỗi ô (pcap 23/12: auto của game đè lệnh bot sau 20–50 ms, mất lượt gọi võ tướng)."""
     codes = list(_BOT_BLOCK)
     if AUTO["on"] and GAME_CMD not in codes:
-        codes.append(GAME_CMD)                   # game 2.7: GameVpn không chặn gói nào của game, chặn là rớt
+        codes.append(GAME_CMD)
     try:
         from java import jarray, jclass, jint
         jclass("com.fen.tsrealm.GameVpn").block(jarray(jint)(codes))
@@ -732,24 +667,18 @@ def hide_talk(on):
         pass
 
 
-HANDS_OFF = ("📡 Game 2.7: để game mở trên màn hình cho bot bấm lệnh đánh, và đừng tự bấm NPC, chat hay nút rời phó bản "
-             "trong lúc bot chạy")
-
-
 class guard:
     """with guard(c, [mã...], say): khi ``c`` là kết nối game thật (VPN) thì chặn các gói game đó trong lúc bot chạy."""
 
     def __init__(self, c, codes, say=None, why=""):
-        self.c, self.on = c, bool(getattr(c, "vpn", False))
+        self.on = bool(getattr(c, "vpn", False))
         self.codes, self.say, self.why = codes, say, why
 
     def __enter__(self):
         if self.on:
             block(self.codes)
             hide_talk(True)
-            if self.say and getattr(self.c, "signed", False):
-                self.say(HANDS_OFF)
-            elif self.say and self.why:
+            if self.say and self.why:
                 self.say("📡 Game thật: " + self.why)
         return self
 
@@ -784,7 +713,9 @@ def vpn_overlay():
         from . import tap_layout
         out["layout_saved"] = tap_layout.known()
         from . import tap_setup
+        from . import tap_daily
         out["setup"] = tap_setup.running()
+        out["daily"] = tap_daily.running()
         out["count"] = daily_count(t.c) if st["read_only"] else ""
         out["connected"], out["char"] = st["connected"], st["char"]
         out["auto"] = st["auto"]
@@ -815,34 +746,20 @@ def vpn_overlay():
                            "wins": ws.get("wins", 0), "losses": ws.get("losses", 0),
                            "max_losses": ws.get("max_losses", 0)}
             out["lines"] = list(w.lines[-4:])
-        from . import daily_api, pb_api
-        d, p = daily_api._RUNS.get(TAB), pb_api._RUNS.get(TAB)
-        out["daily"] = d is not None and d.running
-        if p is not None and p.running:
-            out["lines"] = list(p.lines[-4:])
-        elif out["daily"] and not (r is not None and r.running):
-            out["lines"] = list(d.lines[-4:])
     except Exception:
         pass
     return json.dumps(out, ensure_ascii=False)
 
 
-def vpn_daily(opts="{}"):
-    """Nút 📋 Daily ở cửa sổ nổi: chạy Daily của tab VPN, đang chạy thì dừng. ``opts`` như daily_start."""
-    from . import daily_api
-    r = daily_api._RUNS.get(TAB)
-    if r is not None and r.running:
-        daily_api.daily_stop(TAB)
-        return json.dumps({"ok": True, "msg": "Đang dừng Daily (xong trận đang đánh)"}, ensure_ascii=False)
-    from . import tap_fight
-    try:                                         # Android 8-10: gọi thêm võ tướng ở Boss quân đoàn phải nhìn được màn hình
-        if AUTO["on"] and '"guild"' in opts and tap_fight._java("askShot"):
-            return json.dumps({"ok": False, "msg": "bấm Bắt đầu ngay ở hộp vừa hiện (bot nhìn màn hình để gọi võ tướng), về "
-                                                   "game rồi bấm Daily lại"}, ensure_ascii=False)
-    except Exception:
-        pass
-    x = json.loads(daily_api.daily_start(TAB, "", "", opts))
-    return json.dumps({"ok": x["ok"], "msg": "Daily đang chạy" if x["ok"] else x["error"]}, ensure_ascii=False)
+def vpn_tap_daily(opts="{}"):
+    """Nút 📋 Daily ở cửa sổ nổi, game 2.7 (tap_daily): chạy, đang chạy thì dừng. ``opts`` như daily_start."""
+    from . import tap_daily
+    try:
+        o = json.loads(opts or "{}")
+    except ValueError:
+        o = {}
+    ok, msg = tap_daily.toggle(_TAP, tap_daily.options(o))
+    return json.dumps({"ok": ok, "msg": msg}, ensure_ascii=False)
 
 
 def vpn_layout(act="view", marks=""):

@@ -291,9 +291,8 @@ public class GameVpn extends VpnService {
         private int frameLeft, hdrHave;
         private final byte[] hdr = new byte[4];
         private boolean desync;
-        /** Game từ 2.7 (25/12): mỗi gói có thêm 8 byte xác thực ở cuối. Chặn gói của game là phiên bị ngắt (pcap 25/12
-         *  09:01:32: vừa chặn 5 gói C:32-01 là rớt) -> không chặn gói nào của game. Gói bot gửi lên server vẫn chèn như
-         *  cũ, không có 8 byte đó; không chèn gì xuống game (thiếu 8 byte thì game đọc sai gói). */
+        /** Game từ 2.7 (25/12): mỗi gói có thêm 8 byte xác thực ở cuối. Bỏ / chèn gói là phiên bị ngắt (pcap 25/12
+         *  09:01:32: vừa chặn 5 gói C:32-01 là rớt) -> kết nối kiểu này chỉ chuyển nguyên byte và đọc, không đụng gói. */
         volatile boolean signed;
         private final ArrayDeque<byte[]> pending = new ArrayDeque<>();
 
@@ -438,12 +437,14 @@ public class GameVpn extends VpnService {
         private void flushPending() throws IOException {
             while (!pending.isEmpty() && atBoundary()) {
                 byte[] f = pending.pollFirst();
+                if (signed) continue;
                 out.write(f);
                 tapFeed("I", f);
             }
         }
 
         boolean inject(byte[] frame) {
+            if (signed) return false;
             final byte[] f = frame.clone();
             try {
                 wr.execute(() -> {
@@ -490,7 +491,8 @@ public class GameVpn extends VpnService {
                         if (h0 != 0xC0 || h1 != 0x91 || len < 4) { dsDesync = true; break; }
                         if (all.length - i < len) break;
                         if (len >= 8) checkSigned((all[i + 6] ^ 0xAD) & 0xFF, (all[i + 7] ^ 0xAD) & 0xFF, len, false);
-                        if (hiddenTalk(all, i, len)) tapEvent("hide", "thoại sự kiện");
+                        if (signed) o.write(all, i, len);
+                        else if (hiddenTalk(all, i, len)) tapEvent("hide", "thoại sự kiện");
                         else if (swallowed(all, i, len)) tapEvent("hide", "hộp xác nhận (bot tự làm)");
                         else o.write(all, i, len);
                         i += len;

@@ -396,7 +396,7 @@ final class GameOverlay {
             returnPanel();
             Py.call(x -> { info.setText("⚙ " + x.optString("msg")); }, "vpn_setup_keys");
         });
-        dayBtn = small(c, "📋 Daily");                // chạy / dừng Daily của tab VPN (daily_api)
+        dayBtn = small(c, "📋 Daily");                // game 2.7: quét PB, vận tiêu bằng Trợ năng (tap_daily)
         dayBtn.setVisibility(View.GONE);
         dayBtn.setOnClickListener(v -> {
             returnPanel();
@@ -410,7 +410,7 @@ final class GameOverlay {
                         .put("pet", sp.getInt("wb_pet", 0)).put("wb_goal", sp.getString("lg_wb_goal", "100000"))
                         .put("wb_rules", new JSONObject(sp.getString("wb_rules", "{}")));
             } catch (Exception ignored) {}
-            Py.call(x -> { info.setText("📋 " + x.optString("msg")); }, "vpn_daily", o.toString());
+            Py.call(x -> { info.setText("📋 " + x.optString("msg")); }, "vpn_tap_daily", o.toString());
         });
         posBtn = small(c, "📍 Setup nút");             // kéo vòng tròn cho khớp nút đánh của game trên máy này (KeySetup)
         posBtn.setVisibility(View.GONE);
@@ -637,10 +637,10 @@ final class GameOverlay {
         JSONObject au = x.optJSONObject("auto");
         showAuto(au != null && au.optBoolean("on"));
         boolean locked = x.optBoolean("read_only"), daily = x.optBoolean("daily");
-        dayBtn.setVisibility(conn ? View.VISIBLE : View.GONE);
+        dayBtn.setVisibility(conn && locked && x.optBoolean("tap_ready") ? View.VISIBLE : View.GONE);
         dayBtn.setText(daily ? "■ Dừng Daily" : "📋 Daily");
         dayBtn.setBackground(Ui.round(ctx, daily ? Ui.BAD : Ui.FIELD, 12));
-        keyBtn.setVisibility(conn && locked && x.optBoolean("tap_ready") ? View.VISIBLE : View.GONE);
+        keyBtn.setVisibility(conn && x.optBoolean("read_only") && x.optBoolean("tap_ready") ? View.VISIBLE : View.GONE);
         posBtn.setVisibility(keyBtn.getVisibility());
         posBtn.setBackground(Ui.round(ctx, x.optBoolean("layout_saved") ? Ui.FIELD : Ui.ACCENT, 12));      // chưa setup máy này: tô nổi
         KeySetup.offer(ctx, x);
@@ -653,7 +653,7 @@ final class GameOverlay {
         legendBtn.setVisibility(bossRunning ? View.GONE : View.VISIBLE);
         towerBtn.setVisibility(bossRunning ? View.GONE : View.VISIBLE);
         worldBtn.setVisibility(bossRunning ? View.GONE : View.VISIBLE);
-        giftBtn.setVisibility(bossRunning ? View.GONE : View.VISIBLE);
+        giftBtn.setVisibility(bossRunning || locked ? View.GONE : View.VISIBLE);
         if (bs != null && (bossRunning || bs.optInt("fights") > 0)) {
             sb.append("\n").append(bs.optString("title")).append(": ").append(bs.optString("state"))
                     .append("\n").append(bs.optInt("fights")).append(" trận · thắng ").append(bs.optInt("wins"))

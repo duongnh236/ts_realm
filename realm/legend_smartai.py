@@ -1370,12 +1370,7 @@ class Fighter:
     "won" / "lost" / None.
 
     Game thật (VPN): 🧠 AUTO bật thì luôn đánh thông minh (GameVpn chặn lệnh lượt của game); AUTO tắt thì KHÔNG ra lệnh,
-    chỉ theo dõi trận — auto của game hoặc người chơi đánh (Dương 23/12).
-
-    Game 2.7 (``client.signed``): lệnh đánh phải bấm trong game bằng Trợ năng, một tay bấm thôi -> chỉ bộ của 📡 VPN
-    (``by_tap``, vpn_tap) ra lệnh; bộ của PB / Boss / tháp… chỉ theo dõi trận."""
-
-    by_tap = False
+    chỉ theo dõi trận — auto của game hoặc người chơi đánh (Dương 23/12)."""
 
     @property
     def smart(self):
@@ -1455,7 +1450,7 @@ class Fighter:
         elif op == 0x34 and sub == 0x01:
             self._recall = None
             if self.battle:
-                if auto_on(self.c) and (self.by_tap or not getattr(self.c, "signed", False)):
+                if auto_on(self.c):
                     self._turn()
                 else:
                     self.turns += 1
@@ -1839,9 +1834,10 @@ class Fighter:
         d = npc_info(n)
         self._say("[L%d] 📣 gọi %s ra trận (đang có %d võ tướng)" % (
             self.turns, d[4] if d and len(d) > 4 and d[4] else "võ tướng %d" % n, len(here)))
-        if self.by_tap and getattr(self.c, "signed", False):   # game 2.7: bấm nút trong game thay vì gửi lệnh
+        taps = getattr(self.c, "taps", None)
+        if taps is not None and getattr(self.c, "signed", False):   # game 2.7: bấm nút trong game thay vì gửi lệnh
             slot = next((s for s, p in (r.get("pets") or {}).items() if p.get("npc") == n), 0)
-            self.c.taps.call_pet(me.pos, n, slot)
+            taps.call_pet(me.pos, n, slot)
         else:
             self.c.send(0x13, 0x01, struct.pack("<H", n))
         return me.pos

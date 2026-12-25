@@ -178,7 +178,7 @@ public class TapService extends AccessibilityService {
     private static long shotAt = 0;                  // lần chụp trước: Android từ chối nếu chụp dày hơn 1/3 giây
 
     /**
-     * Màu trung bình của vài vùng nhỏ trên màn hình (bot nhìn xem bảng nào đang mở, realm/tap_fight). ``boxes`` = các bộ 4 số
+     * Màu trung bình của vài vùng nhỏ trên màn hình (bot nhìn xem bảng nào đang mở, realm/tap_daily). ``boxes`` = các bộ 4 số
      * (tâm x, tâm y, rộng, cao) theo px; trả 3 số R G B cho mỗi vùng, null = không chụp được. Bảng nổi của bot chỉ
      * ẩn khi che một vùng cần xem. Gọi từ luồng nền. Không lưu ảnh.
      */

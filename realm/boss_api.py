@@ -306,9 +306,7 @@ def _run_mode(r, c, mode, o, max_losses, smart, should_stop):
                                               max_losses or "∞"))
     if getattr(c, "vpn", False):            # game thật: nút thoát / nhận quà trên bảng cũ của game không
         from . import vpn_tap                # được kéo nhân vật ra khỏi ải bot đang đánh
-        if getattr(c, "signed", False):
-            r.add(vpn_tap.HANDS_OFF)
-        elif mode in EVENTS:
+        if mode in EVENTS:
             vpn_tap.block(EVENTS[mode][3])
             r.add("📡 Game thật: trong lúc bot chạy %s, %s của game bị chặn (để không vào trận 2 lần) — "
                   "dừng bot là bình thường lại" % (EVENTS[mode][1], EVENTS[mode][4]))
@@ -389,8 +387,37 @@ def _run_mode(r, c, mode, o, max_losses, smart, should_stop):
     return r.st
 
 
+TAPS = {"boss": "boss", "legend": "legend", "world": "world", "loidai": "loidai", "vucsau": "vucsau",
+        "tower": "tower", "tamgioi": "tamgioi", "dianguc": "dianguc", "thienduong": "thienduong", "thiengioi": "thiengioi"}           # chế độ bot biết đường bấm trong game 2.7 -> mục của tap_daily
+
+
+def _tap_start(tab, opts_json):
+    from . import tap_daily
+    try:
+        o = json.loads(opts_json or "{}")
+    except ValueError:
+        o = {}
+    mode = str(o.get("mode"))
+    items = _chain_items(o["chain"]) if o.get("chain") is not None else [{"mode": mode, "title": _title(mode)}]
+    can = [it["mode"] for it in items if it["mode"] in TAPS]
+    no = ", ".join(it["title"] for it in items if it["mode"] not in TAPS)
+    if not can:
+        return _j({"ok": False, "error": "%s: bot chưa biết đường bấm ở game 2.7" % (no or "chưa chọn event nào")})
+    r = _Run()
+    r.st = _new_state(can[0], o.get("max_losses", 3))
+    if no:                                                      # ⏩ chuỗi: chạy cái bấm được, bỏ qua cái chưa đo nút
+        r.add("⏭ Bỏ qua %s: bot chưa biết đường bấm ở game 2.7" % no)
+    out = tap_daily.start_for(r, o, [TAPS[m] for m in can])
+    if out["ok"]:
+        r.st["state"] = "Đang chạy"
+        _RUNS[tab] = r
+    return _j(out)
+
+
 def boss_start(tab, user, pw, opts_json="{}"):
     tab = str(tab)
+    if sess.locked(tab):                                        # game 2.7: bot bấm trong game
+        return _tap_start(tab, opts_json)
     if busy(tab):
         return _j({"ok": False, "error": "đang chạy rồi"})
     other = _busy_other(tab)
