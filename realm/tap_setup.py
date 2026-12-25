@@ -306,9 +306,9 @@ def toggle(tap):
     if running():
         _RUN.stop = True
         return True, "đang dừng"
-    from . import tap_daily
-    if tap_daily.running():
-        return False, "đang làm Daily, đợi xong đã"
+    from . import boss_api, daily_api, pb_api, week_api
+    if any(r is not None and r.running for r in (m._RUNS.get(V.TAB) for m in (boss_api, daily_api, pb_api, week_api))):
+        return False, "bot đang chạy việc khác, đợi xong đã"
     if tap is None or not tap.c.alive:
         return False, "chưa thấy game nối server (bật VPN trước khi đăng nhập game)"
     if not tap.c.signed:

@@ -221,9 +221,7 @@ class _Ctx:
         self.sleep = sleep
         self.vpn = bool(getattr(client, "vpn", False))
         self.d = P.Dungeon(client, log=log)
-        shared = getattr(client, "tap_fighter", None)       # game 2.7 (tap_old): dùng bộ đánh của 📡, đừng gắn thêm bộ thứ 2
-        f = self.fighter = self.d.ai = shared or Fighter(client, smart=smart, log=lambda m: log("  🧠 " + m) if f.smart or f.call_pets else None)
-        self.shared = shared is not None
+        f = self.fighter = self.d.ai = Fighter(client, smart=smart, log=lambda m: log("  🧠 " + m) if f.smart or f.call_pets else None)
         self.w = _Watch(client)
 
         class _Rn:                                  # boss_api đọc st["_runner"].fighter / .d
@@ -235,8 +233,7 @@ class _Ctx:
     def detach(self):
         self.w.detach()
         self.d.detach()
-        if not self.shared:
-            self.fighter.detach()
+        self.fighter.detach()
         self.st.pop("_runner", None)
 
     def say(self, cmd):
@@ -309,10 +306,7 @@ class _Ctx:
         from .legend_team import direction
         if not pts:
             return True
-        go = getattr(self.c, "tap_walk", None)
-        if go is not None:
-            return go(pts, warped=warped, stop=self.stop)
-        if self.vpn:
+        if W.game_walks(self.c):
             ok = W.follow(self.c, pts, warped=warped, stop=self.stop, sleep=self.sleep, log=self.log)
             return ok or (self.c.alive and not self.stop())
         from .tower2k import resample

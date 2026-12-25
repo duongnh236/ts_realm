@@ -291,7 +291,7 @@ def run(client, pet=0, rules=None, max_fights=0, goal=0, smart=True, log=print, 
                 client.pos = (nx, ny)
             else:
                 W.arrive(client, (nx, ny), timeout=2.5, near=40, sleep=sleep, log=log)
-            sleep(random.uniform(0.38, 0.46) if not vpn else 0.05)
+            sleep(0.05 if W.game_walks(client) else random.uniform(0.38, 0.46))
         sleep(random.uniform(1.0, 2.5))
         return True
 

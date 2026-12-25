@@ -325,13 +325,13 @@ class TeamRun:
         return True
 
     def _door(self, did, should_stop):
-        from .legend_walk import is_vpn
+        from .legend_walk import game_walks, is_vpn
         if is_vpn(self.c) and self.warps > getattr(self, "_walk_w0", self.warps):
             self._settle(should_stop)                   # game đã tự vào cửa lúc đi tới: xong, khỏi gửi lần nữa
             return True
         w0, e0 = self.warps, self.ends
         # VPN: game đi vào cửa thì tự gửi C:014-008 (MeetDoor) như người -> đợi chút, chưa thấy gì mới tự gửi
-        if not (is_vpn(self.c) and self._wait(lambda: self.warps > w0 or self.busy or self.ends > e0, 2.0)):
+        if not (game_walks(self.c) and self._wait(lambda: self.warps > w0 or self.busy or self.ends > e0, 2.0)):
             self._send_trigger(0x14, 0x08, struct.pack("<H", did))
         ok = self._wait(lambda: self.warps > w0 or (self.ends > e0 and not self.busy), 8)
         self._settle(should_stop)
@@ -531,7 +531,7 @@ class TeamRun:
             if k == "2f0c":
                 del self.d.ev[i]
                 self.sleep(1.0)
-                self.d._leave()
+                self.d._leave(result=True)
                 return {"code": v["code"], "rewards": v["rewards"], "turns": self.d.turns,
                         "error": "" if v["code"] == 0 else "kết thúc với mã %s" % v["code"]}
         return None
@@ -583,8 +583,8 @@ class TeamRun:
             if not inside(blk(self.pos)) and not self.go(sc, inside, should_stop, warp_done=True):
                 self.log("  ⚠️ không tìm được đường tới cửa %d (đang ở %s)" % (did, self.pos))
                 return
-            from .legend_walk import is_vpn
-            if is_vpn(self.c) and self._wait(lambda: self.evts > v0 or self.ends > e0 or self.warps > w0
+            from .legend_walk import game_walks
+            if game_walks(self.c) and self._wait(lambda: self.evts > v0 or self.ends > e0 or self.warps > w0
                                              or self.busy or self.d.battle, 2.0):
                 self._settle(should_stop)               # game đi vào vùng thì tự kích hoạt: không gửi trùng
                 return

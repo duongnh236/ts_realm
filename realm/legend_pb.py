@@ -367,7 +367,7 @@ class Dungeon:
                 if k == "2f0c":
                     del self.ev[i]
                     time.sleep(1.0)
-                    self._leave()
+                    self._leave(result=True)
                     return {"code": v["code"], "rewards": v["rewards"], "turns": self.turns,
                             "error": "" if v["code"] == 0 else "kết thúc với mã %s" % v["code"]}
             # bước sự kiện mới, không trong trận -> đi tiếp (đúng 1 lần mỗi bước, như client bấm)
@@ -379,9 +379,11 @@ class Dungeon:
         self._leave()
         return {"code": None, "error": "quá %ds chưa xong phó bản" % timeout}
 
-    def _leave(self):
+    def _leave(self, result=False):
+        """Rời phó bản. ``result``: vừa có kết quả nên game đang hiện bảng kết quả."""
         if self.c.player_id is not None and self.c.alive:
-            self.c.send(0x0D, 0x04, struct.pack("<q", self.c.player_id))
+            if not (result and getattr(self.c, "signed", False) and self.c.taps.close_result()):
+                self.c.send(0x0D, 0x04, struct.pack("<q", self.c.player_id))
             self._take("2f0a", 4)
             time.sleep(1.0)
 

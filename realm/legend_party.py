@@ -48,8 +48,7 @@ def walk(c, pts, stop, sleep=time.sleep, log=print, warped=None):
     from .legend_team import direction
     if not pts:
         return True
-    vpn = bool(getattr(c, "vpn", False))
-    if vpn:
+    if W.game_walks(c):
         return W.follow(c, pts, warped=warped, stop=stop, sleep=sleep, log=log) or _alive(c, stop)
     cur = getattr(c, "pos", None) or pts[0]
     for p in tk.resample(cur, pts, step=85):

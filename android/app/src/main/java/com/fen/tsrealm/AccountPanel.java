@@ -1139,9 +1139,9 @@ class AccountPanel extends LinearLayout {
         refreshPb();
     }
 
-    /** Game 2.7: bot bấm ngay trên màn hình game nên vừa chạy là đưa game lên trước. */
+    /** Game thật: AUTO bấm lệnh đánh ngay trên màn hình game nên vừa chạy là đưa game lên trước. */
     private void openGame(JSONObject x) {
-        if (!x.optBoolean("open_game")) return;
+        if (!"VPN".equals(tab) || !x.optBoolean("ok")) return;
         Intent g = getContext().getPackageManager().getLaunchIntentForPackage(GameVpn.pkg(getContext()));
         if (g != null) getContext().startActivity(g);
     }
@@ -1890,8 +1890,8 @@ class AccountPanel extends LinearLayout {
         card.addView(Ui.text(c, "Bấm ▶ là bot làm lần lượt từ trên xuống: Phó bản đơn → Phó bản đội → Bình Định Khăn Vàng → Phó bản Bang Hội (Boss quân đoàn, 3 lượt) → Ải truyền thuyết → Boss → "
                 + "Boss thế giới → Boss đặc biệt (1 trận) → Vận tiêu (nhận chuyến xong + phái tiếp), xong hết thì báo DONE và nhận quà nhiệm vụ "
                 + "hằng ngày. Việc nào xong thì có dấu ✓; chạm vào từng dòng để xổ ra xem chi tiết.", 12, Ui.DIM));
-        if ("VPN".equals(tab)) card.addView(Ui.text(c, "📱 Game thật (VPN): bot bấm ngay trên màn hình game bằng Trợ năng, nên bấm ▶ là bot mở game lên "
-                + "rồi tự làm. Đừng chạm màn hình lúc bot chạy; muốn ngưng thì bấm 📋 trên bảng nổi.", 12, Ui.WARN));
+        if ("VPN".equals(tab)) card.addView(Ui.text(c, "📱 Game thật (VPN): bấm ▶ là bot mở game lên rồi tự làm. Để game mở trên màn hình thì 🧠 AUTO "
+                + "mới bấm được lệnh đánh; muốn ngưng thì bấm 📋 trên bảng nổi.", 12, Ui.WARN));
         card.addView(Ui.text(c, "🏰 Phó bản đơn + đội: quét trước (chưa quét được thì vào đánh), hết lượt thì mua thêm lượt tới khi "
                 + "hết lượt mua (mua tối đa), thiếu vàng thì dừng. Boss / Ải dùng AUTO thông minh và số lần thua bên "
                 + "🎪 Hoạt động; chạm dòng 🌍 Boss thế giới để cài mốc dame, tướng, skill.", 12, 0xFF8FC1FF));

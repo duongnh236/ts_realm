@@ -63,6 +63,11 @@ def saved(key=None):
     return m if isinstance(m, dict) else None
 
 
+def known():
+    """Máy này khỏi cần nhắc setup: đã lưu, hoặc đúng cỡ màn hình bot đo sẵn (tap_fight.layout)."""
+    return saved() is not None or size() == "2400x1080"
+
+
 def load(base):
     m = saved()
     return fit(base, m) if m else base

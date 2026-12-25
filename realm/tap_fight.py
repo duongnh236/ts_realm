@@ -35,6 +35,8 @@ PET_BTN, PET_X, PET_Y, PET_STEP, PET_CLOSE = (2330, 750), 1060, 365, 145, (1954,
 PET_SEE = [(700, 90, 40, 16, (154, 196, 237)), (1954, 96, 20, 8, (108, 159, 196)), (1620, 960, 60, 20, (213, 216, 228))]
 PET_REST = (154, 210, 220)      # màu nút Nghỉ (viền trên)
 PET_TOL = 14
+RESULT_BTN = (1440, 764)        # nút Xác định ở bảng kết quả phó bản / Boss (đo 25/12), màu nút + nền bảng
+RESULT_SEE = [(1440, 736, 60, 6, (156, 202, 245)), (800, 700, 60, 20, (247, 252, 248))]
 FRAME = []                      # vùng màu của khung chọn đích (nút Hủy tâm 1294, 573), CHƯA đo: trống = không nhìn, bấm lại
                                 # 1 lần không được thì đổi skill
 
@@ -83,6 +85,22 @@ def screen_layout():
     return tap_layout.load(base_layout())
 
 
+def _colors(boxes):
+    """Màu trung bình (đỏ, xanh lá, xanh dương nối nhau) của các vùng ``boxes`` trên màn hình, None khi không chụp được."""
+    try:
+        from java import jarray, jclass, jint
+        svc = jclass("com.fen.tsrealm.TapService")
+        for again in (True, False):
+            v = svc.colors(jarray(jint)(boxes))
+            if v is not None:
+                return [int(x) for x in v]
+            if again:
+                time.sleep(0.8)             # chụp dày quá thì Android từ chối (có máy bắt cách nhau 1 giây)
+    except Exception:
+        pass
+    return None
+
+
 def game_front():
     try:
         return bool(_java("gameFront"))
@@ -118,7 +136,7 @@ class TapTurn:
         self.told = False
         self.paused = False             # đang mở 📍 setup nút: không chạm
         self.summon = None              # (ô nhân vật, mã võ tướng, ô túi) cần gọi lượt này
-        self.look = None                # hàm đọc màu màn hình (tap_daily._colors)
+        self.look = None                # hàm đọc màu màn hình (_colors)
         self.no_pick = set()            # đơn vị đã báo skill chọn không có trên phím
         self.out = []                   # (giờ, op, sub, thân) các gói game vừa gửi
         self.edits = []                 # các lần game đổi phím tắt: (loại, trang, phím, mã) (tap_setup đợi ở đây)
@@ -335,7 +353,6 @@ class TapTurn:
     def _see(self, areas):
         """Từng vùng (x, y, rộng, cao, màu) có đúng màu không, None khi không chụp được màn hình."""
         if self.look is None:
-            from .tap_daily import _colors
             self.look = _colors
         try:
             ratio, high = float(_java("ratio")), int(_java("high"))
@@ -348,6 +365,27 @@ class TapTurn:
         if not v or len(v) != 3 * len(areas):
             return None
         return [all(abs(a - b) <= PET_TOL for a, b in zip(v[3 * i:3 * i + 3], areas[i][4])) for i in range(len(areas))]
+
+    def close_result(self, secs=3.0):
+        """Bot vừa xong 1 phó bản / Boss: bấm Xác định ở bảng kết quả, để nguyên là nó che nút đánh của trận sau. Game tự gửi
+        lệnh rời phó bản. -> True khi thấy game đã gửi; False thì bot gửi lệnh rời như cũ."""
+        from . import vpn_tap as V
+        end = time.time() + secs
+        while V.AUTO["on"] and ready() and self.front() and time.time() < end:
+            ok = self._see(RESULT_SEE)
+            if ok is None:
+                return False
+            if all(ok):
+                t0 = time.time()
+                if not self._pet_tap(*RESULT_BTN):
+                    return False
+                while time.time() - t0 < 2.0:
+                    if any(a >= t0 and (o, s) == (0x0D, 0x04) for a, o, s, _b in list(self.out)):
+                        return True
+                    time.sleep(0.1)
+                return False
+            time.sleep(0.3)
+        return False
 
     def _pet_tap(self, x, y, right=False):
         ratio = (self.lay or {}).get("ratio", 2400 / 1080.0)
