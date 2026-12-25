@@ -514,7 +514,7 @@ def _dispatch(r):
 def daily_claim(tab):
     tab = str(tab)
     if sess.locked(tab):
-        return _j({"ok": False, "error": sess.LOCKED})
+        return _j({"ok": False, "error": "Game 2.7 tự nhận quà ngay khi xong từng nhiệm vụ, khỏi bấm"})
     r = _run(tab)
     r.tab = tab
     if r.claiming:

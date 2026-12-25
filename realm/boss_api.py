@@ -387,10 +387,32 @@ def _run_mode(r, c, mode, o, max_losses, smart, should_stop):
     return r.st
 
 
+TAPS = {"boss": "boss", "legend": "legend", "world": "world"}      # chế độ bot biết đường bấm trong game 2.7 -> mục Daily
+
+
+def _tap_start(tab, opts_json):
+    from . import tap_daily
+    try:
+        o = json.loads(opts_json or "{}")
+    except ValueError:
+        o = {}
+    mode = str(o.get("mode"))
+    if o.get("chain") is not None or mode not in TAPS:
+        names = [it["title"] for it in _chain_items(o["chain"])] if o.get("chain") is not None else [_title(mode)]
+        return _j({"ok": False, "error": "%s: bot chưa biết đường bấm ở game 2.7" % (", ".join(names) or "chưa chọn event nào")})
+    r = _Run()
+    r.st = _new_state(mode, o.get("max_losses", 3))
+    out = tap_daily.start_for(r, o, [TAPS[mode]])
+    if out["ok"]:
+        r.st["state"] = "Đang chạy"
+        _RUNS[tab] = r
+    return _j(out)
+
+
 def boss_start(tab, user, pw, opts_json="{}"):
     tab = str(tab)
-    if sess.locked(tab):
-        return _j({"ok": False, "error": sess.LOCKED})
+    if sess.locked(tab):                                        # game 2.7: bot bấm trong game
+        return _tap_start(tab, opts_json)
     if busy(tab):
         return _j({"ok": False, "error": "đang chạy rồi"})
     other = _busy_other(tab)

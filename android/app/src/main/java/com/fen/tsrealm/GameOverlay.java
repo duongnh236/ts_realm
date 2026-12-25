@@ -607,10 +607,10 @@ final class GameOverlay {
         bossRunning = bs != null && bs.optBoolean("running");
         bossBtn.setText(bossRunning ? "■ Dừng" : "👹 Boss");
         bossBtn.setBackground(Ui.round(ctx, bossRunning ? Ui.BAD : Ui.FIELD, 12));
-        bossBtn.setVisibility(locked && !bossRunning ? View.GONE : View.VISIBLE);     // 2.7: mấy mục này chưa chạy được
-        legendBtn.setVisibility(bossRunning || locked ? View.GONE : View.VISIBLE);
-        towerBtn.setVisibility(bossRunning || locked ? View.GONE : View.VISIBLE);
-        worldBtn.setVisibility(bossRunning || locked ? View.GONE : View.VISIBLE);
+        bossBtn.setVisibility(View.VISIBLE);
+        legendBtn.setVisibility(bossRunning ? View.GONE : View.VISIBLE);
+        towerBtn.setVisibility(bossRunning || locked ? View.GONE : View.VISIBLE);     // 2.7: chưa chạy được
+        worldBtn.setVisibility(bossRunning ? View.GONE : View.VISIBLE);
         giftBtn.setVisibility(bossRunning || locked ? View.GONE : View.VISIBLE);
         if (bs != null && (bossRunning || bs.optInt("fights") > 0)) {
             sb.append("\n").append(bs.optString("title")).append(": ").append(bs.optString("state"))

@@ -128,6 +128,8 @@ class Daily(Setup):
         try:                                                    # hiện ở tab 📋 Daily của app và lưu vào nhật ký máy
             from . import daily_api
             daily_api._run("VPN").add(m)
+            if self.opts.get("log"):                            # chạy từ nút 🏰 Phó bản / 🎪 Hoạt động: hiện ở đó nữa
+                self.opts["log"](m)
         except Exception:
             pass
 
@@ -261,7 +263,7 @@ class Daily(Setup):
             free = [i for i in mine if not used[i]]
             if not free and not self.buying(k, kind):
                 continue
-            if mine[0] in RUN:
+            if mine[0] in RUN or self.opts.get("fight"):
                 self.walks[(kind, k)] = (free or mine)[0], bool(free)
             elif not self.step(P.DUNGEONS[ids[0]]["name"], self.sweep_card, kind, k, ids, bool(free)):
                 return False
@@ -1113,6 +1115,29 @@ def options(o):
     return {"steps": [str(k) for k in o["steps"]] if "steps" in o else None, "buy": str(o.get("pb_buy", True)).lower() == "true",
             "max_gold": num(o.get("max_gold", 0)), "max_buys": num(o.get("max_buys", 0)), "max_losses": num(o.get("max_losses", 3)),
             "wb_goal": num(o.get("wb_goal", 0)), "wb_pet": num(o.get("pet", 0)), "wb_rules": o.get("wb_rules") or {}}
+
+
+def start_for(r, o, steps, fight=False):
+    """Nút chạy riêng ở 🏰 Phó bản / 🎪 Hoạt động (``r``: _Run của trang đó): chạy ``steps`` của Daily, dòng nhật ký ghi vào
+    ``r``, xong thì tắt ``r``. -> dict trả cho app."""
+    from . import vpn_tap
+    if running():
+        return {"ok": False, "error": "📋 Daily đang chạy, dừng trước"}
+
+    def wait(run):
+        while run.running:
+            if r.stop.is_set():
+                run.stop = True
+            time.sleep(0.5)
+        r.running = False
+        r.st["state"] = run.state
+
+    ok, msg = toggle(vpn_tap._TAP, dict(options(dict(o, steps=steps)), log=r.add, fight=fight))
+    if not ok:
+        return {"ok": False, "error": msg}
+    r.running = True
+    threading.Thread(target=wait, args=(_RUN,), daemon=True, name="tap-wait").start()
+    return {"ok": True, "open_game": True}
 
 
 def toggle(tap, opts=None):

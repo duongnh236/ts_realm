@@ -1139,10 +1139,17 @@ class AccountPanel extends LinearLayout {
         refreshPb();
     }
 
+    /** Game 2.7: bot bấm ngay trên màn hình game nên vừa chạy là đưa game lên trước. */
+    private void openGame(JSONObject x) {
+        if (!x.optBoolean("open_game")) return;
+        Intent g = getContext().getPackageManager().getLaunchIntentForPackage(GameVpn.pkg(getContext()));
+        if (g != null) getContext().startActivity(g);
+    }
+
     private void onPbStart() {
         String u = lkUser.getText().toString().trim();
         String pw = lkPass.getText().toString();
-        if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
+        if (!"VPN".equals(tab) && (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw))) { toast("Đăng nhập TS Legend trước"); return; }
         if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
         if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
         if (ltkRunning) { toast("Đang chạy 2K — dừng bên 🗼 2K trước"); return; }
@@ -1167,7 +1174,7 @@ class AccountPanel extends LinearLayout {
         pbLog.setText("");
         pbRunning = true;
         refreshPb();
-        Py.call(x -> { if (!x.optBoolean("ok")) { pbRunning = false; toast(x.optString("error")); } pollPb(); },
+        Py.call(x -> { if (!x.optBoolean("ok")) { pbRunning = false; toast(x.optString("error")); } openGame(x); pollPb(); },
                 "pb_start", tab, u, pw, o.toString());
     }
 
@@ -2042,10 +2049,7 @@ class AccountPanel extends LinearLayout {
         refreshDaily();
         Py.call(x -> {
             if (!x.optBoolean("ok")) { dailyRunning = false; toast(x.optString("error")); refreshDaily(); }
-            if (x.optBoolean("open_game")) {                 // game 2.7: bot bấm ngay trên màn hình game nên phải đưa game lên trước
-                Intent g = getContext().getPackageManager().getLaunchIntentForPackage(GameVpn.pkg(getContext()));
-                if (g != null) getContext().startActivity(g);
-            }
+            openGame(x);
             pollDaily();
         }, "daily_start", tab, u, pw, o.toString());
     }
@@ -3092,7 +3096,7 @@ class AccountPanel extends LinearLayout {
     private void onBossStart(JSONArray chain) {
         String u = lkUser.getText().toString().trim();
         String pw = lkPass.getText().toString();
-        if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
+        if (!"VPN".equals(tab) && (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw))) { toast("Đăng nhập TS Legend trước"); return; }
         if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
         if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
         if (pbRunning) { toast("Đang chạy phó bản — dừng phó bản (📋 Daily) trước"); return; }
@@ -3126,7 +3130,7 @@ class AccountPanel extends LinearLayout {
         bossLog.setText("");
         bossRunning = true;
         refreshBoss();
-        Py.call(x -> { if (!x.optBoolean("ok")) { bossRunning = false; toast(x.optString("error")); refreshBoss(); } pollBoss(); },
+        Py.call(x -> { if (!x.optBoolean("ok")) { bossRunning = false; toast(x.optString("error")); refreshBoss(); } openGame(x); pollBoss(); },
                 "boss_start", tab, u, pw, o.toString());
     }
 

@@ -59,10 +59,24 @@ def pb_list():
     return _j({"list": [{"id": k, "name": P.dname(k)} for k in sorted(P.DUNGEONS)]})
 
 
+def _tap_start(tab, opts_json):
+    from . import tap_daily
+    try:
+        o = json.loads(opts_json or "{}")
+    except ValueError:
+        o = {}
+    steps = {"solo": ["pb_solo"], "team": ["pb_team"], "chain": ["pb_khan"]}.get(str(o.get("kind")), ["pb_solo", "pb_team"])
+    r = _Run()
+    out = tap_daily.start_for(r, dict(o, pb_buy=o.get("buy", True)), steps, fight=str(o.get("mode")) == "fight")
+    if out["ok"]:
+        _RUNS[tab] = r
+    return _j(out)
+
+
 def pb_start(tab, user, pw, opts_json="{}"):
     tab = str(tab)
-    if sess.locked(tab):
-        return _j({"ok": False, "error": sess.LOCKED})
+    if sess.locked(tab):                                        # game 2.7: bot bấm trong game
+        return _tap_start(tab, opts_json)
     cur = _RUNS.get(tab)
     if cur and cur.running:
         return _j({"ok": False, "error": "đang chạy rồi"})
