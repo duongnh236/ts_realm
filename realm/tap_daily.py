@@ -73,6 +73,8 @@ SEE = {
     "tab_solo": [(876, 196, 24, 12, (64, 175, 242))],
     "quet_team": [(1276, 940, 24, 24, (115, 162, 224))],            # xám 147,151,156 = khoá VIP
     "quet_solo": [(1530, 940, 24, 24, (135, 167, 220))],
+    "khoa_team": [(1276, 940, 24, 24, (147, 151, 156))],
+    "khoa_solo": [(1530, 940, 24, 24, (147, 151, 156))],            # chưa đo ở tab Đơn, lấy theo tab Đội
     "vantieu": [(1955, 146, 60, 24, (110, 133, 125))],
     "nhan": [(1754, 898, 60, 24, (74, 157, 228))],                  # Tăng Tốc (tốn vàng) = 124,157,184
     "trong": [(1754, 898, 60, 24, (223, 232, 234)), (1662, 620, 60, 24, (229, 241, 241))],
@@ -280,38 +282,75 @@ class Daily(Setup):
         if not got["quet_" + kind] and got["muathem"]:          # hết lượt miễn phí
             free = False
         if free or got["quet_" + kind]:
-            ok = self.sweep_one(kind, btn, name)
-            if ok is None:                                      # chưa có dấu quét / khoá VIP: vào đánh
+            ok = self.sweep_sure(kind, k, btn, name)
+            if ok is None:                                      # chắc chắn không quét được: vào đánh
                 self.walks[(kind, k)] = ids[0], True
             if not ok:
                 return ok is None
-        while self.buying(k, kind):
+        while (kind, k) not in self.over and self.buying(k, kind):
             got = self.buy(k, kind, ids, name)
             if got is None:
                 self.over.add((kind, k))
                 break
             if not got:
                 return False
-            ok = self.sweep_one(kind, btn, name)
-            if ok is None:                                      # mua xong nút chưa đổi (25/12 14:32): mở lại bảng rồi quét
-                if not self.shut_pb() or not self.panel_open(tab, "tab_" + kind) or not self.tap_see(CARD[k], "the%d" % k):
-                    return False
-                ok = self.sweep_one(kind, btn, name)
+            n = self.swept
+            ok = self.sweep_sure(kind, k, btn, name)
+            if ok and self.swept == n and (kind, k) not in self.over:   # mua rồi mà game vẫn báo hết lượt: đừng mua nữa
+                self.over.add((kind, k))
+                self.why = "%s: đã mua lượt mà chưa quét được" % name
+                return False
             if ok is None:                                      # vẫn không quét được: lượt đã mua để đi tay
                 self.walks[(kind, k)] = ids[0], True
             if not ok:
                 return ok is None
         return True
 
-    def sweep_one(self, kind, btn, name):
-        """Quét 1 lượt của thẻ đang chọn. -> True, None = bỏ qua phó bản này, False = ngưng."""
-        if not self.wait_see("quet_" + kind, 3.0):
+    def reopen(self, kind, k):
+        """Đóng rồi mở lại bảng Phó bản ở đúng thẻ: nút trên thẻ có lúc vẽ chậm hoặc chưa đổi sau khi mua."""
+        return self.shut_pb() and self.panel_open(PB[kind][0], "tab_" + kind) and self.tap_see(CARD[k], "the%d" % k)
+
+    def sweep_sure(self, kind, k, btn, name):
+        """Quét 1 lượt. Luôn ưu tiên quét: chỉ trả None (vào đánh) khi server nói không quét được, hoặc mở lại bảng rồi mà
+        nút vẫn xám / bấm Quét vẫn không ra hộp hỏi. -> True = quét xong hoặc thẻ này hết lượt, None, False = lỗi."""
+        for again in (False, True):
+            if again and not self.reopen(kind, k):
+                return False
+            ok = self.sweep_one(kind, k, btn, name)
+            if ok not in ("lại", "hết"):
+                return ok
+        if ok == "hết":
+            return True
+        self.say("%s không quét được, để vào đánh" % name)
+        return None
+
+    def sweep_one(self, kind, k, btn, name):
+        """Quét 1 lượt của thẻ đang chọn. -> True, None = không quét được, False = lỗi, "lại" / "hết" = chưa rõ / thấy
+        hết lượt, mở lại bảng rồi thử."""
+        quet, khoa = "quet_" + kind, "khoa_" + kind
+        if not self.wait_see(quet, 3.0):
             if not self._ok():
                 return False
+            got = self.see(quet, khoa, "muathem2")
+            if got is None:
+                return False
             self.why = ""
-            self.say("%s không quét được, để vào đánh" % name)
-            return None
-        if not self.tap_see(btn, "hoi") or not self.wait_see("hoiquet", 1.0):
+            if got["muathem2"]:                                 # nút kế bên là Mua thêm = hết lượt
+                return "hết"
+            self.say("%s: nút Quét màu lạ %s%s" % (name, self.rgb[quet][0], ", đang xám" if got[khoa] else ", bấm thử"))
+            if got[khoa]:
+                return "lại"
+        if not self.tap_see(btn, "hoi"):                        # chỉ mở hộp hỏi, chưa quét
+            if not self._ok():
+                return False
+            self.say("%s: bấm Quét mà không ra hộp hỏi %s" % (name, self.rgb.get("hoi")))
+            self.why = ""
+            return "lại"
+        if not self.wait_see("hoiquet", 1.0):
+            why = self.why
+            if self._ok():                                      # hộp khác (mua lượt…): bấm Không
+                self._tap(*NO, wait=0.3)
+            self.why = why
             return False
         t0, n0 = time.time(), len(self.got)
         if not self._tap(*YES, wait=0.1):
@@ -335,7 +374,14 @@ class Daily(Setup):
         if not self.wait_see("hoi", want=False):
             return False
         self.sleep(0.2)
-        return True if r[0] == 0 else None
+        if r[0] in (9, 10):                                     # chưa có dấu quét, thiếu VIP: phải vào đánh
+            return None
+        if r[0] in P.SKIP_DUNGEON:                              # phó bản này không dành cho nhân vật
+            self.over.add((kind, k))
+        elif r[0] not in (0, 4):                                # 4 = hết lượt: qua phần mua thêm
+            self.why = "%s: %s" % (name, P.RESULT.get(r[0], "lỗi %d" % r[0]))
+            return False
+        return True
 
     # ---- mua thêm lượt bằng vàng (theo mục 🏰 Phó bản của app: có mua không, tối đa mấy lượt, mấy vàng)
     def buying(self, k, kind):
