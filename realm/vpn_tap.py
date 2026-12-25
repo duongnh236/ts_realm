@@ -316,6 +316,8 @@ class Tap:
             from . import tap_fight
             if not tap_fight.ready():
                 return
+            if delay <= 1.2:                       # 1,2 = mức mặc định; người chơi tự đặt lâu hơn thì giữ
+                delay = min(delay, tap_fight.DELAY)
         if self._bot_fighters():
             delay = max(delay, 0.5)                # bot (Daily, Boss, tháp…) ra lệnh ngay đầu lượt: đợi thấy lệnh đó
         tid = self.turn_id
@@ -725,6 +727,8 @@ def vpn_auto(on="false", delay=""):
         _apply_block()
         if AUTO["on"] and not was and _TAP is not None:
             _TAP.taps.wrong = 0
+            from .tap_fight import FAST
+            _TAP.taps.gap = FAST
             _TAP.resume()
     try:
         if str(delay).strip():

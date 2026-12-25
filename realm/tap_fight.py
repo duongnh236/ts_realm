@@ -17,6 +17,8 @@ import time
 from .legend_smartai import ATTACK, npc_info, skill, skill_name
 
 GAP = 0.6                       # giây giữa 2 cú chạm: game kịp đổi màn
+FAST = 0.3                      # nhịp nhanh, dùng tới khi có cú chạm hụt hay ra sai skill thì đổi sang GAP
+DELAY = 0.4                     # đợi đầu lượt (thay 1,2 giây của AUTO chèn gói): game hiện xong hàng nút
 MAX_WRONG = 3                   # số lần ra sai skill thì ngưng
 NPC_KEYS = 10                   # số phím 1 hàng (game 2.7: võ tướng cũng 10 phím, ảnh 25/12)
 
@@ -81,6 +83,7 @@ class TapTurn:
         self.keys = {"hk": [], "it": []}    # phím tắt của game: mã skill / mã đồ theo ô (S:40-01)
         self.per = {"hk": 0, "it": 0}   # số phím / trang
         self.wrong = 0                  # số lần ra sai skill liên tiếp
+        self.gap = FAST
         self.told = False
         self.out = []                   # (giờ, op, sub, thân) các gói game vừa gửi
         self.edits = []                 # các lần game đổi phím tắt: (loại, trang, phím, mã) (tap_setup đợi ở đây)
@@ -197,9 +200,9 @@ class TapTurn:
                 return True
             if not self._ok(tid) or not self.press(*self.lay[name]):
                 return False
-            if name != names[-1] and self._wait(tid, GAP, lambda: pos in self.t.acted):
+            if name != names[-1] and self._wait(tid, self.gap, lambda: pos in self.t.acted):
                 return True
-        return bool(self._wait(tid, 2.0, lambda: pos in self.t.acted))
+        return bool(self._wait(tid, 1.2 if self.gap < GAP else 2.0, lambda: pos in self.t.acted))
 
     def run(self, tid):
         """Chạm hết lệnh của lượt ``tid``. False = dừng giữa chừng."""
@@ -229,6 +232,7 @@ class TapTurn:
             done = False
             for i, names in enumerate(tries):
                 if i:
+                    self.gap = GAP
                     self._say("👆 game chưa nhận lệnh ô %s: bấm lại lần %d" % (pos, i))
                 done = self._press_all(tid, pos, names)
                 if done or not self._ok(tid):
@@ -240,6 +244,9 @@ class TapTurn:
             got = self.t.cmds.get(pos, (None, None))[1]
             if isinstance(sid, tuple) or got == sid:
                 self.wrong = 0
+            elif got is not None and "attack" not in names and self.gap < GAP:
+                self.gap = GAP                                      # có thể do chạm sớm quá: chậm lại, chưa tính là sai
+                self._say("👆 muốn %s mà ra %s: bấm chậm lại" % (skill_name(sid), skill_name(got)))
             elif got is not None and "attack" not in names:
                 self.wrong += 1
                 if not u.main:
@@ -248,5 +255,5 @@ class TapTurn:
                 if self.wrong >= MAX_WRONG:
                     self._say("👆 ra sai skill %d lần: bot ngưng bấm, xuất nhật ký gửi tui" % self.wrong)
                     return False
-            self._wait(tid, GAP)                                    # game chuyển sang đơn vị kế, đổi hàng phím skill
+            self._wait(tid, self.gap)                               # game chuyển sang đơn vị kế, đổi hàng phím skill
         return True
