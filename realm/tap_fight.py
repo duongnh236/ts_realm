@@ -19,6 +19,8 @@ from .legend_smartai import ATTACK, npc_info, skill, skill_name
 GAP = 0.6                       # giây giữa 2 cú chạm: game kịp đổi màn
 FAST = 0.45                     # nhịp nhanh nhất từng thấy game vẫn nhận (đo 25/12), dùng tới khi có cú chạm hụt hay ra sai skill thì đổi sang GAP
 DELAY = 0.6                     # đợi đầu lượt (thay 1,2 giây của AUTO chèn gói): game hiện xong hàng nút
+FIRST = 6                       # lượt đầu trận game còn diễn ra quân, 5-9 giây mới nhận chạm: bấm lại từng này lần
+SMOOTH, MAX_SLOW = 6, 3         # chậm lại rồi mà trơn tru từng này lệnh thì nhanh lại; phải chậm quá 3 lần thì chậm luôn
 MAX_WRONG = 3                   # 1 đơn vị ra sai skill liền từng này lần thì chỉ đánh thường
 NPC_KEYS = 10                   # số phím 1 hàng (game 2.7: võ tướng cũng 10 phím, ảnh 25/12)
 
@@ -84,6 +86,7 @@ class TapTurn:
         self.per = {"hk": 0, "it": 0}   # số phím / trang
         self.wrong = {}                 # mã võ tướng (0 = nhân vật) -> số lần ra sai skill liên tiếp
         self.gap = FAST
+        self.slowed = self.smooth = 0   # số lần phải chậm lại, số lệnh trơn tru từ lần đó
         self.told = False
         self.no_pick = set()            # đơn vị đã báo skill chọn không có trên phím
         self.out = []                   # (giờ, op, sub, thân) các gói game vừa gửi
@@ -219,6 +222,11 @@ class TapTurn:
             time.sleep(0.05)
         return done() or None
 
+    def _slow(self):
+        if self.gap < GAP:
+            self.slowed += 1
+        self.gap, self.smooth = GAP, 0
+
     def _press_all(self, tid, pos, names):
         """Chạm lần lượt ``names`` rồi đợi game gửi lệnh của ô ``pos``. Lệnh tới muộn của lần bấm trước cũng tính."""
         for name in names:
@@ -253,11 +261,14 @@ class TapTurn:
             tries = [[key, tgt], [tgt], ["cancel", key, tgt]]       # chạm hụt đích -> chạm lại đích -> làm lại từ đầu
             if key != "attack" and foe:             # skill buff đang nhắm phe mình: đánh thường phải nhắm địch
                 tries.append(["cancel", "attack", foe])
-            done = False
+            done, opening = False, 0
+            if not self.t.acted and self.t.fighter.turns <= 1:
+                opening = FIRST
+                tries = [[key, tgt]] * FIRST + tries
             for i, names in enumerate(tries):
-                if i:
-                    self.gap = GAP
-                    self._say("👆 game chưa nhận lệnh ô %s: bấm lại lần %d" % (pos, i))
+                if i > opening:
+                    self._slow()
+                    self._say("👆 game chưa nhận lệnh ô %s: bấm lại lần %d" % (pos, i - opening))
                 done = self._press_all(tid, pos, names)
                 if done or not self._ok(tid):
                     break
@@ -268,10 +279,13 @@ class TapTurn:
             got = self.t.cmds.get(pos, (None, None))[1]
             if isinstance(sid, tuple) or got == sid:
                 self.wrong[who] = 0
+                self.smooth += 1
+                if self.gap > FAST and self.smooth >= SMOOTH and self.slowed <= MAX_SLOW:
+                    self.gap = FAST
             elif got is not None and "attack" not in names:
                 self._say("👆 muốn %s mà ra %s" % (skill_name(sid), skill_name(got)))
                 if self.gap < GAP:
-                    self.gap = GAP                                  # có thể do chạm sớm quá: chậm lại, chưa tính là sai
+                    self._slow()                                    # có thể do chạm sớm quá: chậm lại, chưa tính là sai
                 else:
                     self.gap = FAST                                 # chậm mà vẫn sai = đoán sai phím, không phải tại nhịp
                     self.wrong[who] = self.wrong.get(who, 0) + 1

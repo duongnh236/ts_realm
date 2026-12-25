@@ -20,12 +20,15 @@ import threading
 import time
 
 from . import legend_pb as P
-from .legend_team import scene_of
+from .legend_team import Scene, blk, scene_of
 from .tap_setup import H, Setup
 
 RUN = (16, 17)                              # quét nhanh khoá theo cấp VIP (3, 5): phải vào đánh
 ROOM, OK_BTN, START = (1876, 940), (1200, 664), (1612, 892)     # Tạo phòng, Đồng Ý (không mật mã), Bắt đầu
 GO, CLOSE = (2350, 290), (1440, 764)        # nút Đến ở dòng nhiệm vụ phó bản, Xác định ở bảng kết quả
+FEET, UNIT = (1245, 645), 2.9               # chân nhân vật trên màn (camera đi theo), px cho 1 đơn vị toạ độ map; trục cùng chiều
+# các chỗ thử đứng khi NPC chê xa: phần đường tới NPC, rồi lệch quanh chân NPC (chạm trúng người NPC thì không đi)
+NUDGE = [(0.35, 0, 0), (0.65, 0, 0), (1, -30, 12), (1, 30, 12), (1, 0, 30), (1, -25, -20), (1, 25, -20)]
 LIMIT = 21 * 60                             # hạn của phó bản là 20 phút
 MENU, PB_BTN, ESC_BTN = (2330, 1010), (1552, 1000), (1682, 872)
 CARD = [(x, y) for y in (264, 444, 624) for x in (900, 1660)]
@@ -172,7 +175,7 @@ class Daily(Setup):
             self.sleep(0.1)
 
     def _listen(self, pkt):
-        if pkt[6] in (0x2F, 0x56, 0x1F):
+        if pkt[6] in (0x2F, 0x56, 0x1F, 0x14, 0x07):
             self.got.append((pkt[6], pkt[7], bytes(pkt[9:])))
 
     # ---- mở bảng
@@ -298,11 +301,27 @@ class Daily(Setup):
         finally:
             self.inside, self.began = False, time.time()        # bước đi trong phó bản không tính là đi lạc
 
+    def nudge(self, scene, npc, k):
+        """NPC chê xa (C:14-01 -> S:14-08 00, PB 17 Tôn Sách 25/12): chạm đất cho nhân vật nhích lại gần NPC, cách thử
+        thứ ``k``. Không có ngưỡng khoảng cách cố định nên thử từng chỗ. -> False = phải dừng."""
+        pos, at = self.t.c.pos, scene.npcs.get(npc, {}).get("pos")
+        if not pos or not at:
+            return True
+        part, ox, oy = NUDGE[k % len(NUDGE)]
+        dx, dy = (at[0] - pos[0]) * part + ox, (at[1] - pos[1]) * part + oy
+        if not scene.free(blk((pos[0] + dx, pos[1] + dy))):
+            return True
+        x, y = FEET[0] + dx * UNIT, FEET[1] + dy * UNIT
+        if not (400 < x < 1950 and 200 < y < 880):              # ngoài khoảng này là nút của game
+            return True
+        return self._tap(x, y, 1.2)
+
     def walk(self, name, scene):
         """Đang trong phó bản: hết trận thì bấm Đến, tới khi có kết quả."""
         f = self.t.fighter
         self.say("vào %s" % name)
         n0, t0, fights, miss, calm = len(self.got), time.time(), 0, 0, time.time()
+        near, ground = 0, Scene(scene)
         done = lambda: any((o, s) == (0x2F, 0x0C) for o, s, _b in self.got[n0:])
         while not done():
             if not self._ok():
@@ -315,7 +334,7 @@ class Daily(Setup):
                 self.say("⚔ %s trận %d" % (name, fights))
                 if self._until(lambda: not f.battle or done(), LIMIT) is None:
                     return False
-                miss, calm = 0, time.time()
+                miss, near, calm = 0, 0, time.time()
                 continue
             if self.t.c.scene != scene:
                 if self._until(done, 3):
@@ -343,10 +362,26 @@ class Daily(Setup):
                 self.why = "%s: bấm Đến %d lần mà không vào trận" % (name, miss)
                 return False
             miss += 1
+            t1, n1, p1 = time.time(), len(self.got), self.t.c.pos
             if not self._tap(*GO, wait=0.3):
                 return False
-            if self._until(lambda: f.battle or done(), 6.0) is None:
+            talk = lambda: self.sent(0x14, 0x01, t1, 0)
+            said = lambda: [b for o, s, b in self.got[n1:] if (o, s) == (0x14, 0x01)]
+            no = lambda: talk() and any((o, s) == (0x14, 0x08) for o, s, _b in self.got[n1:])
+            if self._until(lambda: f.battle or done() or no() or said(), 6.0) is None:
                 return False
+            if said() or f.battle:
+                miss = near = 0
+            elif no():
+                if near >= 2 * len(NUDGE):
+                    self.why = "%s: đứng cạnh NPC mà không nói chuyện được" % name
+                    return False
+                miss, near = 0, near + 1
+                self.say("NPC chê xa, nhích lại gần lần %d" % near)
+                if not self.nudge(ground, struct.unpack_from("<H", talk())[0], near - 1):
+                    return False
+            elif self.t.c.pos != p1:                            # đang đi, qua cổng: chưa phải hụt
+                miss = 0
         end = [b for o, s, b in self.got[n0:] if (o, s) == (0x2F, 0x0C)][0]
         won = not end or end[0] == 0
         (self.done if won else self.skip).append("%s %s" % ("đi xong" if won else "không qua được", name))
