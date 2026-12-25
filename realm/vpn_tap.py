@@ -341,6 +341,9 @@ class Tap:
                 self.taps.orders = {}
                 self._real_turn(skip)
                 if self.c.signed:
+                    # chưa chạm xong thì chưa có lệnh: ô không kịp ra lệnh bị server cho Đấu Vật, không phải server từ
+                    # chối skill (trước tính là từ chối: bỏ skill đó tới hết trận, 3 lần thì cấm luôn -> toàn đánh thường)
+                    self.fighter.sent, self.fighter.sent_to = {}, {}
                     self.taps.run(tid)
             except Exception as e:
                 self._line("🧠 lỗi AUTO: %s" % e)
@@ -452,6 +455,8 @@ class Tap:
                 elif self.fighter is not None:       # lệnh cũ của bot còn sót: đừng tưởng server từ chối skill
                     self.fighter.sent.pop(pos, None)
                     self.fighter.sent_to.pop(pos, None)
+                    if self.c.signed and pos in self.cmds:      # đánh bằng chạm: lệnh thật là gói game gửi
+                        self.fighter.sent_to[pos], self.fighter.sent[pos] = self.cmds[pos]
                 if not bot:
                     for f in self._bot_fighters():
                         f.game_ordered(pos)
