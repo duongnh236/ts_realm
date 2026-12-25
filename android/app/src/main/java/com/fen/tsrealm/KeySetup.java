@@ -203,7 +203,7 @@ final class KeySetup extends View {
         else if (i == 2) close("close", "");
     }
 
-    /** Máy này chưa setup lần nào thì tự hiện 1 lần lúc vào trận đầu tiên có AUTO; đóng mà không lưu thì lần mở app sau mới hỏi lại. */
+    /** Bot tự tính vị trí nút theo màn hình; chạm hụt 2 lượt liền (tap_layout.known) thì tự hiện 1 lần cho người dùng kéo. */
     static void offer(Context c, JSONObject x) {
         JSONObject au = x.optJSONObject("auto");
         if (offered || open != null || x.optBoolean("layout_saved", true) || !x.optBoolean("tap_ready") || !x.optBoolean("read_only")

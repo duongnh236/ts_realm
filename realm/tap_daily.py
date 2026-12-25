@@ -27,8 +27,10 @@ from . import legend_worldboss as WB
 from . import tap_count as TC
 from . import tap_event as TE
 from . import tap_old as TO
+from . import tap_place as PL
 from .legend_team import Scene, blk, scene_of
-from .tap_setup import H, Setup
+from .tap_place import H
+from .tap_setup import Setup
 
 RUN = (16, 17)                              # quét nhanh khoá theo cấp VIP (3, 5): nút Quét sáng thì quét, không thì vào đánh ngay
 IN_PANEL = ("pb_solo", "pb_team", "pb_khan", "legend", "boss")      # mục làm trong bảng Phó bản, khỏi đóng rồi mở lại
@@ -131,6 +133,7 @@ class Daily(TE.Events, Setup):
         self.opts = opts or {}
         self.look = look or _colors
         self.high = int(H)
+        self.shift = (0,)                                       # px xê dịch khi nhìn màu (máy khác cỡ máy đo thì xem thêm vài px)
 
     def say(self, m):
         self.state = m
@@ -143,11 +146,6 @@ class Daily(TE.Events, Setup):
         except Exception:
             pass
 
-    def _at(self, x, y):
-        if (x, y) == GO or y == SEE["den"][0][1]:               # khung nhiệm vụ neo mép phải
-            return 1 - (2400 - x) / H / self.ratio, y / H
-        return super()._at(x, y)
-
     def _ok(self):
         if not self.inside:
             return super()._ok()
@@ -159,19 +157,26 @@ class Daily(TE.Events, Setup):
     # ---- nhìn
     def see(self, *names):
         """{tên: đúng?} theo màu trên màn hình; không chụp được thì None."""
-        boxes, k = [], self.high / H
+        boxes, k = [], self.high / H * PL.grow(self.ratio)
         areas = [(n, a) for n in names for a in SEE[n]]
-        for _n, (x, y, w, h, _c) in areas:
-            fx, fy = self._at(x, y)
-            boxes += [int(fx * self.ratio * self.high), int(fy * self.high), max(2, int(w * k)), max(2, int(h * k))]
+        for n, (x, y, w, h, _c) in areas:
+            for dy in self.shift:
+                fx, fy = PL.place(x, y + dy, self.ratio, PL.seen(n))
+                boxes += [int(fx * self.ratio * self.high), int(fy * self.high), max(2, int(w * k)), max(2, int(h * k))]
         v = self.look(boxes)
-        if not v or len(v) != 3 * len(areas):
+        if not v or len(v) != 3 * len(areas) * len(self.shift):
             self.why = "không chụp được màn hình: tắt rồi bật lại Trợ năng cho TS Realm" if _can_shot() else \
                 "quyền nhìn màn hình đã tắt: bấm lại 📋 Daily để cấp"
             return None
         out, self.rgb = {n: True for n in names}, {}
         for i, (n, a) in enumerate(areas):
             c = tuple(v[3 * i:3 * i + 3])
+            if a[4] and len(self.shift) > 1:                    # lấy ô giống màu nhất trong các ô xê dịch
+                at = 3 * i * len(self.shift)
+                c = min((tuple(v[j:j + 3]) for j in range(at, at + 3 * len(self.shift), 3)),
+                        key=lambda q: max(abs(p - t) for p, t in zip(q, a[4])))
+            elif len(self.shift) > 1:
+                c = tuple(v[3 * i * len(self.shift):3 * i * len(self.shift) + 3])
             self.rgb.setdefault(n, []).append(c)
             if a[4] and any(abs(p - q) > TOL for p, q in zip(c, a[4])):
                 out[n] = False
@@ -886,9 +891,9 @@ class Daily(TE.Events, Setup):
         if not scene.free(blk((pos[0] + dx, pos[1] + dy))):
             return True
         x, y = FEET[0] + dx * UNIT, FEET[1] + dy * UNIT
-        if not (400 < x < 1950 and 200 < y < 880):              # ngoài khoảng này là nút của game
+        if not PL.bare(*PL.place(x, y, self.ratio, PL.SMALL), self.ratio, chat=False):
             return True
-        return self._tap(x, y, 1.2)
+        return self._tap(x, y, 1.2, PL.SMALL)
 
     def step_out(self, ground, k):
         """Đứng sẵn ở đích mà vùng sự kiện không chạy (PB 16 lúc 16:22 25/12: server gửi hội thoại rồi đóng luôn, bấm Đến
@@ -896,7 +901,8 @@ class Daily(TE.Events, Setup):
         pos, cell = self.t.c.pos, 20
         if not pos or ground is None:
             return True
-        cx = max(667, min(ground.w * cell - 677, pos[0]))       # tâm camera, xem tap_old.TapClient.camera
+        half = 300 * self.ratio                                 # nửa bề ngang camera; tâm camera, xem tap_old.TapClient.camera
+        cx = max(half, min(ground.w * cell - half - 10, pos[0]))
         cy = max(300, min(ground.h * cell - 307, pos[1] - 35))
         spots = []
         for i in range(16):
@@ -905,13 +911,13 @@ class Daily(TE.Events, Setup):
                 line = [blk((pos[0] + dx * j / 8, pos[1] + dy * j / 8)) for j in range(1, 9)]
                 x, y = 1200 + (pos[0] + dx - cx) * TO.UNIT, 540 + (pos[1] + dy - cy) * TO.UNIT
                 on = {ground.door_at(b) for b in line} - {None}
-                if TO.free(x, y) and all(ground.free(b) for b in line) and not any(ground.doors[d].get("to") for d in on):
+                if TO.free(x, y, self.ratio) and all(ground.free(b) for b in line) and not any(ground.doors[d].get("to") for d in on):
                     spots.append((not on, far, i, x, y))
         if not spots:
             return True
         _no, _far, _i, x, y = sorted(spots)[k % len(spots)]
         self.say("đứng yên, bước ra rồi vào lại lần %d" % (k + 1))
-        return self._tap(x, y, 1.5)
+        return self._tap(x, y, 1.5, PL.GROUND)
 
     def walk(self, name, scene):
         """Đang trong phó bản: hết trận thì bấm Đến, tới khi có kết quả."""
@@ -1247,10 +1253,12 @@ class Daily(TE.Events, Setup):
         self.panel, self.msgs, self.ld_lost, self.tw_lost = {}, [], 0, {"vucsau": 0, "tower": 0}
         if self.ratio is None:
             self.ratio, self.high = float(TF._java("ratio")), int(TF._java("high"))
+        if round(self.ratio * self.high) != PL.W or self.high != H:
+            self.shift = (0, -2, 2, -4, 4)
         c = self.t.c
         c.listeners.append(self._listen)
         try:
-            self.say("bắt đầu, đừng chạm màn hình")
+            self.say("bắt đầu, đừng chạm màn hình (%dx%d)" % (round(self.ratio * self.high), self.high))
             self.say(self.missions())
             self.say("hôm nay đã đi: " + TC.summary(c))
             if not V.AUTO["on"]:

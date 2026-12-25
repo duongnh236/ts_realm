@@ -15,9 +15,9 @@ from __future__ import annotations
 import threading
 import time
 
+from . import tap_place as PL
 from .legend_smartai import _care_kinds, skill, skill_name
 
-W, H = 2400.0, 1080.0
 # giây chờ sau mỗi cú chạm (nhanh, chậm). Chạy nhanh trước: game chưa kịp thì C:40-02 ra sai mã, làm lại với bộ chậm
 WAIT = {"tab": (1.0, 1.6), "skill": (0.5, 2.0), "swipe": (0.8, 1.2)}   # vuốt mất 0,35 giây
 SCALE = 1.449                   # px / đơn vị toạ độ client, bảng Đặc Kỹ
@@ -58,11 +58,6 @@ for _y, _row in ((484, (22001, 22002, 22003, 22004, 22007, 22010, 22015, 22016, 
                  (742, (23001, 23002, 23003, 23004, 23009, 23010, 23015, 23016, 23011))):
     for _i, _s in enumerate(_row):
         NODE[_s] = (LIGHT, 756 + 123.5 * _i, _y)
-
-
-def mid(x, y):
-    """px màn 2400x1080 -> (rộng / cao tính từ giữa màn hình, tỉ lệ cao): bảng của game neo giữa, phóng theo chiều cao."""
-    return ((x - W / 2) / H, y / H)
 
 
 def key_px(i):
@@ -130,9 +125,8 @@ class Setup:
         self.t._line("⚙ " + m)
 
     # ---- chạm
-    def _at(self, x, y):
-        dx, fy = mid(x, y)
-        return 0.5 + dx / self.ratio, fy
+    def _at(self, x, y, where=None):
+        return PL.place(x, y, self.ratio, where or PL.point(x, y))
 
     def _ok(self):
         """Còn an toàn để chạm: game ở phía trước, ngoài trận, nhân vật không bước (bước = bảng chưa mở, chạm vào đất)."""
@@ -155,8 +149,8 @@ class Setup:
     def _w(self, k):
         return WAIT[k][self.slow]
 
-    def _tap(self, x, y, wait):
-        if not self._ok() or not self.press(*self._at(x, y)):
+    def _tap(self, x, y, wait, where=None):
+        if not self._ok() or not self.press(*self._at(x, y, where)):
             return False
         self.sleep(wait)
         return True
@@ -230,7 +224,7 @@ class Setup:
             try:
                 self.ratio = float(TF._java("ratio"))
             except Exception:
-                self.ratio = W / H
+                self.ratio = PL.RATIO
         if not keys or not f or not f.my_skills:
             return self.say("chưa đọc được phím tắt / skill: bật VPN trước rồi đăng nhập lại game")
         free = [i + 1 for i, k in enumerate(keys) if not k]
@@ -256,8 +250,7 @@ class Setup:
         plan = list(zip(free, todo))
         self.say("sẽ gán %d skill, đừng chạm màn hình" % len(plan))
         done, bad = 0, ""
-        x = 1 - (W - 2192) / H / self.ratio                    # nút Đặc Kỹ neo mép phải
-        if not self.press(x, 1005 / H):
+        if not self.press(*self._at(2192, 1005)):               # nút Đặc Kỹ
             return self.say("không chạm được: kiểm tra Trợ năng")
         self.sleep(1.5)
         for i, sid in plan:

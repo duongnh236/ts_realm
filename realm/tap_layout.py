@@ -1,7 +1,7 @@
 """📍 Setup nút đánh (game 2.7): vị trí các nút trong trận theo từng cỡ màn hình.
 
-Lần đầu vào trận trên máy mới, app vẽ các vòng tròn lên game (KeySetup.java); người dùng kéo cho khớp nút thật rồi Lưu. Chỉ
-kéo vài điểm mốc (``HANDLES``), các nút giữa tự chia đều, ô trên sân tự nghiêng theo. Chưa lưu thì dùng vị trí tính sẵn
+Bình thường bot tự tính (tap_place). Màn hình cỡ khác mà chạm hụt 2 lượt liền, hoặc người dùng bấm 📍, thì app vẽ các vòng tròn lên
+game (KeySetup.java); người dùng kéo cho khớp nút thật rồi Lưu. Chỉ kéo vài điểm mốc (``HANDLES``), các nút giữa tự chia đều, ô trên sân tự nghiêng theo. Chưa lưu thì dùng vị trí tính sẵn
 (tap_fight.layout). Lưu ở <HOME>/tap_layout.json: {"2400x1080": {mốc: [x, y]}}, x y là tỉ lệ theo màn hình thật."""
 from __future__ import annotations
 
@@ -63,9 +63,12 @@ def saved(key=None):
     return m if isinstance(m, dict) else None
 
 
+LOST = 0        # số lượt liền bot chạm mà game không nhận lệnh nào (tap_fight)
+
+
 def known():
-    """Máy này khỏi cần nhắc setup: đã lưu, hoặc đúng cỡ màn hình bot đo sẵn (tap_fight.layout)."""
-    return saved() is not None or size() == "2400x1080"
+    """Máy này khỏi cần nhắc setup: đã lưu, hoặc vị trí tính sẵn cho cỡ màn hình này (tap_place) đang chạm trúng."""
+    return saved() is not None or size() == "2400x1080" or LOST < 2
 
 
 def load(base):

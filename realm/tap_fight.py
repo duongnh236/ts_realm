@@ -15,6 +15,8 @@ from __future__ import annotations
 import struct
 import time
 
+from . import tap_layout
+from . import tap_place as PL
 from .legend_smartai import ATTACK, npc_info, skill, skill_name
 
 PACE = (0.2, 0.3, 0.45, 0.6)    # giây giữa 2 cú chạm, từ nhanh tới chậm. Đo 25/12: 0,2 ăn hết, 0,17 cũng ăn (1 lần thử)
@@ -45,23 +47,20 @@ def _chip(col, row):
     return col * 67 - row * 67 + (226 if side else 0), col * 35 + row * 33 + (117 if side else 0)
 
 
-def layout(ratio=2400 / 1080.0):
-    """Vị trí (tỉ lệ 0..1) theo rộng / cao màn hình. Giao diện game phóng theo chiều cao: sân neo giữa, nút neo phải."""
-    def right(d, y):            # d = khoảng cách tới mép phải, tính bằng chiều cao màn hình
-        return [1 - d / ratio, y]
+def layout(ratio=PL.RATIO):
+    """Vị trí nút trong trận (tỉ lệ 0..1) trên màn hình có rộng / cao = ``ratio``: nút theo tap_place, quân trên sân theo cảnh."""
+    def at(x, y, where):
+        return list(PL.place(x, y, ratio, where))
 
-    def mid(d, y):
-        return [0.5 + d / ratio, y]
-
-    out = {"attack": right(0.18, 0.931), "cancel": mid(0.0867, 0.532), "ratio": ratio}
-    for i in range(10):
-        out["hk%d" % (i + 1)] = right(1.0511 - 0.1009 * i, 0.057)
+    out = {"attack": at(2205.6, 1005.5, PL.CORNER), "cancel": at(1293.6, 574.6, PL.MID), "ratio": ratio}
+    for i in range(10):                                     # 2 hàng phím bắt đầu từ giữa màn hình, neo mép trên
+        out["hk%d" % (i + 1)] = at(1264.8 + 108.97 * i, 61.6, PL.TOP)
         if i < 8:
-            out["it%d" % (i + 1)] = right(0.7489 - 0.1009 * i, 0.167)
+            out["it%d" % (i + 1)] = at(1591.2 + 108.97 * i, 180.4, PL.TOP)
     for c in range(4):
         for r in range(5):
             x, y = _chip(c, r)
-            out["u%d_%d" % (c, r)] = mid(-0.1133 + 0.001674 * x, 0.2302 + 0.001674 * y)
+            out["u%d_%d" % (c, r)] = at(1077.6 + 1.808 * x, 248.6 + 1.808 * y, PL.GROUND)
     return out
 
 
@@ -79,8 +78,8 @@ def base_layout():
 
 def screen_layout():
     """Vị trí nút của máy này: người dùng đã setup (📍) thì theo đó, chưa thì tính sẵn."""
-    from . import tap_layout
-    return tap_layout.load(base_layout())
+    lay = tap_layout.load(base_layout())
+    return {k: v for k, v in lay.items() if k == "ratio" or k[0] == "u" or v[0] < 0.99}     # màn hẹp: phím cuối hàng bị che
 
 
 def game_front():
@@ -340,18 +339,18 @@ class TapTurn:
         try:
             ratio, high = float(_java("ratio")), int(_java("high"))
         except Exception:
-            ratio, high = 2400 / 1080.0, 1080
-        k, boxes = high / 1080.0, []
-        for x, y, w, h, _c in areas:                                # bảng neo giữa màn hình
-            boxes += [int(ratio * high / 2 + (x - 1200) * k), int(y * k), max(2, int(w * k)), max(2, int(h * k))]
+            ratio, high = PL.RATIO, 1080
+        k, boxes = high / 1080.0 * PL.grow(ratio), []
+        for x, y, w, h, _c in areas:
+            fx, fy = PL.place(x, y, ratio)
+            boxes += [int(fx * ratio * high), int(fy * high), max(2, int(w * k)), max(2, int(h * k))]
         v = self.look(boxes)
         if not v or len(v) != 3 * len(areas):
             return None
         return [all(abs(a - b) <= PET_TOL for a, b in zip(v[3 * i:3 * i + 3], areas[i][4])) for i in range(len(areas))]
 
-    def _pet_tap(self, x, y, right=False):
-        ratio = (self.lay or {}).get("ratio", 2400 / 1080.0)
-        return self.press(1 - (2400 - x) / 1080.0 / ratio if right else 0.5 + (x - 1200) / 1080.0 / ratio, y / 1080.0)
+    def _pet_tap(self, x, y):
+        return self.press(*PL.place(x, y, (self.lay or {}).get("ratio", PL.RATIO), PL.point(x, y)))
 
     def _pet_shut(self, tid, slot, looks):
         """Bảng Võ Tướng chắc chắn đã đóng (``looks`` lần nhìn liền không thấy)? Ô quân trên sân nằm ngay dưới nút Thả nên
@@ -381,7 +380,7 @@ class TapTurn:
         for _i in range(FIRST if self.t.fighter.turns <= 1 else 3):     # đầu trận game còn diễn ra quân, chưa nhận chạm
             if done():
                 break
-            if not self._ok(tid) or not self._pet_tap(*PET_BTN, right=True) or self._wait(tid, FAST) is False:
+            if not self._ok(tid) or not self._pet_tap(*PET_BTN) or self._wait(tid, FAST) is False:
                 return None
             got = self._pet_panel(slot)
             if got is None or got[0] and not got[1]:                    # không nhìn được, hoặc hàng đó không có nút Nghỉ
@@ -471,6 +470,8 @@ class TapTurn:
                 break
             if not self._ok(tid) or key == "attack":
                 if self.t.turn_open and tid == self.t.turn_id:
+                    if not self.t.acted:
+                        tap_layout.LOST += 1                        # hụt cả lượt: nút máy này lệch thì app hiện 📍 Setup nút
                     self._say("👆 bấm mãi game vẫn chưa nhận: lượt sau bot tự bấm lại")
                 return False
             if not isinstance(sid, tuple):
@@ -481,6 +482,7 @@ class TapTurn:
             if self._picking() is not False and (not self._ok(tid) or not self.press(*self.lay["cancel"])):
                 return False
             self._wait(tid, self.gap)
+        tap_layout.LOST = 0
         got = self.t.cmds.get(pos, (None, None))[1]
         if isinstance(sid, tuple) or got == sid:
             self.wrong[who] = 0
