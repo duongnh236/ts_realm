@@ -408,7 +408,7 @@ final class VpnPanel extends LinearLayout {
                 + x.optString("host") + ":" + x.optInt("port")
                 + "\n⬆ " + kb(by, "C") + "  ⬇ " + kb(by, "S") + "  ·  " + (fr == null ? 0 : fr.optInt("C") + fr.optInt("S")) + " gói"
                 + (x.optInt("errors") > 0 ? "  ·  " + x.optInt("errors") + " lỗi đọc" : "")
-                + (x.optBoolean("read_only") ? "\n🔒 Game bản mới khoá gói tin: AUTO đánh trận dùng 👆 Trợ năng (bấm 📍 ở bot nổi 1 lần), mục khác chỉ xem" : "")
+                + (x.optBoolean("read_only") ? "\n🔒 Game bản mới khoá gói tin: AUTO đánh trận dùng 👆 Trợ năng qua phím tắt skill trong game, mục khác chỉ xem" : "")
                 + (note.isEmpty() ? "" : "\n⚠ " + note) + (err.isEmpty() ? "" : "\n⚠ " + err));
         state.setTextColor(conn ? Ui.OK : Ui.WARN);
         file.setText("Ghi: " + x.optString("pcap") + "  (" + (x.optLong("pcap_size") / 1024) + " KB)");

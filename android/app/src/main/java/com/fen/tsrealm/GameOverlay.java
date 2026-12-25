@@ -349,18 +349,6 @@ final class GameOverlay {
             info.setText(x.optBoolean("ok") ? "🎁 Đang nhận + tặng quà bạn bè…" : "🎁 " + x.optString("error"));
         }, "gift_now", "VPN"));
         btns3.addView(giftBtn);
-        TextView cal = small(c, "📍 Chỉ nút");                // chạm mẫu vị trí nút trong trận cho AUTO bằng Trợ năng
-        cal.setOnClickListener(v -> {
-            if (!TapService.ready()) { 
-                note("⚠ Chưa bật Trợ năng: đang mở Cài đặt, bật TS Realm (đang bật sẵn thì tắt rồi bật lại), quay lại game bấm 📍");
-                TapService.openSettings(ctx);
-                return;
-            }
-            if (autoOn) toggleAuto();
-            root.setVisibility(View.GONE);
-            TapCalib.start(ctx, m -> { root.setVisibility(View.VISIBLE); note(m); });
-        });
-        btns.addView(cal);
         for (LinearLayout r : new LinearLayout[]{btns, btns2, btns3}) body.addView(r, new LinearLayout.LayoutParams(-2, -2));
         log = Ui.text(c, "", 10, Ui.DIM);
         log.setPadding(0, p / 2, 0, 0);
@@ -537,17 +525,6 @@ final class GameOverlay {
         }, "boss_start", "VPN", "", "", o.toString());
     }
 
-    private String note = "";
-    private long noteUntil;
-
-    /** Thông báo giữ 15 giây (poll mỗi giây vẽ lại ô này). */
-    private void note(String m) {
-        note = m;
-        noteUntil = System.currentTimeMillis() + 15000;
-        info.setText(m);
-        android.widget.Toast.makeText(ctx, m, android.widget.Toast.LENGTH_LONG).show();
-    }
-
     private void poll() {
         if (polling || inst != this) return;
         polling = true;
@@ -565,7 +542,6 @@ final class GameOverlay {
         else {
             title.setText("🤖 " + x.optString("char", "Game thật"));
             if (x.optBoolean("read_only")) sb.append(x.optBoolean("tap_ready") ? "👆 Đánh trận bằng Trợ năng\n"
-                    : !x.optBoolean("tap_layout") ? "🔒 Vào trận bấm 📍 Chỉ nút để bot đánh được\n"
                     : "🔒 Bật Trợ năng để bot đánh được\n");
             JSONObject b = x.optJSONObject("battle");
             if (b == null) sb.append("Ngoài trận");
@@ -599,7 +575,7 @@ final class GameOverlay {
             int ml = bs.optInt("max_losses");
             if (ml > 0) sb.append("/").append(ml);
         }
-        info.setText(System.currentTimeMillis() < noteUntil ? note + "\n" + sb : sb.toString());
+        info.setText(sb.toString());
         JSONArray ls = x.optJSONArray("lines");
         StringBuilder lb = new StringBuilder();
         if (ls != null) for (int i = ls.length() - 1; i >= 0; i--) {

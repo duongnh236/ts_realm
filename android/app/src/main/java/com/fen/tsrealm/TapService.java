@@ -82,13 +82,20 @@ public class TapService extends AccessibilityService {
     }
 
     /** Cỡ màn hình thật (cả vùng tai thỏ / thanh điều hướng) — cùng hệ toạ độ với getRawX và dispatchGesture. */
+    public static float ratio() {
+        TapService s = self;
+        if (s == null) return 2400f / 1080f;
+        android.graphics.Point p = screen(s);
+        return p.x / (float) p.y;
+    }
+
     static android.graphics.Point screen(Context c) {
         android.graphics.Point p = new android.graphics.Point();
         ((android.view.WindowManager) c.getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay().getRealSize(p);
         return p;
     }
 
-    /** Chạm đúng điểm (fx, fy) tỉ lệ màn hình thật: nút trong trận, vị trí do người dùng chạm mẫu. */
+    /** Chạm đúng điểm (fx, fy) tỉ lệ màn hình thật: nút trong trận, vị trí ở realm/tap_fight.layout. */
     public static boolean tapAt(float fx, float fy) {
         TapService s = self;
         if (s == null) return false;

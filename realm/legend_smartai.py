@@ -1742,6 +1742,8 @@ class Fighter:
         cand = {}
         for it in list(bag.values()):
             iid = it.get("id")
+            if getattr(self.c, "signed", False) and not (self.c.taps is not None and self.c.taps.has_item(iid)):
+                continue
             if not iid or (it.get("qty") or 0) - used.get(iid, 0) <= 0:
                 continue
             h = potion_heal(data.get(hex(iid)) or {})
@@ -1773,6 +1775,8 @@ class Fighter:
         else:
             sks = pet_skills(u.npc, self.pets.get(u.npc))
             sks += [k for k in self.extras_of(u) if k not in sks]
+        if u.mine and getattr(self.c, "signed", False) and self.c.taps is not None:
+            sks = self.c.taps.reach(u, sks)      # game 2.7: chỉ bấm được skill trên phím tắt (tap_fight)
         key = "nv" if u.main else u.npc
         return [s for s in sks if (key, s) not in self.banned and (key, s) not in self.refused_now]
 

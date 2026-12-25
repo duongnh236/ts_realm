@@ -428,6 +428,8 @@ class Tap:
             self.c.game_triple = struct.unpack_from("<3q", pkt, 9)    # game tự ghép hồn: bot bỏ 3 hồn này khi server trả
         if (op, sub) in ((0x28, 0x01), (0x28, 0x02)) and (d == "S") == (sub == 1):
             (self.taps.on_keys if sub == 1 else self.taps.on_key_edit)(bytes(pkt[9:]))    # phím tắt của game
+        if d == "S" and (op, sub) == (0x28, 0x03):
+            self.taps.on_npc_keys(bytes(pkt[9:]))
         if d == "C" and self.c.signed and (op, sub) == (0x32, 0x02):
             self.acted.add(tuple(pkt[9:11]))         # game dùng đồ = lệnh lượt này của ô đó
         if d == "C" and (op, sub) == (0x32, 0x01):
@@ -659,7 +661,6 @@ def vpn_overlay():
         out["read_only"] = st["read_only"]
         from . import tap_fight
         out["tap_ready"] = tap_fight.ready()
-        out["tap_layout"] = tap_fight.layout() is not None
         out["connected"], out["char"] = st["connected"], st["char"]
         out["auto"] = st["auto"]
         b = st.get("battle")
@@ -702,6 +703,7 @@ def vpn_auto(on="false", delay=""):
         AUTO["on"] = str(on).lower() in ("1", "true", "yes", "on")
         _apply_block()
         if AUTO["on"] and not was and _TAP is not None:
+            _TAP.taps.wrong = 0
             _TAP.resume()
     try:
         if str(delay).strip():

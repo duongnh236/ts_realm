@@ -658,7 +658,6 @@ from .event_schedule import event_schedule  # noqa: E402,F401  (📆 lịch ho�
 from .spin_api import spin_buy, spin_open, spin_prizes, spin_start, spin_status, spin_stop  # noqa: E402,F401  (🎡 Vòng Quay TS Legend)
 from .rules_api import lg_deploy, lg_live_set, lg_roster, lg_rules_set  # noqa: E402,F401  (đội hình + rule AUTO TS Legend)
 from .items_api import inv_apply, inv_equip, inv_icons, inv_state  # noqa: E402,F401  (🎒 Rương + 👕 Tủ đồ TS Legend)
-from .tap_fight import calib_save, calib_state  # noqa: E402,F401  (📍 chạm mẫu vị trí nút)
 from .vpn_tap import legend_export, vpn_auto, vpn_new_file, vpn_overlay, vpn_status, vpn_target  # noqa: E402,F401  (chế độ 📡 Game thật · VPN)
 
 
