@@ -709,7 +709,7 @@ class Daily(Setup):
             if ok and not V.AUTO["on"]:
                 self.say("🧠 AUTO đang tắt: bot chỉ đi và vào trận, fen hoặc auto của game đánh")
             ok = ok and self.step("Ải", self.bosses, "legend") and self.step("Boss", self.bosses, "boss")
-            if P.daily_used(c, [EVENT]) == {EVENT: False}:
+            if P.runs_done(c, EVENT) == 0:                             # 1 lượt / ngày
                 ok = ok and self.step(P.DUNGEONS[EVENT]["name"], self.dungeon, 0, EVENT)
             if ok and self.pb_open:
                 ok = self.shut((2002, 66), "pb")
