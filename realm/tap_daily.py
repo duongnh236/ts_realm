@@ -64,6 +64,7 @@ SEE = {
     "hoiquet": [(1200, 664, 60, 14, (193, 197, 194)), (1100, 660, 60, 16, (196, 200, 197))],
     "hoimua": [(1200, 664, 60, 14, (247, 252, 248)), (1100, 660, 60, 16, (247, 252, 248))],     # phải kèm "hoi"
     "muathem": [(1784, 940, 16, 24, (163, 168, 210)), (1850, 944, 14, 30, (87, 157, 229)), (1276, 940, 24, 24, (232, 227, 252))],
+    "muathem2": [(1784, 940, 16, 24, (163, 168, 210)), (1850, 944, 14, 30, (87, 157, 229))],   # nút Quét kế bên khoá VIP
     "tab_team": [(644, 196, 24, 12, (63, 174, 241))],
     "tab_solo": [(876, 196, 24, 12, (64, 175, 242))],
     "quet_team": [(1276, 940, 24, 24, (115, 162, 224))],            # xám 147,151,156 = khoá VIP
@@ -245,8 +246,8 @@ class Daily(Setup):
             mine = [i for i in ids if i in used]                # đúng khung cấp nhân vật
             left = [i for i in mine if not used[i]]
             if mine and mine[0] in RUN:
-                if left:
-                    self.runs.append((k, left[0]))
+                if left or self.buying(k, kind):
+                    self.runs.append((k, mine[0], bool(left)))
             elif left or mine and self.buying(k, kind):
                 todo.append((k, ids, bool(left)))
         if not todo:
@@ -317,7 +318,8 @@ class Daily(Setup):
     def buy(self, k, kind, ids, name):
         """Mua 1 lượt cho thẻ đang chọn. Giá đọc từ gói S:54-01 (không đọc hình). Chỉ bấm Có khi server vừa báo giá đúng
         phó bản này, trả bằng vàng, trong ngân sách, và hình đúng là hộp mua. -> True, None = thôi mua phó bản này, False."""
-        if not self.wait_see("muathem", 3.0):
+        more = "muathem2" if ids[0] in RUN else "muathem"
+        if not self.wait_see(more, 3.0):
             if not self._ok():
                 return False
             self.why = ""
@@ -327,7 +329,7 @@ class Daily(Setup):
             if not self._tap(*ROOM, wait=0.1):
                 return False
             ask = self.sent(0x54, 0x01, t0, 3.0)
-            if ask is not None or not (self.see("muathem") or {}).get("muathem"):
+            if ask is not None or not (self.see(more) or {}).get(more):
                 break
         q = self.reply(0x54, 0x01, n0, 4.0) if ask else None
         want = [struct.pack("<HH", P.SELL_RESET, i) for i in ids]
@@ -565,12 +567,29 @@ class Daily(Setup):
             self.done.append("%s Boss quân đoàn" % ("thắng" if self.t.fighter.result == "won" else "đánh"))
         return True
 
-    def dungeon(self, k, did):
-        """Tạo phòng 1 mình rồi vào phó bản ở thẻ ``k``. -> False thì ngưng cả Daily."""
+    def play(self, k, did, free):
+        """Phó bản không quét được: đi lượt miễn phí rồi mua thêm lượt, đi tới khi server hết cho mua. Thua thì thôi mua."""
+        self.won = True
+        if free and not self.dungeon(k, did):
+            return False
+        while self.won and self.buying(k, "team"):
+            if not self.dungeon(k, did, paid=True):
+                return False
+        return True
+
+    def dungeon(self, k, did, paid=False):
+        """Tạo phòng 1 mình rồi vào phó bản ở thẻ ``k`` (``paid``: mua 1 lượt trước). -> False thì ngưng cả Daily."""
         name, scene = P.DUNGEONS[did]["name"], scene_of(did)
         if not (self.panel_open(EVENT_TAB, "tab_event") if did == EVENT else self.panel_open(PB["team"][0], "tab_team")):
             return False
-        if not self.tap_see(CARD[k], "the%d" % k) or not self.start_room(ROOM, name):
+        if not self.tap_see(CARD[k], "the%d" % k):
+            return False
+        if paid:
+            got = self.buy(k, "team", (did,), name)
+            if not got:
+                self.won = False                                # hết cho mua: thôi phó bản này
+                return got is None
+        if not self.start_room(ROOM, name):
             return False
         self.inside, self.pb_open = True, False
         try:
@@ -622,6 +641,7 @@ class Daily(Setup):
                     break
                 if self.stop or not self.t.c.alive:
                     return False
+                self.won = False
                 self.skip.append("%s: thua ở trận %d" % (name, fights))
                 return True
             walked = self.t.c.walk_log[-1][0] if self.t.c.walk_log else 0
@@ -669,7 +689,7 @@ class Daily(Setup):
             elif self.t.c.pos != p1:                            # đang đi, qua cổng: chưa phải hụt
                 miss = 0
         end = [b for o, s, b in self.got[n0:] if (o, s) == (0x2F, 0x0C)][0]
-        won = not end or end[0] == 0
+        won = self.won = not end or end[0] == 0
         (self.done if won else self.skip).append("%s %s" % ("đi xong" if won else "không qua được", name))
         self.say("%s %s, %d phút" % ("✓ xong" if won else "✗ thua", name, (time.time() - t0) / 60 + 1))
         if self._until(lambda: self.t.c.scene != scene, 8) is False:        # bảng kết quả thường tự đóng sau 4 giây
@@ -817,8 +837,11 @@ class Daily(Setup):
                 self.pb_open = False
             ok = ok and self.step("vận tiêu", self.escort) and self.step("Boss đặc biệt", self.special)
             ok = ok and self.step("Boss quân đoàn", self.guild)
-            for k, did in self.runs:                                # lâu nhất (tới 20 phút / cái) nên để cuối
-                ok = ok and self.step(P.DUNGEONS[did]["name"], self.dungeon, k, did)
+            for k, did, free in self.runs:                                # lâu nhất (tới 20 phút / cái) nên để cuối
+                ok = ok and self.step(P.DUNGEONS[did]["name"], self.play, k, did, free)
+            if ok and self.pb_open:
+                ok = self.shut((2002, 66), "pb")
+                self.pb_open = False
             if ok and (self.see("menu") or {}).get("menu"):
                 self._tap(*MENU, wait=0.3)
         finally:
@@ -829,7 +852,8 @@ class Daily(Setup):
         for m in self.skip:
             self.say("· " + m)
         self.say(self.missions())
-        self.say(("✅ " if ok else "⏹ ngưng: %s. " % (self.why or "không rõ")) + ("đã " + ", ".join(self.done) if self.done else "không có gì để làm"))
+        self.say(("✅ " if ok else "⏹ ngưng: %s. " % (self.why or "không rõ")) + ("đã " + ", ".join(
+            m if self.done.count(m) == 1 else "%s x%d" % (m, self.done.count(m)) for m in dict.fromkeys(self.done)) if self.done else "không có gì để làm"))
 
 
 _RUN = None
