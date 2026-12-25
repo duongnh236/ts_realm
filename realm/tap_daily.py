@@ -237,7 +237,7 @@ class Daily(TE.Events, Setup):
             n = Q.server_runs(pkt[9:])                              # Boss quân đoàn: lượt đã vào
             if n is not None:
                 Q._remember(self.t.c, n)
-        if pkt[6] in (0x2F, 0x56, 0x1F, 0x14, 0x07, 0x54):
+        if pkt[6] in (0x2F, 0x30, 0x56, 0x1F, 0x14, 0x07, 0x54):
             self.got.append((pkt[6], pkt[7], bytes(pkt[9:])))
 
     # ---- mở bảng
@@ -1043,14 +1043,16 @@ class Daily(TE.Events, Setup):
                 return False
         self.scene_in, self.pb_open = None, False
         for _i in range(2):
-            got = self.see("ketqua", "hoi", "taophong", "choncap", "pb", "doan", "vantieu", "hopboss")
+            got = self.see("ketqua", "hoi", "taophong", "choncap", "pb", "doan", "vantieu", "hopboss", "hoptang")
             if got is None:
                 return False
             if got["ketqua"]:
                 self._tap(*CLOSE, wait=0.5)
             if got["hoi"]:
                 self._tap(*NO, wait=0.5)
-            for xy, panel in ((SPECIAL_X, "choncap"), ((2030, 702), "hopboss"), ((2002, 66), "pb"), (GUILD_X, "doan"),
+            if got["hoptang"]:
+                self._tap(*TE.FIGHT_NO, wait=0.5)
+            for xy, panel in ((SPECIAL_X, "choncap"), ((2030, 702), "hopboss"), (TE.TOWER_X, "bangthap"), ((2002, 66), "pb"), (GUILD_X, "doan"),
                               ((1955, 146), "vantieu")):
                 got = self.see(panel)
                 if got and got[panel]:
@@ -1087,8 +1089,9 @@ class Daily(TE.Events, Setup):
             n = P.runs_done(c, EVENT)
             if not n or self.buying(0, "event"):
                 self.walks[("event", 0)] = EVENT, not n
-        if "loidai" in (self.opts.get("steps") or ()):          # event chỉ chạy khi được chọn, không nằm trong Daily thường
-            jobs.append((("loidai",), "40 NPC", self.loidai))
+        jobs += [((k,), title, fn, *a) for k, title, fn, *a in (       # event chỉ chạy khi được chọn, không nằm trong Daily thường
+            ("loidai", "40 NPC", self.loidai), ("vucsau", "Vực Sâu", self.tower, "vucsau"),
+            ("tower", "Luân Hồi", self.tower, "tower")) if k in (self.opts.get("steps") or ())]
         for keys, name, fn, *args in jobs:
             if not self.want(*keys) or name in self.over:
                 continue
@@ -1119,7 +1122,7 @@ class Daily(TE.Events, Setup):
         self.pb_open = self.full = False
         self.swept, self.walks, self.over, self.inside, self.scene_in = 0, {}, set(), False, None
         self.gold, self.bought, self.poor = 0, {}, False
-        self.panel, self.msgs, self.ld_lost = {}, [], 0
+        self.panel, self.msgs, self.ld_lost, self.tw_lost = {}, [], 0, {"vucsau": 0, "tower": 0}
         if self.ratio is None:
             self.ratio, self.high = float(TF._java("ratio")), int(TF._java("high"))
         c = self.t.c
@@ -1180,7 +1183,7 @@ def options(o):
 
     return {"steps": [str(k) for k in o["steps"]] if "steps" in o else None, "buy": str(o.get("pb_buy", True)).lower() == "true",
             "max_gold": num(o.get("max_gold", 0)), "max_buys": num(o.get("max_buys", 0)), "max_losses": num(o.get("max_losses", 3)),
-            "wb_goal": num(o.get("wb_goal", 0)), "wb_pet": num(o.get("pet", 0)), "wb_rules": o.get("wb_rules") or {}}
+            "wb_goal": num(o.get("wb_goal", 0)), "to_floor": num(o.get("to_floor", 0)), "wb_pet": num(o.get("pet", 0)), "wb_rules": o.get("wb_rules") or {}}
 
 
 def start_for(r, o, steps, fight=False):

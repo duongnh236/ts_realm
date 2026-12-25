@@ -39,8 +39,9 @@ RULES = {"burn": "bị thiêu đốt khi vào trận", "poison": "trúng độc 
 
 
 def parse_best(text):
-    """``\\x01oTb12,s0,…`` -> 12 (tầng cao nhất đã qua tuần này)."""
-    m = re.match(r"\x01oTb(\d+)", text or "")
+    """``\\x01oTb12,s0,…`` -> 12 (tầng cao nhất đã qua tuần này). Từ 25/12 có thêm ``w``: số đó mới là tầng đã qua tuần
+    này (đánh xong tầng 1: ``b50`` giữ nguyên, ``w0`` -> ``w1``)."""
+    m = re.match(r"\x01oT[^;]*\bw(\d+)", text or "") or re.match(r"\x01oTb(\d+)", text or "")
     return int(m.group(1)) if m else None
 
 

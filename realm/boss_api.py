@@ -387,7 +387,8 @@ def _run_mode(r, c, mode, o, max_losses, smart, should_stop):
     return r.st
 
 
-TAPS = {"boss": "boss", "legend": "legend", "world": "world", "loidai": "loidai"}      # chế độ bot biết đường bấm trong game 2.7 -> mục Daily
+TAPS = {"boss": "boss", "legend": "legend", "world": "world", "loidai": "loidai", "vucsau": "vucsau",
+        "tower": "tower"}           # chế độ bot biết đường bấm trong game 2.7 -> mục của tap_daily
 
 
 def _tap_start(tab, opts_json):

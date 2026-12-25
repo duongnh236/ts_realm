@@ -4,16 +4,24 @@
 🥊 Lôi Đài 40 tầng (40 NPC): S.Kiện -> Vào (C:4d-03 ``04 00``, sang map 10991) -> chạm Chủ Đài Chiến -> Nói -> hộp thoại
 S:02-0a ``\\x01M`` -> Tự đánh: server tự mở trận từng tầng, 5 giây một trận; thua thì server ngừng, mở lại NPC.
 
+🕳 Vực Sâu Địa Tầng: Vào (``0c 01``, không đổi map) -> bảng tháp -> Bắt đầu (C:30-01 tầng) -> hộp "Tầng n" -> Chiến đấu.
+🗼 Tháp Luân Hồi: Vào (``0d 01``, sang map 60981, tải 10-20 giây) -> chạm Ma Vương Chuyển Sinh -> cùng bảng tháp đó.
+Thắng thì không có bảng kết quả, 2-3 giây sau bảng tháp tự mở lại ở tầng kế. Số tầng đã qua tuần này = bộ đếm 0x02c3
+(cũng là ``w`` trong ``\\x01oT``; ``b`` không phải: b50 mà bảng ghi "Tầng 1"). KHÔNG BAO GIỜ bấm quanh (120,514): hộp "Mở
+khóa (350 TSL)" của game hiện ở mép trái lúc mở tháp.
+
 Hộp thoại ``\\x01M`` của game: nút xếp 2 cột từ trên xuống, hàng cuối luôn ở y 936 (đo hộp 3, 5 và 6 nút), nên chỗ bấm tính
 từ danh sách nút server gửi chứ không ghi cứng.
 """
 from __future__ import annotations
 
 import re
+import struct
 import time
 
 from . import legend_events as E
-from .legend_luanhoi import chat_cmd
+from .legend_luanhoi import SCENE as LH_SCENE
+from .legend_luanhoi import chat_cmd, floor_done
 
 LEFT_Y, LEFT_X = (322, 414, 505, 597, 689), 1438     # cột "Theo giờ" của bảng Hoạt động: các dòng, nút Vào
 RIGHT_Y, RIGHT_X = (328, 434, 542, 650, 758, 865), 1938     # cột "Vào cả ngày": dòng hết lượt bị game đẩy xuống cuối
@@ -23,6 +31,12 @@ RIGHT = {"world": ((1618, (179, 177, 187)), (1669, (181, 185, 177))), "tamgioi":
          "x10": ((1618, (89, 162, 157)), (1669, (202, 143, 90))), "vucsau": ((1618, (115, 149, 76)), (1669, (206, 187, 218))),
          "tower": ((1618, (217, 181, 116)), (1669, (236, 241, 248)))}
 SEE = {"noi_ld": [(2158, 790, 30, 8, (251, 250, 252)), (2184, 822, 30, 8, (83, 83, 161))]}      # nút Nói, hàng 2 nút
+SEE["bangthap"] = [(920, 866, 60, 6, (170, 210, 247)), (1300, 96, 60, 16, (133, 196, 247))]           # Bắt đầu, khung bảng
+SEE["hoptang"] = [(1434, 852, 60, 6, (146, 196, 244)), (964, 852, 60, 6, (192, 195, 197))]            # Chiến đấu, Hủy
+START, FIGHT, TOWER_X, LH_NPC = (920, 896), (1434, 886), (1852, 114), (1450, 510)
+LH_HOME, FIGHT_NO = (760, 226), (964, 886)
+TOWERS = {"vucsau": ("Vực Sâu", b"\x0c\x01"), "tower": ("Luân Hồi", b"\x0d\x01")}
+TOP = 100
 ROWS = {}                                            # event -> [(tên vùng icon, tên vùng nút Vào sáng, tâm nút)]
 for _side, _ys, _x, _dy, _top, _c in ((LEFT, LEFT_Y, LEFT_X, 0, 22, (184, 219, 249)), (RIGHT, RIGHT_Y, RIGHT_X, 25, 22, (182, 218, 249))):
     for _k, _y in enumerate(_ys):
@@ -210,3 +224,110 @@ class Events:
             return False
         self.sleep(2.5)                                         # đợi game vẽ map
         return self._ok()
+
+    # ---- 🕳 Vực Sâu, 🗼 Luân Hồi
+    def tower(self, name):
+        """Leo tháp từ tầng kế tới tầng fen đặt; thua đủ số lần fen cài thì thôi."""
+        self.inside = True
+        try:
+            return self._tower(name)
+        finally:
+            self.inside, self.began = False, time.time()
+
+    def _tower(self, name):
+        f, title = self.t.fighter, TOWERS[name][0]
+        most, top = self.opts.get("max_losses", 3), min(TOP, self.opts.get("to_floor") or TOP)
+        n = 0
+        if not self.open_tower(name):
+            return False
+        while True:
+            fl = (floor_done(self.t.c) or 0) + 1
+            end = "đã tới tầng %d" % (fl - 1) if fl > top else "thua %d lần nên thôi, đang ở tầng %d" % (self.tw_lost[name], fl) \
+                if most and self.tw_lost[name] >= most else ""
+            if end:
+                (self.done if n else self.skip).append("%s: %s" % (title, end))
+                self.say("%s: %s" % (title, end))
+                if name == "tower" and self.press_send(LH_HOME, "bangthap", 0x02, 0x02) is not None:   # Rời thành
+                    self.sleep(3.0)
+                    return self._ok()
+                return self.shut(TOWER_X, "bangthap")
+            t0, n0, b0 = time.time(), len(self.got), f.battles
+            b = self.press_send(START, "bangthap", 0x30, 0x01)
+            if b is None:
+                return False
+            fl = struct.unpack_from("<I", b)[0] if len(b) >= 4 else fl      # tầng game thật sự mở
+            if not self.wait_see("hoptang", 6.0):
+                return False
+            self.sleep(0.3)
+            if self.press_send(FIGHT, "hoptang", 0x02, 0x02) is None:
+                return False
+            r = self.reply(0x30, 0x01, n0, 8.0)
+            if r is None or r[:1] != b"\0":
+                self.why = "%s tầng %d không vào được%s" % (title, fl, " (mã %d)" % r[0] if r else "")
+                return False
+            self.say("⚔ %s tầng %d" % (title, fl))
+            res = lambda: next((x for o, s, x in self.got[n0:] if (o, s) == (0x30, 0x02) and len(x) >= 5), None)
+            over = [0.0]
+
+            def ended():                                        # hết trận 20 giây mà không có gói kết quả: mở lại bảng xem
+                if f.battle or f.battles == b0:
+                    over[0] = 0.0
+                elif not over[0]:
+                    over[0] = time.time()
+                return res() or over[0] and time.time() - over[0] > 20
+            if not self._until(ended, 900):
+                self.why = self.why or "%s tầng %d: quá giờ" % (title, fl)
+                return False
+            r = res()
+            won = bool(r[4]) if r else (floor_done(self.t.c) or 0) >= fl
+            if won:
+                n += 1
+                self.say("✓ %s qua tầng %d, %d giây" % (title, fl, time.time() - t0))
+            else:
+                self.tw_lost[name] += 1
+                self.say("✗ %s thua tầng %d, lần %d%s" % (title, fl, self.tw_lost[name], "/%d" % most if most else ""))
+            # thắng thì bảng tự mở lại; chưa rõ lúc thua có tự mở không nên không thấy thì mở lại từ đầu
+            if not self.wait_see("bangthap", 10.0 if won else 6.0):
+                self.why = ""
+                if not self._ok() or not self.open_tower(name):
+                    return False
+            self.sleep(0.5)
+
+    def open_tower(self, name):
+        title, act = TOWERS[name]
+        if name == "vucsau" or self.t.c.scene != LH_SCENE:
+            xy = self.find_row(name)
+            if xy is None:
+                return False
+            if xy == "tắt":
+                self.why = "%s: nút Vào đang tắt" % title
+                self.shut((2002, 66), "hoatdong")
+                return False
+            b = self.press_send(xy, "hoatdong", 0x4D, 0x03)
+            if b is None:
+                return False
+            if bytes(b[:2]) != act:
+                self.why = "bấm nhầm dòng trong bảng Hoạt động"
+                return False
+        if name == "tower":
+            if not self._until(lambda: self.t.c.scene == LH_SCENE, 20.0):
+                self.why = self.why or "Luân Hồi: server không đưa tới tháp"
+                return False
+            for _i in range(8):                                 # màn đen lúc tải map: chạm tới khi game thật sự nói chuyện NPC
+                got = self.see("menu", "bangthap")
+                if got is None:
+                    return False
+                if got["bangthap"]:
+                    return True
+                if got["menu"] and not self._tap(*MENU, wait=0.6):
+                    return False
+                t0 = time.time()
+                if not self._tap(*LH_NPC, wait=0.2):
+                    return False
+                if self.sent(0x14, 0x01, t0, 3.5) is not None:
+                    break
+        if self.wait_see("bangthap", 12.0):
+            self.sleep(0.5)
+            return True
+        self.why = self.why and "%s: bảng tháp không mở (%s)" % (title, self.why)
+        return False
