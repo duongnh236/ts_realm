@@ -16,8 +16,8 @@ import time
 
 from .legend_smartai import ATTACK, npc_info, skill, skill_name
 
-PACE = (0.2, 0.28, 0.36, 0.45, 0.6)     # giây giữa 2 cú chạm, từ nhanh tới chậm; 0,45 = nhanh nhất đã đo tay (25/12)
-START = 1                       # bắt đầu ở mức này; trơn tru thì nhanh lên 1 mức, chạm hụt / ra sai skill thì chậm lại 1 mức
+PACE = (0.2, 0.3, 0.45, 0.6)    # giây giữa 2 cú chạm, từ nhanh tới chậm. Đo 25/12: 0,2 ăn hết, 0,17 cũng ăn (1 lần thử)
+START = 0                       # bắt đầu ở mức này; chạm hụt / ra sai skill thì chậm lại 1 mức, trơn tru thì nhanh lên 1 mức
 FAST, GAP = 0.45, PACE[-1]      # FAST: nhịp cho bảng Võ Tướng
 DELAY = 0.35                    # đợi đầu lượt (thay 1,2 giây của AUTO chèn gói): game hiện xong hàng nút
 FIRST = 6                       # lượt đầu trận game còn diễn ra quân, 5-9 giây mới nhận chạm: bấm lại từng này lần
@@ -101,7 +101,7 @@ class TapTurn:
         self.keys = {"hk": [], "it": []}    # phím tắt của game: mã skill / mã đồ theo ô (S:40-01)
         self.per = {"hk": 0, "it": 0}   # số phím / trang
         self.wrong = {}                 # mã võ tướng (0 = nhân vật) -> số lần ra sai skill liên tiếp
-        self.gap = PACE[START]
+        self.gap, self.pressed = PACE[START], 0.0
         self.failed, self.smooth = {}, 0    # nhịp -> số lần bị hụt; số lệnh trơn tru từ lần đổi nhịp trước
         self.told = False
         self.summon = None              # (ô nhân vật, mã võ tướng, ô túi) cần gọi lượt này
@@ -237,7 +237,7 @@ class TapTurn:
                 return True
             if not self._ok(tid):
                 return False
-            time.sleep(0.05)
+            time.sleep(0.02)
         return done() or None
 
     def _slow(self):
@@ -259,6 +259,7 @@ class TapTurn:
                 return True
             if not self._ok(tid) or not self.press(*self.lay[name]):
                 return False
+            self.pressed = time.time()
             if name != names[-1] and self._wait(tid, self.gap, lambda: pos in self.t.acted):
                 return True
         return bool(self._wait(tid, 1.2 if self.gap < GAP else 2.0, lambda: pos in self.t.acted))
@@ -400,5 +401,5 @@ class TapTurn:
                         self._realign(u, int(key[2:]) - 1, got)
                     if self.wrong[who] >= MAX_WRONG:
                         self._say("👆 ra sai skill %d lần: con này chỉ đánh thường tới khi bật lại 🧠 AUTO" % MAX_WRONG)
-            self._wait(tid, self.gap)                               # game chuyển sang đơn vị kế, đổi hàng phím skill
+            self._wait(tid, self.gap - time.time() + self.pressed)  # game chuyển sang đơn vị kế, đổi hàng phím skill
         return True
