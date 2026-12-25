@@ -17,8 +17,8 @@ import time
 from .legend_smartai import ATTACK, npc_info, skill, skill_name
 
 GAP = 0.6                       # giây giữa 2 cú chạm: game kịp đổi màn
-FAST = 0.3                      # nhịp nhanh, dùng tới khi có cú chạm hụt hay ra sai skill thì đổi sang GAP
-DELAY = 0.4                     # đợi đầu lượt (thay 1,2 giây của AUTO chèn gói): game hiện xong hàng nút
+FAST = 0.45                     # nhịp nhanh nhất từng thấy game vẫn nhận (đo 25/12), dùng tới khi có cú chạm hụt hay ra sai skill thì đổi sang GAP
+DELAY = 0.6                     # đợi đầu lượt (thay 1,2 giây của AUTO chèn gói): game hiện xong hàng nút
 MAX_WRONG = 3                   # 1 đơn vị ra sai skill liền từng này lần thì chỉ đánh thường
 NPC_KEYS = 10                   # số phím 1 hàng (game 2.7: võ tướng cũng 10 phím, ảnh 25/12)
 
