@@ -89,6 +89,11 @@ public class TapService extends AccessibilityService {
         return p.x / (float) p.y;
     }
 
+    public static int high() {
+        TapService s = self;
+        return s == null ? 1080 : screen(s).y;
+    }
+
     static android.graphics.Point screen(Context c) {
         android.graphics.Point p = new android.graphics.Point();
         ((android.view.WindowManager) c.getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay().getRealSize(p);
@@ -131,6 +136,66 @@ public class TapService extends AccessibilityService {
             return true;
         }
         return stroke(s, p, 350);
+    }
+
+    /**
+     * Màu trung bình của vài vùng nhỏ trên màn hình (bot nhìn xem bảng nào đang mở, realm/tap_daily). ``boxes`` = các bộ 4 số
+     * (tâm x, tâm y, rộng, cao) theo px; trả 3 số R G B cho mỗi vùng, null = không chụp được. Bảng nổi của bot ẩn đi lúc
+     * chụp. Gọi từ luồng nền. Không lưu ảnh.
+     */
+    public static int[] colors(int[] boxes) {
+        TapService s = self;
+        if (s == null || android.os.Build.VERSION.SDK_INT < 30) return null;
+        GameOverlay.peek(true);
+        final java.util.concurrent.SynchronousQueue<int[]> q = new java.util.concurrent.SynchronousQueue<>();
+        try {
+            Thread.sleep(120);                       // đợi bảng nổi ẩn xong
+            s.takeScreenshot(android.view.Display.DEFAULT_DISPLAY, r -> new Thread(r).start(), new TakeScreenshotCallback() {
+                @Override public void onSuccess(ScreenshotResult r) {
+                    int[] out = new int[0];
+                    try {
+                        android.hardware.HardwareBuffer hb = r.getHardwareBuffer();
+                        android.graphics.Bitmap hw = android.graphics.Bitmap.wrapHardwareBuffer(hb, r.getColorSpace());
+                        android.graphics.Bitmap b = hw.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
+                        hb.close();
+                        out = means(b, boxes);
+                        b.recycle();
+                    } catch (Exception ignored) {}
+                    offer(out);
+                }
+
+                @Override public void onFailure(int code) {
+                    offer(new int[0]);
+                }
+
+                private void offer(int[] v) {
+                    try { q.offer(v, 1, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+                }
+            });
+            int[] v = q.poll(3, java.util.concurrent.TimeUnit.SECONDS);
+            return v == null || v.length == 0 ? null : v;
+        } catch (Exception e) {
+            return null;
+        } finally {
+            GameOverlay.peek(false);
+        }
+    }
+
+    private static int[] means(android.graphics.Bitmap b, int[] boxes) {
+        int[] out = new int[boxes.length / 4 * 3];
+        for (int k = 0; k + 3 < boxes.length; k += 4) {
+            int x0 = Math.max(0, boxes[k] - boxes[k + 2] / 2), y0 = Math.max(0, boxes[k + 1] - boxes[k + 3] / 2);
+            int w = Math.min(boxes[k + 2], b.getWidth() - x0), h = Math.min(boxes[k + 3], b.getHeight() - y0);
+            if (w <= 0 || h <= 0) return new int[0];
+            int[] px = new int[w * h];
+            b.getPixels(px, 0, w, x0, y0, w, h);
+            long r = 0, g = 0, l = 0;
+            for (int p : px) { r += (p >> 16) & 255; g += (p >> 8) & 255; l += p & 255; }
+            out[k / 4 * 3] = (int) (r / px.length);
+            out[k / 4 * 3 + 1] = (int) (g / px.length);
+            out[k / 4 * 3 + 2] = (int) (l / px.length);
+        }
+        return out;
     }
 
     static void openSettings(Context c) {

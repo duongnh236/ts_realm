@@ -426,6 +426,9 @@ class Tap:
             self.c._game_next = time.time()          # game tự bấm "đi tiếp" (vd sau khi bot chạm OK hộp thoại)
         if d == "C" and not bot and (op, sub) == (0x78, 0x02) and len(pkt) >= 33:
             self.c.game_triple = struct.unpack_from("<3q", pkt, 9)    # game tự ghép hồn: bot bỏ 3 hồn này khi server trả
+        if d == "C" and self.c.signed:
+            self.taps.out.append((time.time(), op, sub, bytes(pkt[9:])))     # tap_setup / tap_daily đợi game gửi lệnh
+            del self.taps.out[:-60]
         if (op, sub) in ((0x28, 0x01), (0x28, 0x02)) and (d == "S") == (sub == 1):
             (self.taps.on_keys if sub == 1 else self.taps.on_key_edit)(bytes(pkt[9:]))    # phím tắt của game
         if d == "S" and (op, sub) == (0x28, 0x03):
@@ -662,7 +665,9 @@ def vpn_overlay():
         from . import tap_fight
         out["tap_ready"] = tap_fight.ready()
         from . import tap_setup
+        from . import tap_daily
         out["setup"] = tap_setup.running()
+        out["daily"] = tap_daily.running()
         out["connected"], out["char"] = st["connected"], st["char"]
         out["auto"] = st["auto"]
         b = st.get("battle")
@@ -695,6 +700,13 @@ def vpn_overlay():
     except Exception:
         pass
     return json.dumps(out, ensure_ascii=False)
+
+
+def vpn_tap_daily():
+    """Nút 📋 Daily ở cửa sổ nổi, game 2.7 (tap_daily)."""
+    from . import tap_daily
+    ok, msg = tap_daily.toggle(_TAP)
+    return json.dumps({"ok": ok, "msg": msg}, ensure_ascii=False)
 
 
 def vpn_setup_keys():

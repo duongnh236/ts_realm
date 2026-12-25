@@ -206,7 +206,7 @@ final class GameOverlay {
     private final WindowManager wm;
     private final WindowManager.LayoutParams lp;
     private final LinearLayout root, body;
-    private final TextView bubble, title, info, log, autoBtn, bossBtn, legendBtn, towerBtn, worldBtn, giftBtn, keyBtn;
+    private final TextView bubble, title, info, log, autoBtn, bossBtn, legendBtn, towerBtn, worldBtn, giftBtn, keyBtn, dayBtn;
     private boolean expanded = true, autoOn, bossRunning, polling;
     private float scale = 1f;                        // độ to của bot nổi (kéo góc ◢), nhớ ở "ov_scale"
     private final java.util.HashMap<TextView, Float> baseSize = new java.util.HashMap<>();
@@ -249,6 +249,15 @@ final class GameOverlay {
     }
 
     private final Runnable back = () -> solid(true);
+
+    /** Ẩn bảng nổi lúc bot chụp màn hình để xem màu nút, chụp xong hiện lại. */
+    static void peek(boolean hide) {
+        UI.post(() -> {
+            GameOverlay o = inst;
+            if (o != null) o.root.setAlpha(hide ? 0f : 1f);
+            if (big != null) big.setAlpha(hide ? 0f : 1f);
+        });
+    }
 
     private void solid(boolean on) {
         lp.flags = on ? lp.flags & ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -355,8 +364,15 @@ final class GameOverlay {
             returnPanel();
             Py.call(x -> { info.setText("⚙ " + x.optString("msg")); }, "vpn_setup_keys");
         });
+        dayBtn = small(c, "📋 Daily");                // game 2.7: quét PB, vận tiêu bằng Trợ năng (tap_daily)
+        dayBtn.setVisibility(View.GONE);
+        dayBtn.setOnClickListener(v -> {
+            returnPanel();
+            Py.call(x -> { info.setText("📋 " + x.optString("msg")); }, "vpn_tap_daily");
+        });
         LinearLayout btns4 = Ui.row(c);
         btns4.setPadding(0, p / 2, 0, 0);
+        btns4.addView(dayBtn);
         btns4.addView(keyBtn);
         for (LinearLayout r : new LinearLayout[]{btns, btns2, btns3, btns4}) body.addView(r, new LinearLayout.LayoutParams(-2, -2));
         log = Ui.text(c, "", 10, Ui.DIM);
@@ -569,16 +585,21 @@ final class GameOverlay {
         }
         JSONObject au = x.optJSONObject("auto");
         showAuto(au != null && au.optBoolean("on"));
+        boolean locked = x.optBoolean("read_only"), daily = x.optBoolean("daily");
+        dayBtn.setVisibility(conn && locked && x.optBoolean("tap_ready") ? View.VISIBLE : View.GONE);
+        dayBtn.setText(daily ? "■ Dừng Daily" : "📋 Daily");
+        dayBtn.setBackground(Ui.round(ctx, daily ? Ui.BAD : Ui.FIELD, 12));
         keyBtn.setVisibility(conn && x.optBoolean("read_only") && x.optBoolean("tap_ready") ? View.VISIBLE : View.GONE);
         keyBtn.setText(x.optBoolean("setup") ? "■ Dừng cài phím" : "⚙ Tự cài phím");
         JSONObject bs = x.optJSONObject("boss");
         bossRunning = bs != null && bs.optBoolean("running");
         bossBtn.setText(bossRunning ? "■ Dừng" : "👹 Boss");
         bossBtn.setBackground(Ui.round(ctx, bossRunning ? Ui.BAD : Ui.FIELD, 12));
-        legendBtn.setVisibility(bossRunning ? View.GONE : View.VISIBLE);
-        towerBtn.setVisibility(bossRunning ? View.GONE : View.VISIBLE);
-        worldBtn.setVisibility(bossRunning ? View.GONE : View.VISIBLE);
-        giftBtn.setVisibility(bossRunning ? View.GONE : View.VISIBLE);
+        bossBtn.setVisibility(locked && !bossRunning ? View.GONE : View.VISIBLE);     // 2.7: mấy mục này chưa chạy được
+        legendBtn.setVisibility(bossRunning || locked ? View.GONE : View.VISIBLE);
+        towerBtn.setVisibility(bossRunning || locked ? View.GONE : View.VISIBLE);
+        worldBtn.setVisibility(bossRunning || locked ? View.GONE : View.VISIBLE);
+        giftBtn.setVisibility(bossRunning || locked ? View.GONE : View.VISIBLE);
         if (bs != null && (bossRunning || bs.optInt("fights") > 0)) {
             sb.append("\n").append(bs.optString("title")).append(": ").append(bs.optString("state"))
                     .append("\n").append(bs.optInt("fights")).append(" trận · thắng ").append(bs.optInt("wins"))

@@ -146,7 +146,7 @@ class Setup:
         elif self.t.fighter is not None and self.t.fighter.battle:
             why = "đang vào trận"
         elif any(at > self.began for at, _p in list(self.t.c.walk_log)[-3:]):
-            why = "nhân vật đang đi, bảng Đặc Kỹ chưa mở"
+            why = "nhân vật đang đi, bảng trong game chưa mở"
         if why:
             self.why = why
         return not why
@@ -305,6 +305,9 @@ def toggle(tap):
     if running():
         _RUN.stop = True
         return True, "đang dừng"
+    from . import tap_daily
+    if tap_daily.running():
+        return False, "đang làm Daily, đợi xong đã"
     if tap is None or not tap.c.alive:
         return False, "chưa thấy game nối server (bật VPN trước khi đăng nhập game)"
     if not tap.c.signed:

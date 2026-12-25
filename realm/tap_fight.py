@@ -82,6 +82,7 @@ class TapTurn:
         self.per = {"hk": 0, "it": 0}   # số phím / trang
         self.wrong = 0                  # số lần ra sai skill liên tiếp
         self.told = False
+        self.out = []                   # (giờ, op, sub, thân) các gói game vừa gửi
         self.edits = []                 # các lần game đổi phím tắt: (loại, trang, phím, mã) (tap_setup đợi ở đây)
         self.npc_keys = {}              # mã võ tướng -> 10 mã skill phím riêng (S:40-03, game 2.7)
         self.seen = {}                  # (mã võ tướng, số phím) -> skill game thật sự gửi khi bấm phím đó
