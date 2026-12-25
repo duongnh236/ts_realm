@@ -25,6 +25,7 @@ from .legend_team import Scene, blk, scene_of
 from .tap_setup import H, Setup
 
 RUN = (16, 17)                              # quét nhanh khoá theo cấp VIP (3, 5): phải vào đánh
+EVENT, EVENT_TAB, FIGHT = 60, (1420, 172), (974, 936)       # Bình Định Khăn Vàng (thẻ 1 tab Sự Kiện), nút Quyết Chiến ở hộp Trương Giác
 ROOM, OK_BTN, START = (1876, 940), (1200, 664), (1612, 892)     # Tạo phòng, Đồng Ý (không mật mã), Bắt đầu
 GO, CLOSE = (2350, 290), (1440, 764)        # nút Đến ở dòng nhiệm vụ phó bản, Xác định ở bảng kết quả
 FEET, UNIT = (1245, 645), 2.9               # chân nhân vật trên màn (camera đi theo), px cho 1 đơn vị toạ độ map; trục cùng chiều
@@ -68,6 +69,8 @@ SEE = {
     "phong": [(1530, 892, 16, 24, (63, 155, 238)), (1300, 780, 60, 20, (243, 248, 244))],
     "den": [(2350, 306, 60, 8, (60, 128, 189))],                    # trong trận 81,39,20
     "ketqua": [(1440, 736, 60, 6, (156, 202, 245)), (800, 700, 60, 20, (247, 252, 248))],
+    "tab_event": [(1420, 150, 60, 8, (132, 173, 214))],
+    "chon": [(1614, 870, 60, 6, (247, 252, 248)), (740, 936, 40, 20, (232, 239, 245)), (1500, 936, 60, 20, (232, 239, 245))],
     "tab_boss": [(1650, 150, 60, 8, (133, 175, 216))],              # (1574, 196) bị chữ chạy ngang che
     "tab_legend": [(1806, 196, 24, 12, (52, 163, 234))],
     "vaodon": [(1784, 940, 16, 24, (61, 155, 238))],
@@ -449,10 +452,7 @@ class Daily(Setup):
     def dungeon(self, k, did):
         """Tạo phòng 1 mình rồi vào phó bản ở thẻ ``k``. -> False thì ngưng cả Daily."""
         name, scene = P.DUNGEONS[did]["name"], scene_of(did)
-        if not self.open(PB_BTN, "pb", 0x2F, 0x01):
-            return False
-        got = self.see("tab_team")
-        if got is None or not (got["tab_team"] or self.tap_see(PB["team"][0], "tab_team")):
+        if not (self.panel_open(EVENT_TAB, "tab_event") if did == EVENT else self.panel_open(PB["team"][0], "tab_team")):
             return False
         if not self.tap_see(CARD[k], "the%d" % k) or not self.tap_see(ROOM, "taophong"):
             return False
@@ -471,7 +471,7 @@ class Daily(Setup):
                 break
             if not (self.see("phong") or {}).get("phong"):
                 break
-        self.inside = True
+        self.inside, self.pb_open = True, False
         try:
             got = self._until(lambda: self.t.c.scene == scene, 20)
             if not got:
@@ -501,7 +501,7 @@ class Daily(Setup):
         f = self.t.fighter
         self.say("vào %s" % name)
         n0, t0, fights, miss, calm = len(self.got), time.time(), 0, 0, time.time()
-        near, ground = 0, Scene(scene)
+        near, asked, ground = 0, 0, None if scene == scene_of(EVENT) else Scene(scene)    # Khăn Vàng chưa có bản đồ
         done = lambda: any((o, s) == (0x2F, 0x0C) for o, s, _b in self.got[n0:])
         while not done():
             if not self._ok():
@@ -529,9 +529,14 @@ class Daily(Setup):
             if time.time() - max(calm, walked, talked) < (1.5 if fights else 4.0):
                 self.sleep(0.2)
                 continue
-            got = self.see("den")
+            got = self.see("den", "chon")
             if got is None:
                 return False
+            if got["chon"] and not fights and asked < 3:            # Trương Giác hỏi: Quyết Chiến / Hướng Dẫn
+                asked += 1
+                if not self._tap(*FIGHT, wait=0.3) or self._until(lambda: f.battle or done(), 6.0) is None:
+                    return False
+                continue
             if f.battle or not got["den"]:
                 if time.time() - max(calm, walked, talked) > 25:
                     self.why = "%s: không thấy nút Đến" % name
@@ -552,7 +557,7 @@ class Daily(Setup):
                 return False
             if said() or f.battle:
                 miss = near = 0
-            elif no():
+            elif no() and ground is not None:
                 if near >= 2 * len(NUDGE):
                     self.why = "%s: đứng cạnh NPC mà không nói chuyện được" % name
                     return False
@@ -652,7 +657,7 @@ class Daily(Setup):
         why, self.why = self.why or "không rõ", ""
         if not self._ok():                                      # bấm Dừng, rớt mạng, game bị che, đang trong trận…
             return False
-        if self.t.c.scene in [scene_of(d) for d in RUN]:        # kẹt trong phó bản: đừng bấm menu ở đó
+        if self.t.c.scene in [scene_of(d) for d in RUN + (EVENT,)]:        # kẹt trong phó bản: đừng bấm menu ở đó
             self.why = why
             return False
         self.skip.append("%s: %s" % (name, why))
@@ -695,7 +700,7 @@ class Daily(Setup):
         try:
             self.say("bắt đầu, đừng chạm màn hình")
             self.say(self.missions())
-            ok, here = True, next((d for d in RUN if scene_of(d) == c.scene), None)
+            ok, here = True, next((d for d in RUN + (EVENT,) if scene_of(d) == c.scene), None)
             if here:                                                # đang đứng trong phó bản (lần trước Dừng): đi nốt
                 self.inside = True
                 ok = self.walk(P.DUNGEONS[here]["name"], c.scene)
@@ -704,6 +709,8 @@ class Daily(Setup):
             if ok and not V.AUTO["on"]:
                 self.say("🧠 AUTO đang tắt: bot chỉ đi và vào trận, fen hoặc auto của game đánh")
             ok = ok and self.step("Ải", self.bosses, "legend") and self.step("Boss", self.bosses, "boss")
+            if P.daily_used(c, [EVENT]) == {EVENT: False}:
+                ok = ok and self.step(P.DUNGEONS[EVENT]["name"], self.dungeon, 0, EVENT)
             if ok and self.pb_open:
                 ok = self.shut((2002, 66), "pb")
                 self.pb_open = False
