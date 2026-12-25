@@ -250,19 +250,51 @@ final class GameOverlay {
 
     private final Runnable back = () -> solid(true);
 
-    /** Ẩn bảng nổi lúc bot chụp màn hình để xem màu nút, chụp xong hiện lại. */
-    static void peek(boolean hide) {
+    /** Bot sắp chụp màn hình để xem màu các vùng ``boxes`` (tâm x, tâm y, rộng, cao): chỉ ẩn bảng nổi khi nó che một vùng
+     *  trong đó, không thì để yên (trước 1.4.80 lần nào cũng ẩn nên bảng nháy liên tục). true = vừa ẩn, đợi chút hãy chụp. */
+    static boolean hideFor(int[] boxes) {
+        GameOverlay o = inst;
+        View b = big;
+        boolean hit = o != null && covers(o.root, boxes), hitBig = b != null && covers(b, boxes);
+        if (!hit && !hitBig) return false;
+        UI.removeCallbacks(REVEAL);
         UI.post(() -> {
-            GameOverlay o = inst;
-            if (o != null) o.root.setAlpha(hide ? 0f : 1f);
-            if (big != null) big.setAlpha(hide ? 0f : 1f);
+            UI.removeCallbacks(REVEAL);
+            if (hit) o.root.setAlpha(0f);
+            if (hitBig) b.setAlpha(0f);
         });
+        return true;
+    }
+
+    /** Chụp xong: hiện lại sau nửa giây, để lúc bot nhìn liên tiếp nhiều lần thì bảng ẩn một lần chứ không nháy. */
+    static void reveal() {
+        UI.removeCallbacks(REVEAL);
+        UI.postDelayed(REVEAL, 500);
+    }
+
+    private static final Runnable REVEAL = () -> {
+        GameOverlay o = inst;
+        if (o != null) o.root.setAlpha(1f);
+        if (big != null) big.setAlpha(1f);
+    };
+
+    private static boolean covers(View v, int[] boxes) {
+        if (v.getVisibility() != View.VISIBLE) return false;
+        int[] a = new int[2];
+        v.getLocationOnScreen(a);
+        int pad = 4;
+        for (int k = 0; k + 3 < boxes.length; k += 4) {
+            int w = boxes[k + 2] / 2 + pad, h = boxes[k + 3] / 2 + pad;
+            if (boxes[k] + w > a[0] && boxes[k] - w < a[0] + v.getWidth()
+                    && boxes[k + 1] + h > a[1] && boxes[k + 1] - h < a[1] + v.getHeight()) return true;
+        }
+        return false;
     }
 
     private void solid(boolean on) {
         lp.flags = on ? lp.flags & ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                 : lp.flags | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-        lp.alpha = on ? 1f : 0.35f;
+        lp.alpha = on ? 1f : 0.75f;                 // mờ vừa đủ dưới mức 0.8, nhìn đỡ nháy
         try { wm.updateViewLayout(root, lp); } catch (Exception ignored) {}
     }
 

@@ -167,16 +167,16 @@ public class TapService extends AccessibilityService {
 
     /**
      * Màu trung bình của vài vùng nhỏ trên màn hình (bot nhìn xem bảng nào đang mở, realm/tap_daily). ``boxes`` = các bộ 4 số
-     * (tâm x, tâm y, rộng, cao) theo px; trả 3 số R G B cho mỗi vùng, null = không chụp được. Bảng nổi của bot ẩn đi lúc
-     * chụp. Gọi từ luồng nền. Không lưu ảnh.
+     * (tâm x, tâm y, rộng, cao) theo px; trả 3 số R G B cho mỗi vùng, null = không chụp được. Bảng nổi của bot chỉ
+     * ẩn khi che một vùng cần xem. Gọi từ luồng nền. Không lưu ảnh.
      */
     public static int[] colors(int[] boxes) {
         TapService s = self;
         if (s == null || android.os.Build.VERSION.SDK_INT < 30) return null;
-        GameOverlay.peek(true);
+        boolean hid = GameOverlay.hideFor(boxes);
         final java.util.concurrent.SynchronousQueue<int[]> q = new java.util.concurrent.SynchronousQueue<>();
         try {
-            Thread.sleep(Math.max(60, shotAt + 350 - android.os.SystemClock.uptimeMillis()));   // đợi bảng nổi ẩn xong
+            Thread.sleep(Math.max(hid ? 60 : 0, shotAt + 350 - android.os.SystemClock.uptimeMillis()));   // đợi bảng nổi ẩn xong
             shotAt = android.os.SystemClock.uptimeMillis();
             s.takeScreenshot(android.view.Display.DEFAULT_DISPLAY, r -> new Thread(r).start(), new TakeScreenshotCallback() {
                 @Override public void onSuccess(ScreenshotResult r) {
@@ -205,7 +205,7 @@ public class TapService extends AccessibilityService {
         } catch (Exception e) {
             return null;
         } finally {
-            GameOverlay.peek(false);
+            if (hid) GameOverlay.reveal();
         }
     }
 
