@@ -1,7 +1,7 @@
 """📋 Daily bằng Trợ năng (game 2.7 khoá gói tin): quét phó bản đội / đơn còn lượt, nhận + phái lại Vận tiêu.
 
 Chỉ bấm nút trong bảng, không đi đường, không vào trận. Mỗi cú bấm có hậu quả (Quét, Có, Nhận, Xuất phát) đều nhìn màn hình
-trước (``SEE``: màu vài vùng nhỏ, TapService.colors) và chỉ bấm 1 LẦN, vì chỗ đó lúc khác là nút tốn vàng: "Có" nằm gần
+trước (``SEE``: màu vài vùng nhỏ, TapService.colors) và không bấm mù lần 2, vì chỗ đó lúc khác là nút tốn vàng: "Có" nằm gần
 trùng "Mua thêm", "Nhận" lúc chuyến chưa xong là "Tăng Tốc". Không chắc thì dừng. Kết quả đọc từ gói tin qua VPN:
   C:2f-05 [mã u16] -> S:2f-05 (quét) · C:56-05 [chỗ] -> S:56-05 01 (nhận) · C:56-02 [ô tướng] -> S:56-02 01 (phái).
 Làm xong mục nào game tự nhận quà nhiệm vụ ngày của mục đó (C:5b-02), bot khỏi bấm.
@@ -47,10 +47,16 @@ for _k in range(5):                         # thẻ thứ k đang chọn (nền 
 def _colors(boxes):
     try:
         from java import jarray, jclass, jint
-        v = jclass("com.fen.tsrealm.TapService").colors(jarray(jint)(boxes))
-        return None if v is None else [int(x) for x in v]
+        svc = jclass("com.fen.tsrealm.TapService")
+        for again in (True, False):
+            v = svc.colors(jarray(jint)(boxes))
+            if v is not None:
+                return [int(x) for x in v]
+            if again:
+                time.sleep(0.8)             # chụp dày quá thì Android từ chối (có máy bắt cách nhau 1 giây)
     except Exception:
-        return None
+        pass
+    return None
 
 
 class Daily(Setup):
@@ -97,9 +103,9 @@ class Daily(Setup):
             if time.time() > end:
                 self.why = "màn hình không như dự tính (%s %s)" % (name, self.rgb[name])
                 return False
-            self.sleep(0.4)
+            self.sleep(0.1)
 
-    def tap_see(self, xy, name, wait=0.6):
+    def tap_see(self, xy, name, wait=0.25):
         """Bấm nút vô hại (mở menu, đổi tab, chọn thẻ…) rồi đợi thấy ``name``; không thấy thì bấm lại 1 lần."""
         for secs in (3.0, 5.0):
             if not self._tap(*xy, wait=wait):
@@ -139,16 +145,17 @@ class Daily(Setup):
         got = self.see("menu")
         if got is None:
             return False
-        return got["menu"] or self.tap_see(MENU, "menu", 0.8)
+        return got["menu"] or self.tap_see(MENU, "menu", 0.4)
 
     def open(self, btn, name, op, sub):
-        t0 = time.time()
-        if not self.menu() or not self._tap(*btn, wait=0.5):
-            return False
-        if self.sent(op, sub, t0, 5.0) is None:
-            self.why = "bảng %s không mở" % name
-            return False
-        return self.wait_see(name)
+        for secs in (3.0, 5.0):                             # hụt chạm thì bấm lại 1 lần
+            t0 = time.time()
+            if not self.menu() or not self._tap(*btn, wait=0.1):
+                return False
+            if self.sent(op, sub, t0, secs) is not None:
+                return self.wait_see(name)
+        self.why = "bảng %s không mở" % name
+        return False
 
     # ---- quét phó bản
     def sweep(self, kind):
@@ -170,7 +177,8 @@ class Daily(Setup):
             if not self.open(PB_BTN, "pb", 0x2F, 0x01):
                 return False
             self.pb_open = True
-        if not self.tap_see(tab, "tab_" + kind, 0.8):       # bảng nhớ tab lần trước
+        got = self.see("tab_" + kind)                       # bảng nhớ tab lần trước: đúng tab rồi thì khỏi bấm
+        if got is None or not (got["tab_" + kind] or self.tap_see(tab, "tab_" + kind)):
             return False
         for k, ids in todo:
             name = P.DUNGEONS[ids[0]]["name"]
@@ -185,9 +193,14 @@ class Daily(Setup):
             if not self.tap_see(btn, "hoi"):
                 return False
             t0, n0 = time.time(), len(self.got)
-            if not self._tap(1924, 944, 0.2):                       # Có: đúng 1 lần
+            if not self._tap(1924, 944, 0.1):                       # Có
                 return False
             b = self.sent(0x2F, 0x05, t0, 3.0)
+            # game chưa gửi lệnh mà hộp hỏi còn nguyên = hụt chạm: bấm lại đúng 1 lần
+            if b is None and (self.see("hoi") or {}).get("hoi"):
+                if not self._tap(1924, 944, 0.1):
+                    return False
+                b = self.sent(0x2F, 0x05, t0, 3.0)
             r = self.reply(0x2F, 0x05, n0, 4.0) if b else None
             if not r:
                 self.why = "%s: game không gửi lệnh quét" % name
@@ -200,7 +213,7 @@ class Daily(Setup):
                 self.skip.append("%s: %s" % (name, P.RESULT.get(r[0], "lỗi %d" % r[0])))
             if not self.wait_see("hoi", want=False):
                 return False
-            self.sleep(0.8)
+            self.sleep(0.2)
         return True
 
     # ---- vận tiêu
@@ -232,13 +245,13 @@ class Daily(Setup):
             if end is not None and end > _ole_now():
                 self.skip.append("vận tiêu chỗ %d còn %d phút" % (slot, (end - _ole_now()) * 1440 + 1))
                 continue
-            if not self._tap(SLOT_X[slot - 1], 276, 0.8):
+            if not self._tap(SLOT_X[slot - 1], 276, 0.4):
                 return False
             if end is not None:
                 if not self.wait_see("nhan"):                       # cùng chỗ này lúc chưa xong là Tăng Tốc (tốn vàng)
                     return False
                 n0 = len(self.got)
-                if not self._tap(1680, 892, 0.3):
+                if not self._tap(1680, 892, 0.1):
                     return False
                 r = self.reply(0x56, 0x05, n0, 4.0)
                 if not r or r[0] != 1:
@@ -246,8 +259,8 @@ class Daily(Setup):
                     return False
                 took += 1
                 self.say("✓ nhận vận tiêu chỗ %d" % slot)
-                self.sleep(1.2)
-                if not self._tap(SLOT_X[slot - 1], 276, 0.8):       # nhận xong bảng tự nhảy sang chuyến khác
+                self.sleep(0.6)
+                if not self._tap(SLOT_X[slot - 1], 276, 0.4):       # nhận xong bảng tự nhảy sang chuyến khác
                     return False
             # phái lại: dùng tướng game gợi ý sẵn (đứng đầu danh sách). Hết lượt miễn phí thì game mời mua: không bấm
             used, most = (getattr(self.t.c, "counters", None) or {}).get(8, (99, 0))
@@ -259,7 +272,7 @@ class Daily(Setup):
             if not self.wait_see("trong") or not self.tap_see((1682, 586), "xuatphat"):
                 return False
             n0 = len(self.got)
-            if not self._tap(1472, 776, 0.3):
+            if not self._tap(1472, 776, 0.1):
                 return False
             r = self.reply(0x56, 0x02, n0, 4.0)
             if not r or r[0] != 1:
@@ -267,10 +280,10 @@ class Daily(Setup):
                 return False
             sent += 1
             self.say("✓ phái vận tiêu chỗ %d" % slot)
-            self.sleep(1.0)
+            self.sleep(0.4)
         if took or sent:
             self.done.append("vận tiêu nhận %d, phái %d" % (took, sent))
-        return self._tap(1955, 146, 0.8)
+        return self._tap(1955, 146, 0.4)
 
     # ---- chạy
     def _run(self):
@@ -287,7 +300,7 @@ class Daily(Setup):
             self.say("bắt đầu, đừng chạm màn hình")
             ok = self.sweep("team") and self.sweep("solo")
             if ok and self.pb_open:
-                ok = self._tap(2002, 66, 0.8)
+                ok = self._tap(2002, 66, 0.5)
             ok = ok and self.escort()
             if ok and (self.see("menu") or {}).get("menu"):
                 self._tap(*MENU, wait=0.3)

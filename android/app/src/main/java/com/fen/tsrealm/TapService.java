@@ -138,6 +138,8 @@ public class TapService extends AccessibilityService {
         return stroke(s, p, 350);
     }
 
+    private static long shotAt = 0;                  // lần chụp trước: Android từ chối nếu chụp dày hơn 1/3 giây
+
     /**
      * Màu trung bình của vài vùng nhỏ trên màn hình (bot nhìn xem bảng nào đang mở, realm/tap_daily). ``boxes`` = các bộ 4 số
      * (tâm x, tâm y, rộng, cao) theo px; trả 3 số R G B cho mỗi vùng, null = không chụp được. Bảng nổi của bot ẩn đi lúc
@@ -149,7 +151,8 @@ public class TapService extends AccessibilityService {
         GameOverlay.peek(true);
         final java.util.concurrent.SynchronousQueue<int[]> q = new java.util.concurrent.SynchronousQueue<>();
         try {
-            Thread.sleep(120);                       // đợi bảng nổi ẩn xong
+            Thread.sleep(Math.max(60, shotAt + 350 - android.os.SystemClock.uptimeMillis()));   // đợi bảng nổi ẩn xong
+            shotAt = android.os.SystemClock.uptimeMillis();
             s.takeScreenshot(android.view.Display.DEFAULT_DISPLAY, r -> new Thread(r).start(), new TakeScreenshotCallback() {
                 @Override public void onSuccess(ScreenshotResult r) {
                     int[] out = new int[0];
