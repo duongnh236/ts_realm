@@ -6,8 +6,8 @@ cột * 5 + hàng. Mỗi đơn vị: [Đánh] hoặc 1 phím tắt skill / đồ
 lệnh (Hotkey.UpdateRoleSkill): nhân vật = phím người chơi tự gán, võ tướng = skill của nó. Không mở bảng Đặc Kỹ
 (trang của bảng dùng chung cho mọi đơn vị, dễ lạc). Skill không có trên phím thì bộ chọn lệnh không được chọn (``reach``).
 
-Xong 1 đơn vị phải thấy game gửi lệnh của đúng ô đó (đọc qua VPN) mới chạm tiếp. Ra sai skill 3 lần liền thì ngưng tới khi
-bật lại AUTO. Vị trí nút tính sẵn (``layout``), đo từ màn hình thật 2400x1080 ngày 25/12.
+Xong 1 đơn vị phải thấy game gửi lệnh của đúng ô đó (đọc qua VPN) mới chạm tiếp. Ra sai skill thì xếp lại hàng phím đoán của
+con đó; sai 3 lần liền thì riêng con đó đánh thường tới khi bật lại AUTO, cả đội vẫn đánh tiếp. Vị trí nút tính sẵn (``layout``), đo từ màn hình thật 2400x1080 ngày 25/12.
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from .legend_smartai import ATTACK, npc_info, skill, skill_name
 GAP = 0.6                       # giây giữa 2 cú chạm: game kịp đổi màn
 FAST = 0.3                      # nhịp nhanh, dùng tới khi có cú chạm hụt hay ra sai skill thì đổi sang GAP
 DELAY = 0.4                     # đợi đầu lượt (thay 1,2 giây của AUTO chèn gói): game hiện xong hàng nút
-MAX_WRONG = 3                   # số lần ra sai skill thì ngưng
+MAX_WRONG = 3                   # 1 đơn vị ra sai skill liền từng này lần thì chỉ đánh thường
 NPC_KEYS = 10                   # số phím 1 hàng (game 2.7: võ tướng cũng 10 phím, ảnh 25/12)
 
 
@@ -82,13 +82,13 @@ class TapTurn:
         self.orders = {}                # ô -> (ô đích, skill)
         self.keys = {"hk": [], "it": []}    # phím tắt của game: mã skill / mã đồ theo ô (S:40-01)
         self.per = {"hk": 0, "it": 0}   # số phím / trang
-        self.wrong = 0                  # số lần ra sai skill liên tiếp
+        self.wrong = {}                 # mã võ tướng (0 = nhân vật) -> số lần ra sai skill liên tiếp
         self.gap = FAST
         self.told = False
         self.out = []                   # (giờ, op, sub, thân) các gói game vừa gửi
         self.edits = []                 # các lần game đổi phím tắt: (loại, trang, phím, mã) (tap_setup đợi ở đây)
         self.npc_keys = {}              # mã võ tướng -> 10 mã skill phím riêng (S:40-03, game 2.7)
-        self.seen = {}                  # (mã võ tướng, số phím) -> skill game thật sự gửi khi bấm phím đó
+        self.fixed = {}                 # mã võ tướng -> hàng phím đã xếp lại theo skill game thật sự gửi
 
     def on_npc_keys(self, b):
         """S:40-03 phím skill riêng của võ tướng: [mã võ tướng u16][số trang][số phím] + mã skill u16 (pcap 25/12)."""
@@ -137,19 +137,32 @@ class TapTurn:
     # ---- skill nào nằm trên phím
     def _npc_keys(self, u):
         """Skill trên từng phím của võ tướng: server gửi (S:40-03), không có thì theo RoleController.GetElementSkill(0): 3
-        skill thường (kể cả chưa học), đặc kỹ, cường hoá, vũ khí chuyên dụng, hồn. Phím từng bấm thì lấy skill đã thấy."""
+        skill thường (kể cả chưa học), cường hoá, vũ khí chuyên dụng, hồn. Đặc kỹ (42xxx) KHÔNG có trên hàng mặc định:
+        nhật ký 25/12 10:57, Trụ Vương / Na Tra / Đát Kỷ đều lệch 1 phím vì đoán có nó."""
+        if u.npc in self.fixed:
+            return self.fixed[u.npc]
         f = self.t.fighter
         info = f.pets.get(u.npc) or {}
         base = list((npc_info(u.npc) or [0, 0, 0, []])[3])
         out = [s for s in base[:3] if s]
         ex = base[3:]
-        if ex and info.get("special"):
-            out.append(ex[0])
         if len(ex) > 1 and info.get("upgrade"):
             out.append(ex[1])
         out += [k for k in f.extras_of(u) if k not in out]
-        out = list(self.npc_keys.get(u.npc) or out)[:NPC_KEYS]
-        return [self.seen.get((u.npc, i + 1), k) for i, k in enumerate(out)]
+        return list(self.npc_keys.get(u.npc) or out)[:NPC_KEYS]
+
+    def _realign(self, u, k, got):
+        """Bấm phím thứ ``k`` (từ 0) của võ tướng mà game gửi ``got``: xếp lại hàng phím. ``got`` nằm sau trong hàng đoán =
+        hàng đoán dư skill ngay trước skill muốn dùng; nằm trước = hàng đoán thiếu; không có = phím đó là ``got``."""
+        ks = list(self._npc_keys(u))
+        j = ks.index(got) if got in ks else -1
+        if j > k and j - k <= k:
+            del ks[2 * k - j:k]
+        elif 0 <= j < k:
+            ks[j:j] = [0] * (k - j)
+        else:
+            ks[k] = got
+        self.fixed[u.npc] = ks[:NPC_KEYS]
 
     def _key(self, u, sid):
         """Tên điểm chạm để chọn ``sid`` cho đơn vị ``u``, hoặc None."""
@@ -209,9 +222,6 @@ class TapTurn:
         orders, self.orders = self.orders, {}
         if not orders:
             return False
-        if self.wrong >= MAX_WRONG:
-            self._say("👆 đang ngưng vì bấm ra sai skill %d lần: tắt / bật lại 🧠 AUTO để thử lại" % self.wrong)
-            return False
         if not self.front():
             self._say("👆 game không ở phía trước màn hình: bot không chạm")
             return False
@@ -223,7 +233,8 @@ class TapTurn:
                 continue
             tgt = "u%d_%d" % tpos
             foe = next(("u%d_%d" % v.pos for v in list(units.values()) if not v.ally and v.alive), None)
-            key = self._key(u, sid)
+            who = 0 if u.main else u.npc
+            key = self._key(u, sid) if self.wrong.get(who, 0) < MAX_WRONG else None
             if key is None:
                 key, sid, tgt = "attack", ATTACK, foe or tgt
             tries = [[key, tgt], [tgt], ["cancel", key, tgt]]       # chạm hụt đích -> chạm lại đích -> làm lại từ đầu
@@ -243,17 +254,17 @@ class TapTurn:
                 return False
             got = self.t.cmds.get(pos, (None, None))[1]
             if isinstance(sid, tuple) or got == sid:
-                self.wrong = 0
-            elif got is not None and "attack" not in names and self.gap < GAP:
-                self.gap = GAP                                      # có thể do chạm sớm quá: chậm lại, chưa tính là sai
-                self._say("👆 muốn %s mà ra %s: bấm chậm lại" % (skill_name(sid), skill_name(got)))
+                self.wrong[who] = 0
             elif got is not None and "attack" not in names:
-                self.wrong += 1
-                if not u.main:
-                    self.seen[(u.npc, int(key[2:]))] = got
                 self._say("👆 muốn %s mà ra %s" % (skill_name(sid), skill_name(got)))
-                if self.wrong >= MAX_WRONG:
-                    self._say("👆 ra sai skill %d lần: bot ngưng bấm, xuất nhật ký gửi tui" % self.wrong)
-                    return False
+                if self.gap < GAP:
+                    self.gap = GAP                                  # có thể do chạm sớm quá: chậm lại, chưa tính là sai
+                else:
+                    self.gap = FAST                                 # chậm mà vẫn sai = đoán sai phím, không phải tại nhịp
+                    self.wrong[who] = self.wrong.get(who, 0) + 1
+                    if not u.main:
+                        self._realign(u, int(key[2:]) - 1, got)
+                    if self.wrong[who] >= MAX_WRONG:
+                        self._say("👆 ra sai skill %d lần: con này chỉ đánh thường tới khi bật lại 🧠 AUTO" % MAX_WRONG)
             self._wait(tid, self.gap)                               # game chuyển sang đơn vị kế, đổi hàng phím skill
         return True

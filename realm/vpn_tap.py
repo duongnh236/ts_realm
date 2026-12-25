@@ -731,7 +731,7 @@ def vpn_auto(on="false", delay=""):
         AUTO["on"] = str(on).lower() in ("1", "true", "yes", "on")
         _apply_block()
         if AUTO["on"] and not was and _TAP is not None:
-            _TAP.taps.wrong = 0
+            _TAP.taps.wrong = {}
             from .tap_fight import FAST
             _TAP.taps.gap = FAST
             _TAP.resume()
