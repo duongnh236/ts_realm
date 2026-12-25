@@ -18,7 +18,14 @@ from .legend_luanhoi import chat_cmd
 ROW_OF = {b"\x07\x01": "dianguc", b"\x08\x01": "thienduong", b"\x09\x01": "tamgioi", b"\x0a\x01": "thiengioi"}
 SELF = {(0x14, 0x08), (0x14, 0x06), (0x0C, 0x01), (0x07, 0x01), (0x20, 0x02), (0x06, 0x01)}     # game tự gửi
 BOX = (420, 1930, 210, 870)                 # vùng chạm đất được: ngoài khoảng này là nút của game
+CHAT = (1200, 600)                          # khung chat ở góc trái dưới (x < 1200, y > 600): chữ trong đó bấm được
+UNIT = 1.8                                  # px màn hình cho 1 đơn vị map, đo trên ảnh lúc zoom thường 25/12
+EDGE = (667, 99999, 300, 99999)             # tâm camera: x nhỏ nhất, lớn nhất, y nhỏ nhất, lớn nhất
 CLOSE_TO = 30                               # tới gần điểm cần tới chừng này (đơn vị map) là đủ
+
+
+def free(x, y):
+    return BOX[0] <= x <= BOX[1] and BOX[2] <= y <= BOX[3] and not (x < CHAT[0] and y > CHAT[1])
 
 
 class TapError(Exception):
@@ -29,7 +36,7 @@ class TapClient:
     """Kết nối thật + ``send`` bằng chạm. Đọc gì khác thì lấy thẳng từ kết nối thật."""
 
     def __init__(self, run):
-        self.__dict__.update(_run=run, _c=run.t.c, _path=[], tap_fighter=run.t.fighter)
+        self.__dict__.update(_run=run, _c=run.t.c, _path=[], _edge={}, tap_fighter=run.t.fighter)
 
     def __getattr__(self, k):
         return getattr(self.__dict__["_c"], k)
@@ -103,8 +110,15 @@ class TapClient:
                 i += 1
                 continue
             t0 = time.time()
-            x, y = self.spot(here, pts[i])
-            if not r._tap(x, y, 0.15):
+            at = self.spot(here, pts[i])
+            if at is None:
+                if i + 1 < len(pts):                # thử điểm sau của đường
+                    i += 1
+                    continue
+                r.why = "chỗ cần chạm nằm dưới khung chat của game, từ %s tới %s" % (tuple(map(int, here)), pts[i])
+                return False
+            cam = self.camera(here)
+            if not r._tap(*at[0], 0.15):
                 return False
             moved = False
             while time.time() - t0 < 8:                 # đi tới khi game thôi gửi bước đi
@@ -122,7 +136,11 @@ class TapClient:
                 r.sleep(0.05)
             if moved and math.dist(c.pos, pts[i]) < math.dist(here, pts[i]) - 8:
                 still = 0
+                if time.time() - log[-1][0] > 0.6:  # đã dừng hẳn: so chỗ dừng với chỗ định tới
+                    self.learn(cam, at[1], c.pos)
             else:
+                if still == 2:
+                    self._edge.pop(scene, None)
                 still += 1
                 if still >= 5:
                     r.why = "nhân vật đứng yên ở %s, không đi tới %s được" % (tuple(c.pos or ()), pts[i])
@@ -132,17 +150,35 @@ class TapClient:
             r.sleep(0.05)
         return True
 
+    def camera(self, pos):
+        """Tâm camera (toạ độ map) khi nhân vật đứng ở ``pos``: đi theo nhân vật, bị chặn ở mép map. Mép phải / dưới tuỳ cỡ
+        map, bot không biết trước nên học từ chỗ nhân vật dừng (``learn``)."""
+        lo_x, hi_x, lo_y, hi_y = self._edge.get(self._c.scene, EDGE)
+        return max(lo_x, min(hi_x, pos[0])), max(lo_y, min(hi_y, pos[1] - 35))
+
+    def learn(self, cam, want, got):
+        """Chạm để tới ``want`` mà dừng ở ``got``: camera thật lệch đúng chừng đó so với ``cam`` đã tính."""
+        e = [got[0] - want[0], got[1] - want[1]]
+        if max(map(abs, e)) > 260:                  # xa quá: vướng tường hay bị chặn, không phải do mép map
+            return
+        edge = list(self._edge.get(self._c.scene, EDGE))
+        for k in (0, 1):
+            if abs(e[k]) > 20:
+                edge[2 * k + (e[k] < 0)] = cam[k] + e[k]
+        self._edge[self._c.scene] = edge
+
     def spot(self, here, to):
-        """Điểm chạm trên màn (2400x1080) để đi từ ``here`` về phía ``to``; xa quá thì chạm ở mép vùng chạm được."""
-        fx, fy = self._run.feet(self._c.scene, here)
-        dx, dy = (to[0] - here[0]) * self._run.unit, (to[1] - here[1]) * self._run.unit
-        k = 1.0
-        for d, a, lo, hi in ((dx, fx, BOX[0], BOX[1]), (dy, fy, BOX[2], BOX[3])):
-            if a + d > hi:
-                k = min(k, max(0.0, (hi - a) / d))
-            elif a + d < lo:
-                k = min(k, max(0.0, (lo - a) / d))
-        return fx + dx * k, fy + dy * k
+        """-> (điểm chạm trên màn 2400x1080, chỗ sẽ tới trên map): điểm bấm được gần ``to`` nhất; None = không có điểm nào
+        đưa nhân vật lại gần hơn (đích nằm sau khung chat)."""
+        cx, cy = self.camera(here)
+        x, y = 1200 + (to[0] - cx) * UNIT, 540 + (to[1] - cy) * UNIT
+        if free(x, y):
+            return (x, y), to
+        best = min(((math.dist((cx + (a - 1200) / UNIT, cy + (b - 540) / UNIT), to), a, b)
+                    for a in range(BOX[0], BOX[1] + 1, 30) for b in range(BOX[2], BOX[3] + 1, 30) if free(a, b)))
+        if best[0] > math.dist(here, to) - 15:
+            return None
+        return best[1:], (cx + (best[1] - 1200) / UNIT, cy + (best[2] - 540) / UNIT)
 
 
 def run(daily, mode, path=""):

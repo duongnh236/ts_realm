@@ -118,12 +118,6 @@ class Events:
         self.why, self.row_missing = "không thấy dòng cần bấm trong bảng Hoạt động", True
         return None
 
-    unit = 2.9                                                  # px màn hình cho 1 đơn vị map
-
-    def feet(self, scene, pos):
-        """Chân nhân vật nằm ở đâu trên màn (camera đi theo nhân vật)."""
-        return 1245, 645
-
     def old(self, mode):
         """Event còn lại: logic cũ, mỗi lệnh đổi thành cú bấm (tap_old)."""
         from . import tap_old
