@@ -24,6 +24,7 @@ from . import legend_guild as Q
 from . import legend_pb as P
 from . import legend_worldboss as WB
 from . import tap_count as TC
+from . import tap_event as TE
 from .legend_team import Scene, blk, scene_of
 from .tap_setup import H, Setup
 
@@ -99,6 +100,7 @@ TAB_NTH, TAB_BLUE = 4, 50
 TABS = {"tab_" + n: [(x + dx, y, 10, 8, None) for y in (148, 196) for dx in range(-90, 91, 20)]
         for n, x in (("team", 720), ("solo", 952), ("event", 1420), ("boss", 1650), ("legend", 1882))}
 SEE.update(TABS)
+SEE.update(TE.SEE)
 for _k in range(6):                         # thẻ thứ k đang chọn (nền vàng)
     SEE["the%d" % _k] = [((952, 1660)[_k % 2] + 208, 300 + 180 * (_k // 2), 60, 24, (255, 244, 214))]
 
@@ -118,7 +120,7 @@ def _colors(boxes):
     return None
 
 
-class Daily(Setup):
+class Daily(TE.Events, Setup):
     def __init__(self, tap, look=None, opts=None, **kw):
         super().__init__(tap, **kw)
         self.opts = opts or {}
@@ -230,6 +232,7 @@ class Daily(Setup):
 
     def _listen(self, pkt):
         if (pkt[6], pkt[7]) == (0x02, 0x0A):
+            self.hear(pkt)
             self.panel.update(B.parse_panel(pkt) or {})
             n = Q.server_runs(pkt[9:])                              # Boss quân đoàn: lượt đã vào
             if n is not None:
@@ -1078,6 +1081,8 @@ class Daily(Setup):
             n = P.runs_done(c, EVENT)
             if not n or self.buying(0, "event"):
                 self.walks[("event", 0)] = EVENT, not n
+        if "loidai" in (self.opts.get("steps") or ()):          # event chỉ chạy khi được chọn, không nằm trong Daily thường
+            jobs.append((("loidai",), "40 NPC", self.loidai))
         for keys, name, fn, *args in jobs:
             if not self.want(*keys) or name in self.over:
                 continue
@@ -1108,7 +1113,7 @@ class Daily(Setup):
         self.pb_open = self.full = False
         self.swept, self.walks, self.over, self.inside, self.scene_in = 0, {}, set(), False, None
         self.gold, self.bought, self.poor = 0, {}, False
-        self.panel = {}
+        self.panel, self.msgs, self.ld_lost = {}, [], 0
         if self.ratio is None:
             self.ratio, self.high = float(TF._java("ratio")), int(TF._java("high"))
         c = self.t.c
