@@ -1035,7 +1035,8 @@ class Daily(Setup):
         for (kind, k), (did, free) in sorted(self.walks.items(), key=lambda x: x[0][0] != "event"):    # lâu nhất nên để cuối
             if (kind, k) not in self.over and not self.step(P.DUNGEONS[did]["name"], self.play, kind, k, did, free):
                 return False
-        self.walks = {}
+        # cái nào hỏng giữa chừng thì vòng sau đi lại; còn lượt hay phải mua thì nhìn nút trên thẻ (True = chưa biết)
+        self.walks = {at: (did, True) for at, (did, _free) in self.walks.items() if at not in self.over}
         return not self.pb_open or self.step("đóng bảng", self.shut_pb)
 
     def shut_pb(self):
