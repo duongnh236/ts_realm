@@ -92,8 +92,7 @@ class VpnClient(SoulClient):
         if not self.alive:
             raise ConnectionError("game chưa nối server (VPN)")
         if self.signed and (op, sub) in ((0x32, 0x01), (0x32, 0x02)) and self.taps is not None:
-            if sub == 0x01:                      # dùng đồ trong trận: chưa làm bằng chạm
-                self.taps.add(body)
+            self.taps.add(body, sub == 0x02)
             return
         if self.signed:
             raise ConnectionError(READ_ONLY)
@@ -421,6 +420,10 @@ class Tap:
             self.c._game_next = time.time()          # game tự bấm "đi tiếp" (vd sau khi bot chạm OK hộp thoại)
         if d == "C" and not bot and (op, sub) == (0x78, 0x02) and len(pkt) >= 33:
             self.c.game_triple = struct.unpack_from("<3q", pkt, 9)    # game tự ghép hồn: bot bỏ 3 hồn này khi server trả
+        if (op, sub) in ((0x28, 0x01), (0x28, 0x02)) and (d == "S") == (sub == 1):
+            (self.taps.on_keys if sub == 1 else self.taps.on_key_edit)(bytes(pkt[9:]))    # phím tắt của game
+        if d == "C" and self.c.signed and (op, sub) == (0x32, 0x02):
+            self.acted.add(tuple(pkt[9:11]))         # game dùng đồ = lệnh lượt này của ô đó
         if d == "C" and (op, sub) == (0x32, 0x01):
             if not bot and AUTO["on"] and not self.c.signed:
                 self.game_dropped = True             # AUTO bật: GameVpn chặn lệnh lượt của game, không tới server
