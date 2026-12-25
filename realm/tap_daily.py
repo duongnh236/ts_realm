@@ -1089,9 +1089,11 @@ class Daily(TE.Events, Setup):
             n = P.runs_done(c, EVENT)
             if not n or self.buying(0, "event"):
                 self.walks[("event", 0)] = EVENT, not n
+        on = list(self.opts.get("steps") or ())
         jobs += [((k,), title, fn, *a) for k, title, fn, *a in (       # event chỉ chạy khi được chọn, không nằm trong Daily thường
             ("loidai", "40 NPC", self.loidai), ("vucsau", "Vực Sâu", self.tower, "vucsau"),
-            ("tower", "Luân Hồi", self.tower, "tower")) if k in (self.opts.get("steps") or ())]
+            ("tower", "Luân Hồi", self.tower, "tower")) if k in on]
+        jobs.sort(key=lambda j: on.index(j[0][0]) if j[0][0] in TE.KEYS and j[0][0] in on else -1)       # event: theo thứ tự fen xếp
         for keys, name, fn, *args in jobs:
             if not self.want(*keys) or name in self.over:
                 continue

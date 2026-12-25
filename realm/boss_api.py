@@ -398,12 +398,16 @@ def _tap_start(tab, opts_json):
     except ValueError:
         o = {}
     mode = str(o.get("mode"))
-    if o.get("chain") is not None or mode not in TAPS:
-        names = [it["title"] for it in _chain_items(o["chain"])] if o.get("chain") is not None else [_title(mode)]
-        return _j({"ok": False, "error": "%s: bot chưa biết đường bấm ở game 2.7" % (", ".join(names) or "chưa chọn event nào")})
+    items = _chain_items(o["chain"]) if o.get("chain") is not None else [{"mode": mode, "title": _title(mode)}]
+    can = [it["mode"] for it in items if it["mode"] in TAPS]
+    no = ", ".join(it["title"] for it in items if it["mode"] not in TAPS)
+    if not can:
+        return _j({"ok": False, "error": "%s: bot chưa biết đường bấm ở game 2.7" % (no or "chưa chọn event nào")})
     r = _Run()
-    r.st = _new_state(mode, o.get("max_losses", 3))
-    out = tap_daily.start_for(r, o, [TAPS[mode]])
+    r.st = _new_state(can[0], o.get("max_losses", 3))
+    if no:                                                      # ⏩ chuỗi: chạy cái bấm được, bỏ qua cái chưa đo nút
+        r.add("⏭ Bỏ qua %s: bot chưa biết đường bấm ở game 2.7" % no)
+    out = tap_daily.start_for(r, o, [TAPS[m] for m in can])
     if out["ok"]:
         r.st["state"] = "Đang chạy"
         _RUNS[tab] = r

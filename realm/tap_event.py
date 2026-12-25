@@ -39,6 +39,7 @@ START, FIGHT, TOWER_X, LH_NPC = (920, 896), (1434, 886), (1852, 114), (1450, 510
 LH_HOME, FIGHT_NO = (760, 226), (964, 886)
 TOWERS = {"vucsau": ("Vực Sâu", b"\x0c\x01"), "tower": ("Luân Hồi", b"\x0d\x01")}
 TOP = 100
+KEYS = ("loidai", "vucsau", "tower")
 ROWS = {}                                            # event -> [(tên vùng icon, tên vùng nút Vào sáng, tâm nút)]
 for _side, _ys, _x, _dy, _top, _c in ((LEFT, LEFT_Y, LEFT_X, 0, 22, (184, 219, 249)), (RIGHT, RIGHT_Y, RIGHT_X, 25, 22, (182, 218, 249))):
     for _k, _y in enumerate(_ys):
@@ -94,7 +95,7 @@ class Events:
         """Mở bảng Hoạt động, tìm dòng ``name``. -> tâm nút Vào, "tắt" = dòng không bấm được (hết lượt, chưa mở), None = lỗi."""
         if not self.menu() or not self.tap_see(EVENTS, "hoatdong"):
             return None
-        rows = ROWS[name]
+        rows, self.row_missing = ROWS[name], False
         for _i in range(2):
             got = self.see(*[n for row in rows for n in row[:2]])
             if got is None:
@@ -103,7 +104,7 @@ class Events:
                 if got[icon]:
                     return xy if got[lit] else "tắt"
             self.sleep(1.0)                                     # icon có lúc tải chậm hơn bảng
-        self.why = "không thấy dòng cần bấm trong bảng Hoạt động"
+        self.why, self.row_missing = "không thấy dòng cần bấm trong bảng Hoạt động", True
         return None
 
     # ---- 🥊 40 NPC
@@ -116,11 +117,14 @@ class Events:
 
     def _loidai(self):
         f, most = self.t.fighter, self.opts.get("max_losses", 3)
-        tries = 0
+        tries, self.closed = 0, False
         while True:
             text = self.ask_loidai()
             if text is None:
-                return False
+                if not self.closed:
+                    return False
+                self.skip.append("40 NPC chưa mở (mở thứ 2 và thứ 6, 08:00 tới 23:00)")
+                return True
             m = E.parse_ld(text)
             if m["all"]:
                 self.click(text, E.LD_CLOSE)
@@ -209,10 +213,10 @@ class Events:
     def go_loidai(self):
         # đang đứng ở đài mà bấm Vào lần nữa thì server đưa về đúng chỗ đứng cạnh NPC (chưa thử thật)
         xy = self.find_row("loidai")
-        if xy is None:
+        if xy is None and not self.row_missing:
             return False
-        if xy == "tắt":
-            self.why = "40 NPC chưa mở (mở thứ 2 và thứ 6, 08:00 tới 23:00)"
+        if xy is None or xy == "tắt":
+            self.closed, self.why = True, ""
             self.shut((2002, 66), "hoatdong")
             return False
         b = self.press_send(xy, "hoatdong", 0x4D, 0x03)

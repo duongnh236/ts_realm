@@ -609,7 +609,7 @@ final class GameOverlay {
         bossBtn.setBackground(Ui.round(ctx, bossRunning ? Ui.BAD : Ui.FIELD, 12));
         bossBtn.setVisibility(View.VISIBLE);
         legendBtn.setVisibility(bossRunning ? View.GONE : View.VISIBLE);
-        towerBtn.setVisibility(bossRunning || locked ? View.GONE : View.VISIBLE);     // 2.7: chưa chạy được
+        towerBtn.setVisibility(bossRunning ? View.GONE : View.VISIBLE);
         worldBtn.setVisibility(bossRunning ? View.GONE : View.VISIBLE);
         giftBtn.setVisibility(bossRunning || locked ? View.GONE : View.VISIBLE);
         if (bs != null && (bossRunning || bs.optInt("fights") > 0)) {
