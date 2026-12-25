@@ -577,14 +577,8 @@ class Daily(TE.Events, Setup):
             self.won = not r or r[0] == 0
             (self.done if self.won else self.skip).append("%s %s" % ("thắng" if self.won else "thua", name))
             self.say("%s %s" % ("✓ thắng" if self.won else "✗ thua", name))
-            there = self.t.c.scene
-            if self.wait_see("ketqua", 6.0):                    # không tự đóng; để yên thì 60 giây sau server mới đưa về
-                self._tap(*CLOSE, wait=0.3)
-            self.why = ""
-            if not self._until(lambda: self.t.c.scene != there, 75):
-                self.why = self.why or "%s: đánh xong mà chưa về thành" % name
+            if not self.leave(name, self.t.c.scene):
                 return False
-            self.sleep(1.0)
             if (self.see("ketqua") or {}).get("ketqua"):
                 self._tap(*CLOSE, wait=0.5)
             return self._ok()
@@ -921,7 +915,7 @@ class Daily(TE.Events, Setup):
 
     def walk(self, name, scene):
         """Đang trong phó bản: hết trận thì bấm Đến, tới khi có kết quả."""
-        f = self.t.fighter
+        f, self.ended = self.t.fighter, False
         self.say("vào %s" % name)
         n0, t0, fights, miss, calm = len(self.got), time.time(), 0, 0, time.time()
         near, asked, out, ground, waiting = 0, 0, 0, self.ground(scene), False
@@ -944,6 +938,9 @@ class Daily(TE.Events, Setup):
                     break
                 if self.stop or not self.t.c.alive:
                     return False
+                if not self.now and not fights:                 # phó bản dở từ trước khi bật Daily, đã xong sẵn: không phải thua
+                    self.say("đã ra khỏi %s" % name)
+                    return True
                 self.won = False
                 self.skip.append("%s: thua ở trận %d" % (name, fights))
                 return True
@@ -1003,15 +1000,37 @@ class Daily(TE.Events, Setup):
                 if not self.step_out(ground, out - 1):
                     return False
         end = [b for o, s, b in self.got[n0:] if (o, s) == (0x2F, 0x0C)][0]
+        self.ended = True
         won = self.won = not end or end[0] == 0
         (self.done if won else self.skip).append("%s %s" % ("đi xong" if won else "không qua được", name))
         self.say("%s %s, %d phút" % ("✓ xong" if won else "✗ thua", name, (time.time() - t0) / 60 + 1))
-        if self._until(lambda: self.t.c.scene != scene, 8) is False:        # bảng kết quả thường tự đóng sau 4 giây
-            if (self.see("ketqua") or {}).get("ketqua"):
-                self._tap(*CLOSE, wait=0.3)
-            if not self._until(lambda: self.t.c.scene != scene, 15):
-                self.why = self.why or "xong %s mà chưa ra khỏi phó bản" % name
+        return self.leave(name, scene)
+
+    def leave(self, name, scene):
+        """Phó bản đã có kết quả: đóng bảng kết quả, đợi về thành. Bảng chỉ tự đóng (4 giây) khi thua hoặc phó bản có thoại
+        cuối (PB 16); thắng PB 17, Khăn Vàng, Boss, Ải thì nằm im tới 60 giây, nhân vật đứng yên (25/12, 9 lần). Hình nhân vật có thể che
+        một vùng màu của bảng nên chỉ cần thấy viền nút Xác định; quá 5 giây không thấy gì thì vẫn bấm chỗ đó, xen
+        kẽ nút Đến (23:54:45 bấm Đến thì game cho ra)."""
+        out, t0, k = lambda: self.t.c.scene != scene, time.time(), 0
+        while not out():
+            if not self._ok():
                 return False
+            if time.time() - t0 > 75:
+                self.why = "xong %s mà chưa ra khỏi phó bản" % name
+                return False
+            got = self.see("ketqua", "den")
+            if got is None:
+                return False
+            edge = self.rgb["ketqua"][0]
+            board = all(abs(p - q) <= TOL for p, q in zip(edge, SEE["ketqua"][0][4]))
+            if not board and time.time() - t0 < 5:
+                self.sleep(0.3)
+                continue
+            if k == 1 or not k and not board:                   # ghi màu để biết vì sao bấm chưa ăn
+                self.say("bảng kết quả chưa đóng, bấm tiếp %s" % self.rgb["ketqua"])
+            if not self._tap(*(GO if k % 2 and got["den"] else CLOSE), wait=0.3) or self._until(out, 2.0) is None:
+                return False
+            k += 1
         self.sleep(1.0)                                         # đợi về thành
         return self._ok()
 
@@ -1111,10 +1130,10 @@ class Daily(TE.Events, Setup):
         end, k = time.time() + LIMIT, 0
         while True:
             self.inside = True
-            ok = self.walk(name, scene)
+            ok = self.leave(name, scene) if self.ended else self.walk(name, scene)
             self.inside, self.began = False, time.time()
             if ok or self.t.c.scene != scene:
-                self.won = ok and self.won
+                self.won = self.won and (ok or self.ended)      # có kết quả rồi thì theo kết quả đó
                 return self.calm()
             if self.stop or not self.t.c.alive or time.time() > end:
                 return False
@@ -1249,6 +1268,7 @@ class Daily(TE.Events, Setup):
         self.ghost = self.opened = 0.0                          # lần cuối thấy trận chồng còn đánh (0 = không có); giờ vào trận
         self.twin = False                                       # phó bản này server đã mở 2 trận chồng nhau
         self.won, self.now, self.nosweep = True, None, set()    # phó bản đang đi, các thẻ chắc chắn không quét được
+        self.ended = False                                      # phó bản đang đứng đã có kết quả, chỉ còn đợi về thành
         self.gold, self.bought, self.poor = 0, {}, False
         self.panel, self.msgs, self.ld_lost, self.tw_lost = {}, [], 0, {"vucsau": 0, "tower": 0}
         if self.ratio is None:
