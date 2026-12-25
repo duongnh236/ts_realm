@@ -3,7 +3,9 @@
 Bộ chọn lệnh (legend_smartai.Fighter) giữ nguyên: VpnClient.send(0x32, 0x01) đưa lệnh vào đây thay vì chèn gói. Hết bộ
 lệnh của lượt thì ``run`` chạm theo đúng thứ tự game hỏi (FightField.NextControlMan): nhân vật trước, rồi võ tướng theo ô
 cột * 5 + hàng. Mỗi đơn vị: [Tấn công] hoặc [Kỹ năng] -> (nhân vật: tab hệ) -> ô skill -> chạm đích. Xong 1 đơn vị phải
-thấy game gửi C:32-01 của đúng ô đó (đọc qua VPN) mới chạm tiếp; không thấy thì dừng lượt này, để người chơi bấm.
+thấy game gửi C:32-01 của đúng ô đó (đọc qua VPN) mới chạm tiếp. Không thấy thì tự chạm lại (TRIES lần): lần 2 chạm lại
+đích, lần 3 làm lại từ đầu bằng đánh thường. Vẫn không được thì bỏ lượt này, lượt sau thử lại như thường.
+Skill ngoài trang đầu: chạm nút "next" (qua trang) đủ số lần rồi chạm ô.
 
 Vị trí nút: tap_layout.json, tỉ lệ 0..1 của màn hình (đo từ ảnh chụp). Chưa có file thì không chạm gì.
 """
@@ -18,11 +20,13 @@ from .legend_smartai import ATTACK, skill, skill_name
 
 LAYOUT = os.path.join(os.path.dirname(__file__), "tap_layout.json")
 SLOTS = 8                       # bảng skill của game: 8 ô / trang (UISkillPick)
+TRIES = 3                       # số lần chạm cho 1 đơn vị trước khi bỏ lượt
 NEED = ["attack", "skill"] + ["slot%d" % i for i in range(1, SLOTS + 1)]
 
 
 def layout():
-    """{"attack": [x, y], "skill": …, "slot1".."slot8", "el1".."el8" (không có 6), "u<cột>_<hàng>"} hoặc None."""
+    """{"attack": [x, y], "skill": …, "slot1".."slot8", "el1".."el8" (không có 6), "next" (nút qua trang
+    skill, có thể thiếu), "u<cột>_<hàng>"} hoặc None."""
     try:
         with open(LAYOUT, encoding="utf-8") as f:
             d = json.load(f)
@@ -74,9 +78,11 @@ class TapTurn:
             key = ("nv" if u.main else u.npc, el)
             if sid in sks:
                 n = sks.index(sid) + self.shift.get(key, 0)
-                if 0 <= n < SLOTS and (not el or "el%d" % el in self.lay):
-                    return ["skill"] + (["el%d" % el] if el else []) + ["slot%d" % (n + 1)], key, n, sks
-            self._say("👆 %s nằm ngoài trang đầu bảng skill: đánh thường" % skill_name(sid))
+                page = n // SLOTS
+                if n >= 0 and (not page or "next" in self.lay) and (not el or "el%d" % el in self.lay):
+                    return (["skill"] + (["el%d" % el] if el else []) + ["next"] * page
+                            + ["slot%d" % (n % SLOTS + 1)]), key, n, sks
+            self._say("👆 không biết ô của %s trên bảng skill: đánh thường" % skill_name(sid))
         return ["attack"], None, 0, []
 
     def _say(self, m):
@@ -97,6 +103,17 @@ class TapTurn:
             time.sleep(0.05)
         return done() or None
 
+    def _touch(self, tid, names, last, done):
+        """Chạm lần lượt; lệnh đã tới server (``done``) thì ngưng ngay để không chạm nhầm sang đơn vị kế."""
+        for name in names:
+            if done():
+                return True
+            if not self._ok(tid) or not self.press(*self.lay[name]):
+                return False
+            if name != last and self._wait(tid, 0.45, done) is False:
+                return False
+        return True
+
     def run(self, tid):
         """Chạm hết lệnh của lượt ``tid``. False = dừng giữa chừng."""
         orders, self.orders = self.orders, {}
@@ -116,14 +133,24 @@ class TapTurn:
                 self._say("👆 chưa có vị trí ô %s trên màn hình" % (tpos,))
                 return False
             steps, key, n, sks = self._steps(u, tpos, sid)
-            for name in steps + [tgt]:
-                if not self._ok(tid) or not self.press(*self.lay[name]):
+            done = lambda: pos in self.t.acted
+            for k in range(TRIES):
+                if k == 1:                       # hay gặp nhất: cú chạm đích bị hụt
+                    names = [tgt]
+                elif k:                          # làm lại từ đầu, chắc ăn: đánh thường
+                    names, key = ["attack", tgt], None
+                else:
+                    names = steps + [tgt]
+                if not self._touch(tid, names, tgt, done):
                     return False
-                if name != tgt and self._wait(tid, 0.45) is False:
+                if self._wait(tid, 2.5 if k == 0 else 1.5, done):
+                    break
+                if not self._ok(tid):
                     return False
-            if not self._wait(tid, 2.5, lambda: pos in self.t.acted):
-                if self.t.turn_open and tid == self.t.turn_id:
-                    self._say("👆 chạm rồi mà game chưa nhận lệnh ô %s: dừng lượt này, fen bấm tiếp giúp" % (pos,))
+                if k + 1 < TRIES:
+                    self._say("👆 game chưa nhận lệnh ô %s: chạm lại lần %d" % (pos, k + 2))
+            else:
+                self._say("👆 chạm %d lần mà game chưa nhận lệnh ô %s: bỏ lượt này, lượt sau thử lại" % (TRIES, pos))
                 return False
             got = self.t.cmds.get(pos, (None, None))[1]
             if key and got != sid and got in sks:
