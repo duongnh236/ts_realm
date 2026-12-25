@@ -30,7 +30,7 @@ from . import tap_old as TO
 from .legend_team import Scene, blk, scene_of
 from .tap_setup import H, Setup
 
-RUN = (16, 17)                              # quét nhanh khoá theo cấp VIP (3, 5): phải vào đánh
+RUN = (16, 17)                              # quét nhanh khoá theo cấp VIP (3, 5): nút Quét sáng thì quét, không thì vào đánh ngay
 EVENT, EVENT_TAB, FIGHT = 60, (1420, 172), (974, 936)       # Bình Định Khăn Vàng (thẻ 1 tab Sự Kiện), nút Quyết Chiến ở hộp Trương Giác
 ROOM, OK_BTN, START = (1876, 940), (1200, 664), (1612, 892)     # Tạo phòng, Đồng Ý (không mật mã), Bắt đầu
 GO, CLOSE = (2350, 290), (1440, 764)        # nút Đến ở dòng nhiệm vụ phó bản, Xác định ở bảng kết quả
@@ -43,6 +43,8 @@ TOP_PRICE = 300                             # giá mua 1 lượt cao nhất từ
 MISSION = {47: "phó bản đơn", 48: "Boss thế giới", 49: "tặng quà bạn", 50: "Ải", 51: "phó bản đội",
            52: "rút võ tướng hoặc thẻ", 53: "Boss đặc biệt", 54: "vận tiêu", 55: "chiến đấu"}
 LIMIT = 21 * 60                             # hạn của phó bản là 20 phút
+# Khăn Vàng 25/12 22:34: server mở 2 trận chồng nhau, trận đầu báo hết mà lượt đánh vẫn tới, cách nhau tối đa 57 giây
+GHOST = 75
 MENU, PB_BTN, ESC_BTN = (2330, 1010), (1552, 1000), (1682, 872)
 CARD = [(x, y) for y in (264, 444, 624) for x in (900, 1660)]
 # loại -> (tab, nút Quét nhanh, thứ tự thẻ: các mã phó bản của thẻ)
@@ -240,6 +242,10 @@ class Daily(TE.Events, Setup):
             n = Q.server_runs(pkt[9:])                              # Boss quân đoàn: lượt đã vào
             if n is not None:
                 Q._remember(self.t.c, n)
+        if (pkt[6], pkt[7]) in ((0x0B, 0x00), (0x0B, 0xFA)):
+            self.ghost = 0.0
+        elif (pkt[6], pkt[7]) in ((0x34, 0x01), (0x32, 0x01)) and not self.t.fighter.battle:
+            self.ghost = time.time()                                # còn lượt đánh mà đã báo hết trận: xem walk
         if pkt[6] in (0x2F, 0x30, 0x56, 0x1F, 0x14, 0x07, 0x54):
             self.got.append((pkt[6], pkt[7], bytes(pkt[9:])))
 
@@ -275,7 +281,7 @@ class Daily(TE.Events, Setup):
             free = [i for i in mine if not used[i]]
             if not free and not self.buying(k, kind):
                 continue
-            if mine[0] in RUN or self.opts.get("fight"):
+            if self.opts.get("fight"):
                 self.walks[(kind, k)] = (free or mine)[0], bool(free)
             elif not self.step(P.DUNGEONS[ids[0]]["name"], self.sweep_card, kind, k, ids, bool(free)):
                 return False
@@ -289,6 +295,9 @@ class Daily(TE.Events, Setup):
         got = self.see("quet_" + kind, "muathem")
         if got is None:
             return False
+        if ids[0] in RUN and not got["quet_" + kind]:           # chưa đủ VIP hoặc hết lượt: đi tay, mua xong nút sáng thì quét (dungeon)
+            self.walks[(kind, k)] = ids[0], free
+            return True
         if not got["quet_" + kind] and got["muathem"]:          # hết lượt miễn phí
             free = False
         if free or got["quet_" + kind]:
@@ -327,11 +336,14 @@ class Daily(TE.Events, Setup):
             if again and not self.reopen(kind, k):
                 return False
             ok = self.sweep_one(kind, k, btn, name)
+            if ok is None:
+                self.nosweep.add((kind, k))
             if ok not in ("lại", "hết"):
                 return ok
         if ok == "hết":
             return True
         self.say("%s không quét được, để vào đánh" % name)
+        self.nosweep.add((kind, k))
         return None
 
     def sweep_one(self, kind, k, btn, name):
@@ -799,7 +811,7 @@ class Daily(TE.Events, Setup):
 
     def play(self, kind, k, did, free):
         """Phó bản không quét được: đi lượt miễn phí rồi mua thêm lượt, đi tới khi server hết cho mua. Thua thì thôi mua."""
-        self.won = True
+        self.won, self.now = True, (kind, k)
         while free or self.won and self.buying(k, kind):
             if not self.dungeon(kind, k, did, paid=not free):
                 return False
@@ -821,6 +833,15 @@ class Daily(TE.Events, Setup):
             if not got:
                 self.won = False                                # hết cho mua: thôi phó bản này
                 return got is None
+        if kind in PB and (kind, k) not in self.nosweep and not self.opts.get("fight"):     # có lượt rồi: vẫn ưu tiên quét
+            if self.wait_see("quet_" + kind, 1.5):
+                ok = self.sweep_one(kind, k, PB[kind][1], name)
+                if ok is True or ok is False:
+                    return ok
+                self.nosweep.add((kind, k))
+            elif not self._ok():
+                return False
+            self.why = ""
         if kind == "solo":
             b = self.press_send(SOLO, "vaodon", 0x2F, 0x02)
             r = self.reply(0x2F, 0x02, self.n0, 4.0) if b else None
@@ -893,7 +914,7 @@ class Daily(TE.Events, Setup):
         f = self.t.fighter
         self.say("vào %s" % name)
         n0, t0, fights, miss, calm = len(self.got), time.time(), 0, 0, time.time()
-        near, asked, out, ground = 0, 0, 0, self.ground(scene)
+        near, asked, out, ground, waiting = 0, 0, 0, self.ground(scene), False
         done = lambda: any((o, s) == (0x2F, 0x0C) for o, s, _b in self.got[n0:])
         while not done():
             if not self._ok():
@@ -906,7 +927,7 @@ class Daily(TE.Events, Setup):
                 self.say("⚔ %s trận %d" % (name, fights))
                 if self._until(lambda: not f.battle or done(), LIMIT) is None:
                     return False
-                miss, near, out, calm = 0, 0, 0, time.time()
+                miss, near, out, asked, calm = 0, 0, 0, 0, time.time()
                 continue
             if self.t.c.scene != scene:
                 if self._until(done, 3):
@@ -916,6 +937,13 @@ class Daily(TE.Events, Setup):
                 self.won = False
                 self.skip.append("%s: thua ở trận %d" % (name, fights))
                 return True
+            if time.time() - self.ghost < GHOST:                # game đã rời màn trận nên không ra lệnh được: đợi server đánh nốt
+                if not waiting:
+                    self.say("%s: server mở 2 trận chồng nhau, đợi trận kia tự xong" % name)
+                waiting, calm = True, time.time()
+                self.sleep(0.5)
+                continue
+            waiting = False
             walked = self.t.c.walk_log[-1][0] if self.t.c.walk_log else 0
             talked = max([a for a, o, _s, _b in list(self.taps.out)[-20:] if o == 0x14] or [0])
             # đợi yên 1,5 giây (kết quả tới sau trận cuối 1,1-1,3 giây) (vào map game tự vào trận đầu nên đợi 4 giây) rồi mới bấm
@@ -925,14 +953,14 @@ class Daily(TE.Events, Setup):
             got = self.see("den", "chon")
             if got is None:
                 return False
-            if got["chon"] and not fights and asked < 3:            # Trương Giác hỏi: Quyết Chiến / Hướng Dẫn
+            if got["chon"] and asked < 3:                           # Trương Giác hỏi: Quyết Chiến / Hướng Dẫn (có khi hỏi lại giữa chừng)
                 asked += 1
                 if not self._tap(*FIGHT, wait=0.3) or self._until(lambda: f.battle or done(), 6.0) is None:
                     return False
                 continue
             if f.battle or not got["den"]:
                 if time.time() - max(calm, walked, talked) > 25:
-                    self.why = "%s: không thấy nút Đến" % name
+                    self.why = "%s: không thấy nút Đến %s" % (name, self.rgb.get("den"))
                     return False
                 self.sleep(0.3)
                 continue
@@ -1068,6 +1096,26 @@ class Daily(TE.Events, Setup):
         self.why = "đợi 10 phút mà chưa làm tiếp được"
         return False
 
+    def resume(self, name, scene):
+        """Đang kẹt trong phó bản: thử đi tiếp nhiều lần tới khi xong hoặc game hết giờ tự đưa ra (20 phút), để còn làm
+        mục kế (Khăn Vàng 25/12 22:39: thử 1 lần không được là ngưng cả Daily). False = phải ngưng hẳn."""
+        end, k = time.time() + LIMIT, 0
+        while True:
+            self.inside = True
+            ok = self.walk(name, scene)
+            self.inside, self.began = False, time.time()
+            if ok or self.t.c.scene != scene:
+                self.won = ok and self.won
+                return self.calm()
+            if self.stop or not self.t.c.alive or time.time() > end:
+                return False
+            k += 1
+            self.say("%s, thử đi tiếp lần %d" % (self.why or "chưa đi tiếp được", k))
+            self.why = ""
+            self.sleep(min(5.0 * k, 30.0))
+            if not self.calm():
+                return False
+
     def step(self, name, fn, *args):
         """Làm 1 mục; mục này lỗi thì ghi lý do, về lại màn chính rồi làm mục kế (cuối cùng bot làm lại các mục lỗi).
         -> False = phải ngưng hẳn."""
@@ -1079,12 +1127,11 @@ class Daily(TE.Events, Setup):
         if not self.calm():
             return False
         if self.scene_in and self.t.c.scene == self.scene_in:   # kẹt trong phó bản: đi tiếp chứ đừng bấm menu ở đó
-            self.inside = True
-            ok = self.walk(name, self.scene_in)
-            self.inside, self.began = False, time.time()
-            if not ok:
+            if not self.resume(name, self.scene_in):
                 self.why = self.why or why
                 return False
+            if not self.won and self.now:                       # rốt cuộc thua: đừng mua thêm lượt cho nó nữa
+                self.over.add(self.now)
         self.scene_in, self.pb_open = None, False
         for _i in range(2):
             got = self.see("ketqua", "hoi", "taophong", "choncap", "pb", "doan", "vantieu", "hopboss", "hoptang")
@@ -1169,6 +1216,8 @@ class Daily(TE.Events, Setup):
         self.got, self.done, self.skip, self.failed = [], [], [], []
         self.pb_open = self.full = False
         self.swept, self.walks, self.over, self.inside, self.scene_in = 0, {}, set(), False, None
+        self.ghost = 0.0                                        # lần cuối thấy trận chồng còn đánh, 0 = không có
+        self.won, self.now, self.nosweep = True, None, set()    # phó bản đang đi, các thẻ chắc chắn không quét được
         self.gold, self.bought, self.poor = 0, {}, False
         self.panel, self.msgs, self.ld_lost, self.tw_lost = {}, [], 0, {"vucsau": 0, "tower": 0}
         if self.ratio is None:
@@ -1183,9 +1232,7 @@ class Daily(TE.Events, Setup):
                 self.say("🧠 AUTO đang tắt: bot chỉ đi và vào trận, fen hoặc auto của game đánh")
             ok, here = self.calm(), next((d for d in RUN + (EVENT,) if scene_of(d) == c.scene), None)
             if ok and here:                                         # đang đứng trong phó bản (lần trước Dừng): đi nốt
-                self.inside = True
-                ok = self.walk(P.DUNGEONS[here]["name"], c.scene)
-                self.inside, self.began = False, time.time()
+                ok = self.resume(P.DUNGEONS[here]["name"], c.scene)
             for turn in range(3):                                   # mục nào lỗi thì vòng sau làm lại
                 self.failed = []
                 ok = ok and self.once()
