@@ -15,6 +15,7 @@ Vị trí đo trên màn 2400x1080 ngày 25/12.
 """
 from __future__ import annotations
 
+import math
 import struct
 import threading
 import time
@@ -25,6 +26,7 @@ from . import legend_pb as P
 from . import legend_worldboss as WB
 from . import tap_count as TC
 from . import tap_event as TE
+from . import tap_old as TO
 from .legend_team import Scene, blk, scene_of
 from .tap_setup import H, Setup
 
@@ -848,12 +850,35 @@ class Daily(TE.Events, Setup):
             return True
         return self._tap(x, y, 1.2)
 
+    def step_out(self, ground, k):
+        """Đứng sẵn ở đích mà vùng sự kiện không chạy (PB 16 lúc 16:22 25/12: server gửi hội thoại rồi đóng luôn, bấm Đến
+        không đi đâu cả): chạm đất bước ra chừng 6-8 ô, ưu tiên đi xuyên qua vùng sự kiện, vòng sau bấm Đến là bước vào lại."""
+        pos, cell = self.t.c.pos, 20
+        if not pos or ground is None:
+            return True
+        cx = max(667, min(ground.w * cell - 677, pos[0]))       # tâm camera, xem tap_old.TapClient.camera
+        cy = max(300, min(ground.h * cell - 307, pos[1] - 35))
+        spots = []
+        for i in range(16):
+            for far in (120, 160):
+                dx, dy = math.cos(i * math.pi / 8) * far, math.sin(i * math.pi / 8) * far
+                line = [blk((pos[0] + dx * j / 8, pos[1] + dy * j / 8)) for j in range(1, 9)]
+                x, y = 1200 + (pos[0] + dx - cx) * TO.UNIT, 540 + (pos[1] + dy - cy) * TO.UNIT
+                on = {ground.door_at(b) for b in line} - {None}
+                if TO.free(x, y) and all(ground.free(b) for b in line) and not any(ground.doors[d].get("to") for d in on):
+                    spots.append((not on, far, i, x, y))
+        if not spots:
+            return True
+        _no, _far, _i, x, y = sorted(spots)[k % len(spots)]
+        self.say("đứng yên, bước ra rồi vào lại lần %d" % (k + 1))
+        return self._tap(x, y, 1.5)
+
     def walk(self, name, scene):
         """Đang trong phó bản: hết trận thì bấm Đến, tới khi có kết quả."""
         f = self.t.fighter
         self.say("vào %s" % name)
         n0, t0, fights, miss, calm = len(self.got), time.time(), 0, 0, time.time()
-        near, asked, ground = 0, 0, self.ground(scene)
+        near, asked, out, ground = 0, 0, 0, self.ground(scene)
         done = lambda: any((o, s) == (0x2F, 0x0C) for o, s, _b in self.got[n0:])
         while not done():
             if not self._ok():
@@ -866,7 +891,7 @@ class Daily(TE.Events, Setup):
                 self.say("⚔ %s trận %d" % (name, fights))
                 if self._until(lambda: not f.battle or done(), LIMIT) is None:
                     return False
-                miss, near, calm = 0, 0, time.time()
+                miss, near, out, calm = 0, 0, 0, time.time()
                 continue
             if self.t.c.scene != scene:
                 if self._until(done, 3):
@@ -896,8 +921,8 @@ class Daily(TE.Events, Setup):
                     return False
                 self.sleep(0.3)
                 continue
-            if miss >= 4:
-                self.why = "%s: bấm Đến %d lần mà không vào trận" % (name, miss)
+            if miss >= 4 or out >= 6:
+                self.why = "%s: bấm Đến %d lần mà không vào trận" % (name, max(miss, out))
                 return False
             miss += 1
             t1, n1, p1 = time.time(), len(self.got), self.t.c.pos
@@ -909,7 +934,7 @@ class Daily(TE.Events, Setup):
             if self._until(lambda: f.battle or done() or no() or said(), 6.0) is None:
                 return False
             if said() or f.battle:
-                miss = near = 0
+                miss = near = out = 0
             elif no() and ground is not None:
                 if near >= 2 * len(NUDGE):
                     self.why = "%s: đứng cạnh NPC mà không nói chuyện được" % name
@@ -920,6 +945,10 @@ class Daily(TE.Events, Setup):
                     return False
             elif self.t.c.pos != p1:                            # đang đi, qua cổng: chưa phải hụt
                 miss = 0
+            elif not self.sent(0x14, 0x08, t1, 0):
+                out += 1                                        # chỉ về 0 khi có hội thoại hay trận: bước ra được mà vẫn yên thì đổi chỗ, hết 6 lần thì thôi
+                if not self.step_out(ground, out - 1):
+                    return False
         end = [b for o, s, b in self.got[n0:] if (o, s) == (0x2F, 0x0C)][0]
         won = self.won = not end or end[0] == 0
         (self.done if won else self.skip).append("%s %s" % ("đi xong" if won else "không qua được", name))
