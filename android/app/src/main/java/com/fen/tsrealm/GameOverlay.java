@@ -370,7 +370,8 @@ final class GameOverlay {
             returnPanel();
             SharedPreferences pb = ctx.getSharedPreferences("tab_VPN", Context.MODE_PRIVATE);   // mua lượt theo mục 🏰 Phó bản
             Py.call(x -> { info.setText("📋 " + x.optString("msg")); }, "vpn_tap_daily",
-                    String.valueOf(pb.getBoolean("pb_buy", true)), pb.getString("pb_gold", "0"), pb.getString("pb_max_buys", "0"));
+                    String.valueOf(pb.getBoolean("pb_buy", true)), pb.getString("pb_gold", "0"), pb.getString("pb_max_buys", "0"),
+                    pb.getString("lg_wb_goal", "100000"), String.valueOf(pb.getInt("wb_pet", 0)), pb.getString("wb_rules", "{}"));
         });
         LinearLayout btns4 = Ui.row(c);
         btns4.setPadding(0, p / 2, 0, 0);

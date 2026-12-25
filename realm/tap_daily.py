@@ -23,6 +23,7 @@ import time
 from . import legend_boss as B
 from . import legend_guild as Q
 from . import legend_pb as P
+from . import legend_worldboss as WB
 from .legend_team import Scene, blk, scene_of
 from .tap_setup import H, Setup
 
@@ -53,6 +54,9 @@ SOLO = (1876, 940)
 # 220): Đoàn -> Hoạt Động -> Boss Tổ Đội -> Tạo phòng. Mục "Boss" kế bên là boss chung cả đoàn: không đụng
 EVENTS, SPECIAL, X10, HIT, SPECIAL_X = (2190, 630), (1938, 650), (1740, 316), (1698, 978), (1874, 136)
 GUILD, GUILD_ACT, GUILD_BOSS, GUILD_ROOM, GUILD_X = (2062, 500), (530, 816), (530, 752), (1364, 892), (1954, 146)
+# Boss Thế Giới: S.Kiện -> Vào dòng đầu = bay tới cạnh NPC -> chạm NPC -> Nói -> Thách đấu. Đứng đông thì NPC bị che, phải đặt
+# "Số người chơi hiển thị" = "Ẩn người khác" (fen tự đặt: màn Cài đặt có nút Xóa tài khoản, bot không bấm ở đó)
+WORLD, WORLD_AT, WORLD_NPC, SAY, DARE = (1938, 328), (1930, 1310), (1500, 396), (2196, 822), (974, 846)
 SLOT_X = (620, 1006, 1392)                  # 3 chỗ vận tiêu miễn phí; chỗ 4 phải mua, không đụng
 
 TOL = 14                                    # lệch cho phép mỗi kênh màu; nền bảng gần như không đổi giữa các ảnh
@@ -84,6 +88,9 @@ SEE = {
     "doan": [(1954, 120, 24, 8, (180, 206, 227)), (700, 128, 40, 16, (134, 196, 247))],
     "mucdoan": [(530, 776, 60, 6, (162, 159, 218))],                # mục Boss Tổ Đội đã xổ ra, chưa chọn
     "todoi": [(530, 776, 60, 6, (97, 211, 152)), (1364, 866, 60, 6, (152, 199, 245))],
+    "noi_npc": [(2196, 790, 30, 8, (253, 253, 254)), (1940, 790, 30, 8, (198, 199, 209))],     # hàng nút của NPC: 3 nút
+    "noi_nguoi": [(2196, 790, 30, 8, (253, 253, 254)), (1560, 790, 30, 8, (198, 199, 209))],   # của người chơi: 6 nút
+    "hopboss": [(1100, 690, 60, 20, (247, 252, 248)), (1940, 790, 30, 8, (247, 252, 248)), (1240, 846, 60, 20, (154, 173, 184))],
     "tab_boss": [(1650, 150, 60, 8, (133, 175, 216))],              # (1574, 196) bị chữ chạy ngang che
     "tab_legend": [(1806, 196, 24, 12, (52, 163, 234))],
     "vaodon": [(1784, 940, 16, 24, (61, 155, 238))],
@@ -538,6 +545,100 @@ class Daily(Setup):
             self.done.append("đánh Boss đặc biệt")
         return True
 
+    def world(self):
+        """Boss Thế Giới: đánh tới khi tổng dame hôm nay đạt mốc fen cài (0 = đánh hết lượt) hoặc hết 5 lượt."""
+        c, o = self.t.c, self.opts
+        goal, pet, rules = int(o.get("wb_goal") or 0), int(o.get("wb_pet") or 0), o.get("wb_rules") or {}
+        n, total = Q.runs_today(c, "wb:"), Q.runs_today(c, "wbd:")
+        if n >= 5 or goal and total >= goal:
+            return True
+        lead = ((getattr(c, "roster", None) or {}).get("lineup") or [0])[0]
+        if pet and lead and pet != lead:                        # đổi con dẫn đầu phải gửi lệnh: game 2.7 không cho
+            self.skip.append("Boss thế giới: tướng đã chọn không đứng đầu đội hình, bot đánh với con đang đứng đầu")
+        old, w = getattr(c, "rules", None), WB._Watch(c)
+        c.rules = dict(old or {}, nv=WB._boss_rule(rules.get("nv")))
+        if lead:
+            c.rules[str(lead)] = WB._boss_rule(rules.get(str(lead)))
+        try:
+            most = 5
+            while n < most and not (goal and total >= goal):
+                if not self.meet_boss():
+                    return False
+                w.ev.clear()
+                if self.press_send(DARE, "hopboss", 0x02, 0x02) is None:
+                    return False
+                got = self.fight("Boss thế giới lần %d" % (n + 1))
+                if got is False:
+                    return False
+                if got is None:
+                    msg = w.take("msg", 0.1)
+                    self.skip.append("Boss thế giới: server không cho vào (chắc hết lượt)%s" % (": " + msg[1][:80] if msg else ""))
+                    if (self.see("hopboss") or {}).get("hopboss"):
+                        return self.shut((2030, 702), "hopboss")
+                    return True
+                tries, res = w.take("tries", 0.1), w.take("result", 3.0)
+                n, most = tries[1][:2] if tries else (n + 1, most)
+                res = res[1] if res else {1: w.dmg}
+                total = res.get(3) or total + res.get(1, 0)
+                Q._remember(c, n, "wb:")
+                Q._remember(c, total, "wbd:")
+                self.done.append("đánh Boss thế giới")
+                self.say("💥 Boss thế giới lần %d/%d: %s dame, tổng hôm nay %s%s" % (
+                    n, most, "{:,}".format(res.get(1, 0)), "{:,}".format(total), " / mốc {:,}".format(goal) if goal else ""))
+            return True
+        finally:
+            c.rules = old
+            w.detach()
+
+    def meet_boss(self):
+        """Bay tới cạnh NPC Boss Thế Giới, chạm NPC rồi bấm Nói -> hộp có nút Thách đấu."""
+        if not self.menu() or not self.tap_see(EVENTS, "hoatdong"):
+            return False
+        t0, n0 = time.time(), len(self.got)
+        if self.press_send(WORLD, "hoatdong", 0x4D, 0x03) is None:
+            return False
+        if self.reply(0x07, 0x00, n0, 15.0) is None:
+            self.why = "Boss thế giới: bấm Vào mà server không đưa tới NPC"
+            return False
+        self.inside = True                                      # chạm hụt NPC là nhân vật bước đi: không tính là đi lạc
+        try:
+            return self.talk_boss(t0)
+        finally:
+            self.inside, self.began = False, time.time()
+
+    def talk_boss(self, t0):
+        self.sleep(1.5)
+        end = time.time() + 40                                  # lần đầu tới map này game vẽ tới 30 giây
+        while time.time() < end:
+            got = self.see("menu", "hopboss", "noi_npc", "noi_nguoi")
+            if got is None or not self._ok():
+                return False
+            if got["hopboss"]:
+                return True
+            if got["noi_nguoi"]:
+                self.why = "người chơi khác đứng che NPC. Fen vào C.Đặt của game, đặt Số người chơi hiển thị = Ẩn người khác"
+                return False
+            if got["noi_npc"]:
+                if not self._tap(*SAY, wait=0.3):
+                    return False
+                self.wait_see("hopboss", 3.0)
+                self.why = ""
+            elif got["menu"]:                                   # menu đang mở che NPC: thu lại
+                if not self._tap(*MENU, wait=0.5):
+                    return False
+            else:
+                x, y = WORLD_NPC
+                if self.t.c.walk_log and self.t.c.walk_log[-1][0] > t0 and self.t.c.pos:       # đã bước khỏi chỗ bay tới
+                    x += (WORLD_AT[0] - self.t.c.pos[0]) * UNIT
+                    y += (WORLD_AT[1] - self.t.c.pos[1]) * UNIT
+                if not (400 < x < 1950 and 150 < y < 780):
+                    self.why = "đi lạc khỏi NPC"
+                    return False
+                if not self._tap(x, y, 1.0):
+                    return False
+        self.why = self.why or "không chạm trúng NPC"
+        return False
+
     def guild(self):
         """Boss quân đoàn (Boss Tổ Đội) tạo phòng 1 mình tới hết 3 lượt."""
         n = Q.runs_today(self.t.c)
@@ -836,7 +937,7 @@ class Daily(Setup):
                 ok = self.shut((2002, 66), "pb")
                 self.pb_open = False
             ok = ok and self.step("vận tiêu", self.escort) and self.step("Boss đặc biệt", self.special)
-            ok = ok and self.step("Boss quân đoàn", self.guild)
+            ok = ok and self.step("Boss quân đoàn", self.guild) and self.step("Boss thế giới", self.world)
             for k, did, free in self.runs:                                # lâu nhất (tới 20 phút / cái) nên để cuối
                 ok = ok and self.step(P.DUNGEONS[did]["name"], self.play, k, did, free)
             if ok and self.pb_open:

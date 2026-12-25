@@ -724,12 +724,20 @@ def vpn_overlay():
     return json.dumps(out, ensure_ascii=False)
 
 
-def vpn_tap_daily(buy="false", max_gold="", max_buys=""):
+def vpn_tap_daily(buy="false", max_gold="", max_buys="", wb_goal="", wb_pet="", wb_rules=""):
     """Nút 📋 Daily ở cửa sổ nổi, game 2.7 (tap_daily). Mua lượt theo mục 🏰 Phó bản của app, 0 / trống = không giới hạn."""
     from . import tap_daily
+
+    def num(x):
+        return int(x) if str(x).strip().isdigit() else 0
+
+    try:
+        rules = json.loads(wb_rules or "{}")
+    except ValueError:
+        rules = {}
     ok, msg = tap_daily.toggle(_TAP, {
-        "buy": str(buy).lower() == "true", "max_gold": int(max_gold) if str(max_gold).strip().isdigit() else 0,
-        "max_buys": int(max_buys) if str(max_buys).strip().isdigit() else 0})
+        "buy": str(buy).lower() == "true", "max_gold": num(max_gold), "max_buys": num(max_buys),
+        "wb_goal": num(wb_goal), "wb_pet": num(wb_pet), "wb_rules": rules})
     return json.dumps({"ok": ok, "msg": msg}, ensure_ascii=False)
 
 
