@@ -112,6 +112,7 @@ final class TapCalib {
     private void through(boolean on) {
         lp.flags = on ? lp.flags | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                 : lp.flags & ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        lp.alpha = on ? 0.7f : 1f;              // Android 12+: phủ đậm hơn 0.8 thì cú chạm xuyên bị chặn
         try { wm.updateViewLayout(root, lp); } catch (Exception ignored) {}
     }
 
@@ -139,14 +140,14 @@ final class TapCalib {
     private boolean build(JSONObject x) {
         JSONArray us = x.optJSONArray("units");
         if (us == null || us.length() < 2) return false;
-        steps.add(new Step("attack", "Chạm nút ĐÁNH THƯỜNG", false, false, 0));
+        steps.add(new Step("attack", "Chạm nút ĐÁNH", false, false, 0));
         for (String[] k : new String[][]{{"hk", "SKILL"}, {"it", "ĐỒ / THUỐC"}}) {
-            int n = x.optInt(k[0]);
+            int n = Math.min(x.optInt(k[0]), 5);                    // đủ 2 điểm để suy ra cả hàng, phím cuối có thể khuất
             if (n < 2) continue;
             steps.add(new Step(k[0] + "1", "Chạm phím tắt " + k[1] + " ĐẦU TIÊN", true, false, 0));
-            steps.add(new Step(k[0] + n, "Chạm phím tắt " + k[1] + " thứ " + n + " (cùng hàng)", true, false, 0));
+            steps.add(new Step(k[0] + n, "Chạm phím tắt " + k[1] + " THỨ " + n + ", đếm từ trái", true, false, 0));
         }
-        steps.add(new Step("skill", "Chạm nút KỸ NĂNG (mở bảng skill)", false, true, 0));
+        steps.add(new Step("skill", "Chạm nút ĐẶC KỸ (mở bảng skill)", false, true, 0));
         String[] el = {"Địa", "Thủy", "Hỏa", "Phong", "Tâm", null, "Quang", "Ám"};
         for (int i = 0; i < 8; i++)
             if (el[i] != null) steps.add(new Step("el" + (i + 1), "Chạm tab hệ " + el[i], true, false, 1));

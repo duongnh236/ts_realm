@@ -80,12 +80,17 @@ def calib_save(points, w, h):
                           ensure_ascii=False)
     lay = {k: v for k, v in pts.items() if k[0] != "u"}
     lay.update(cells)
-    for name in ("hk", "it"):                          # phím đầu + phím cuối của hàng -> các phím giữa
+    for name in ("hk", "it"):                          # 2 phím đã chỉ -> cả hàng (cách đều)
         a, ks = lay.get(name + "1"), [int(k[2:]) for k in lay if k.startswith(name)]
         n = max(ks) if ks else 0
-        for i in range(2, n if a else 0):
+        n2 = max(n, V._TAP.taps.per[name] if V._TAP is not None else 0)
+        for i in range(2, n2 + 1 if a and n > 1 else 0):
+            if i == n:
+                continue
             z = lay["%s%d" % (name, n)]
-            lay["%s%d" % (name, i)] = [a[j] + (z[j] - a[j]) * (i - 1) / (n - 1.0) for j in (0, 1)]
+            xy = [a[j] + (z[j] - a[j]) * (i - 1) / (n - 1.0) for j in (0, 1)]
+            if all(0.01 < v < 0.99 for v in xy):           # phím khuất ngoài màn hình thì thôi
+                lay["%s%d" % (name, i)] = xy
     miss = [k for k in NEED if k not in lay]
     if miss:
         return json.dumps({"ok": False, "error": "còn thiếu: " + ", ".join(miss)}, ensure_ascii=False)

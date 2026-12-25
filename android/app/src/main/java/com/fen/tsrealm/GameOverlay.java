@@ -231,6 +231,39 @@ final class GameOverlay {
         }
     }
 
+    /** Bot sắp chạm (x, y): bảng nổi đang che chỗ đó thì cho chạm xuyên qua 1,5 giây. true = vừa phải đổi, đợi chút hãy chạm.
+     *  Android 12+: cửa sổ phủ đậm hơn 0.8 chặn cú chạm xuyên nên phải làm mờ. */
+    static boolean clearFor(float x, float y) {
+        GameOverlay o = inst;
+        if (o == null) return false;
+        boolean hit = over(o.root, x, y), hitBig = big != null && over(big, x, y);
+        if (!hit && !hitBig) return false;
+        UI.post(() -> {
+            if (inst != o) return;
+            if (hitBig) returnPanel();
+            if (hit) o.solid(false);
+            UI.removeCallbacks(o.back);
+            UI.postDelayed(o.back, 1500);
+        });
+        return true;
+    }
+
+    private final Runnable back = () -> solid(true);
+
+    private void solid(boolean on) {
+        lp.flags = on ? lp.flags & ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                : lp.flags | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        lp.alpha = on ? 1f : 0.35f;
+        try { wm.updateViewLayout(root, lp); } catch (Exception ignored) {}
+    }
+
+    private static boolean over(View v, float x, float y) {
+        if (v.getVisibility() != View.VISIBLE) return false;
+        int[] a = new int[2];
+        v.getLocationOnScreen(a);
+        return x >= a[0] && y >= a[1] && x < a[0] + v.getWidth() && y < a[1] + v.getHeight();
+    }
+
     static boolean shown() {
         return inst != null;
     }
@@ -304,24 +337,31 @@ final class GameOverlay {
         worldBtn = small(c, "🌍 Boss TG");
         worldBtn.setOnClickListener(v -> boss("world"));
         btns.addView(autoBtn);
-        btns.addView(bossBtn);
-        btns.addView(legendBtn);
-        btns.addView(towerBtn);
-        btns.addView(worldBtn);
+        LinearLayout btns2 = Ui.row(c), btns3 = Ui.row(c);      // 1 hàng thì tràn mép phải, mất nút (máy thật 25/12)
+        btns2.setPadding(0, p / 2, 0, 0);
+        btns3.setPadding(0, p / 2, 0, 0);
+        btns2.addView(bossBtn);
+        btns2.addView(legendBtn);
+        btns2.addView(towerBtn);
+        btns3.addView(worldBtn);
         giftBtn = small(c, "🎁");                     // nhận + tặng hết quà bạn bè, lấy đồ trong thư (legend_gifts)
         giftBtn.setOnClickListener(v -> Py.call(x -> {
             info.setText(x.optBoolean("ok") ? "🎁 Đang nhận + tặng quà bạn bè…" : "🎁 " + x.optString("error"));
         }, "gift_now", "VPN"));
-        btns.addView(giftBtn);
-        TextView cal = small(c, "📍");                // chạm mẫu vị trí nút trong trận cho AUTO bằng Trợ năng
+        btns3.addView(giftBtn);
+        TextView cal = small(c, "📍 Chỉ nút");                // chạm mẫu vị trí nút trong trận cho AUTO bằng Trợ năng
         cal.setOnClickListener(v -> {
-            if (!TapService.ready()) { info.setText("Bật Trợ năng cho TS Realm trước (app bot › 📡 › 👆)"); return; }
+            if (!TapService.ready()) { 
+                note("⚠ Chưa bật Trợ năng: đang mở Cài đặt, bật TS Realm (đang bật sẵn thì tắt rồi bật lại), quay lại game bấm 📍");
+                TapService.openSettings(ctx);
+                return;
+            }
             if (autoOn) toggleAuto();
             root.setVisibility(View.GONE);
-            TapCalib.start(ctx, m -> { root.setVisibility(View.VISIBLE); info.setText(m); });
+            TapCalib.start(ctx, m -> { root.setVisibility(View.VISIBLE); note(m); });
         });
         btns.addView(cal);
-        body.addView(btns);
+        for (LinearLayout r : new LinearLayout[]{btns, btns2, btns3}) body.addView(r, new LinearLayout.LayoutParams(-2, -2));
         log = Ui.text(c, "", 10, Ui.DIM);
         log.setPadding(0, p / 2, 0, 0);
         body.addView(log, new LinearLayout.LayoutParams(Ui.dp(c, 240), -2));
@@ -497,6 +537,17 @@ final class GameOverlay {
         }, "boss_start", "VPN", "", "", o.toString());
     }
 
+    private String note = "";
+    private long noteUntil;
+
+    /** Thông báo giữ 15 giây (poll mỗi giây vẽ lại ô này). */
+    private void note(String m) {
+        note = m;
+        noteUntil = System.currentTimeMillis() + 15000;
+        info.setText(m);
+        android.widget.Toast.makeText(ctx, m, android.widget.Toast.LENGTH_LONG).show();
+    }
+
     private void poll() {
         if (polling || inst != this) return;
         polling = true;
@@ -514,7 +565,7 @@ final class GameOverlay {
         else {
             title.setText("🤖 " + x.optString("char", "Game thật"));
             if (x.optBoolean("read_only")) sb.append(x.optBoolean("tap_ready") ? "👆 Đánh trận bằng Trợ năng\n"
-                    : !x.optBoolean("tap_layout") ? "🔒 Vào trận bấm 📍 chỉ nút để bot đánh được\n"
+                    : !x.optBoolean("tap_layout") ? "🔒 Vào trận bấm 📍 Chỉ nút để bot đánh được\n"
                     : "🔒 Bật Trợ năng để bot đánh được\n");
             JSONObject b = x.optJSONObject("battle");
             if (b == null) sb.append("Ngoài trận");
@@ -548,7 +599,7 @@ final class GameOverlay {
             int ml = bs.optInt("max_losses");
             if (ml > 0) sb.append("/").append(ml);
         }
-        info.setText(sb.toString());
+        info.setText(System.currentTimeMillis() < noteUntil ? note + "\n" + sb : sb.toString());
         JSONArray ls = x.optJSONArray("lines");
         StringBuilder lb = new StringBuilder();
         if (ls != null) for (int i = ls.length() - 1; i >= 0; i--) {

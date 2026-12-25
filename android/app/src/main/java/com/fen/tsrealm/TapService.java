@@ -95,6 +95,14 @@ public class TapService extends AccessibilityService {
         android.graphics.Point m = screen(s);
         Path p = new Path();
         p.moveTo(m.x * fx, m.y * fy);
+        if (GameOverlay.clearFor(m.x * fx, m.y * fy)) {
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> press(s, p), 150);
+            return true;
+        }
+        return press(s, p);
+    }
+
+    private static boolean press(TapService s, Path p) {
         return s.dispatchGesture(new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(p, 0, 80)).build(), null, null);
     }
