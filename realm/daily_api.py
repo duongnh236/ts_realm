@@ -245,6 +245,8 @@ def _do_step(r, key, user, pw, o):
 
 def daily_start(tab, user, pw, opts_json="{}"):
     tab = str(tab)
+    if sess.locked(tab):
+        return _j({"ok": False, "error": sess.LOCKED})
     r = _run(tab)
     if r.running or r.claiming:
         return _j({"ok": False, "error": "Daily đang chạy rồi"})
@@ -492,6 +494,8 @@ def _dispatch(r):
 
 def daily_claim(tab):
     tab = str(tab)
+    if sess.locked(tab):
+        return _j({"ok": False, "error": sess.LOCKED})
     r = _run(tab)
     r.tab = tab
     if r.claiming:

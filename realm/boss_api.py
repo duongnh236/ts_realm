@@ -389,6 +389,8 @@ def _run_mode(r, c, mode, o, max_losses, smart, should_stop):
 
 def boss_start(tab, user, pw, opts_json="{}"):
     tab = str(tab)
+    if sess.locked(tab):
+        return _j({"ok": False, "error": sess.LOCKED})
     if busy(tab):
         return _j({"ok": False, "error": "đang chạy rồi"})
     other = _busy_other(tab)

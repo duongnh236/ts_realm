@@ -23,6 +23,14 @@ def alive(tab):
     return c if c is not None and c.alive else None
 
 
+LOCKED = "🔒 game bản 2.7 không cho bot gửi lệnh nên mục này chưa chạy được ở chế độ VPN (mới có 🧠 AUTO đánh trận, ⚙ Tự cài phím)"
+
+
+def locked(tab):
+    """Tab là game thật (VPN) bản khoá gói tin: việc nào cần gửi lệnh thì báo ngay, không chạy rồi ghi "xong" oan."""
+    return bool(getattr(alive(tab), "signed", False))
+
+
 def connect(tab, user, pw, log=print):
     """Đăng nhập mới (đóng kết nối cũ của tab nếu có)."""
     close(tab)

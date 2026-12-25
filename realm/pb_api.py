@@ -61,6 +61,8 @@ def pb_list():
 
 def pb_start(tab, user, pw, opts_json="{}"):
     tab = str(tab)
+    if sess.locked(tab):
+        return _j({"ok": False, "error": sess.LOCKED})
     cur = _RUNS.get(tab)
     if cur and cur.running:
         return _j({"ok": False, "error": "đang chạy rồi"})

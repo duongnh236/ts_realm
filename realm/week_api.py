@@ -226,6 +226,8 @@ def _work(r, user, pw, o):
 
 def week_start(tab, user="", pw="", opts_json="{}"):
     tab = str(tab)
+    if sess.locked(tab):
+        return _j({"ok": False, "error": sess.LOCKED})
     old = _RUNS.get(tab)
     if old is not None and old.running:
         return _j({"ok": False, "error": "PB tuần đang chạy rồi"})
