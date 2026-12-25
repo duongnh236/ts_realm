@@ -368,7 +368,9 @@ final class GameOverlay {
         dayBtn.setVisibility(View.GONE);
         dayBtn.setOnClickListener(v -> {
             returnPanel();
-            Py.call(x -> { info.setText("📋 " + x.optString("msg")); }, "vpn_tap_daily");
+            SharedPreferences pb = ctx.getSharedPreferences("tab_VPN", Context.MODE_PRIVATE);   // mua lượt theo mục 🏰 Phó bản
+            Py.call(x -> { info.setText("📋 " + x.optString("msg")); }, "vpn_tap_daily",
+                    String.valueOf(pb.getBoolean("pb_buy", true)), pb.getString("pb_gold", "0"), pb.getString("pb_max_buys", "0"));
         });
         LinearLayout btns4 = Ui.row(c);
         btns4.setPadding(0, p / 2, 0, 0);

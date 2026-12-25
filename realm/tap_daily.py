@@ -1,11 +1,11 @@
-"""📋 Daily bằng Trợ năng (game 2.7 khoá gói tin): quét phó bản đội / đơn còn lượt, nhận + phái lại Vận tiêu, rồi đi thật
-các phó bản đội không quét được.
+"""📋 Daily bằng Trợ năng (game 2.7 khoá gói tin): quét phó bản đội / đơn còn lượt, mua thêm lượt bằng vàng rồi quét tới khi
+hết, nhận + phái lại Vận tiêu, rồi đi thật các phó bản đội không quét được.
 
 Đi phó bản (đo 1 lượt PB 16 thật ngày 25/12): tạo phòng 1 mình -> Bắt đầu -> vào map game tự vào trận đầu; sau mỗi trận bấm
 nút "Đến" ở dòng nhiệm vụ 1 lần, game tự đi, tự qua cổng, tự qua hội thoại, 3-6 giây sau vào trận. AUTO 🧠 (tap_fight) đánh.
 Hết phó bản: S:2f-0c, bảng "Thành công" tự đóng, tự về thành. Hạn 20 phút.
 
-Mỗi cú bấm có hậu quả (Quét, Có, Nhận, Xuất phát) đều nhìn màn hình
+Mỗi cú bấm có hậu quả (Quét, Có, Mua thêm, Nhận, Xuất phát) đều nhìn màn hình
 trước (``SEE``: màu vài vùng nhỏ, TapService.colors) và không bấm mù lần 2, vì chỗ đó lúc khác là nút tốn vàng: "Có" nằm gần
 trùng "Mua thêm", "Nhận" lúc chuyến chưa xong là "Tăng Tốc". Không chắc thì dừng. Kết quả đọc từ gói tin qua VPN:
   C:2f-05 [mã u16] -> S:2f-05 (quét) · C:56-05 [chỗ] -> S:56-05 01 (nhận) · C:56-02 [ô tướng] -> S:56-02 01 (phái).
@@ -29,6 +29,8 @@ GO, CLOSE = (2350, 290), (1440, 764)        # nút Đến ở dòng nhiệm vụ
 FEET, UNIT = (1245, 645), 2.9               # chân nhân vật trên màn (camera đi theo), px cho 1 đơn vị toạ độ map; trục cùng chiều
 # các chỗ thử đứng khi NPC chê xa: phần đường tới NPC, rồi lệch quanh chân NPC (chạm trúng người NPC thì không đi)
 NUDGE = [(0.35, 0, 0), (0.65, 0, 0), (1, -30, 12), (1, 30, 12), (1, 0, 30), (1, -25, -20), (1, 25, -20)]
+YES, NO = (1924, 944), (724, 944)            # hộp hỏi quét và hộp mua lượt: cùng chỗ, phân biệt bằng "hoiquet" / "hoimua"
+TOP_PRICE = 300                             # giá mua 1 lượt cao nhất từng thấy (phó bản đội lần 3); cao hơn thì không mua
 LIMIT = 21 * 60                             # hạn của phó bản là 20 phút
 MENU, PB_BTN, ESC_BTN = (2330, 1010), (1552, 1000), (1682, 872)
 CARD = [(x, y) for y in (264, 444, 624) for x in (900, 1660)]
@@ -42,7 +44,10 @@ TOL = 14                                    # lệch cho phép mỗi kênh màu;
 SEE = {
     "menu": [(1712, 1016, 24, 24, (254, 252, 226)), (1808, 338, 24, 24, (232, 224, 187))],
     "pb": [(448, 42, 60, 24, (156, 204, 246))],                     # khung "Bảng nhiệm vụ", không có hộp thoại
-    "hoi": [(740, 1015, 60, 24, (75, 77, 86)), (1100, 930, 60, 24, (247, 252, 248))],     # hộp xác nhận quét
+    "hoi": [(740, 1015, 60, 24, (75, 77, 86)), (1100, 930, 60, 24, (247, 252, 248))],     # hộp xác nhận (quét hoặc mua)
+    "hoiquet": [(1200, 664, 60, 14, (193, 197, 194)), (1100, 660, 60, 16, (196, 200, 197))],
+    "hoimua": [(1200, 664, 60, 14, (247, 252, 248)), (1100, 660, 60, 16, (247, 252, 248))],     # phải kèm "hoi"
+    "muathem": [(1784, 940, 16, 24, (163, 168, 210)), (1850, 944, 14, 30, (87, 157, 229)), (1276, 940, 24, 24, (232, 227, 252))],
     "tab_team": [(644, 196, 24, 12, (63, 174, 241))],
     "tab_solo": [(876, 196, 24, 12, (64, 175, 242))],
     "quet_team": [(1276, 940, 24, 24, (115, 162, 224))],            # xám 147,151,156 = khoá VIP
@@ -76,8 +81,9 @@ def _colors(boxes):
 
 
 class Daily(Setup):
-    def __init__(self, tap, look=None, **kw):
+    def __init__(self, tap, look=None, opts=None, **kw):
         super().__init__(tap, **kw)
+        self.opts = opts or {}
         self.look = look or _colors
         self.high = int(H)
 
@@ -175,7 +181,7 @@ class Daily(Setup):
             self.sleep(0.1)
 
     def _listen(self, pkt):
-        if pkt[6] in (0x2F, 0x56, 0x1F, 0x14, 0x07):
+        if pkt[6] in (0x2F, 0x56, 0x1F, 0x14, 0x07, 0x54):
             self.got.append((pkt[6], pkt[7], bytes(pkt[9:])))
 
     # ---- mở bảng
@@ -204,11 +210,13 @@ class Daily(Setup):
             return True
         todo = []
         for k, ids in enumerate(cards):
-            left = [i for i in ids if used.get(i) is False]
-            if left and left[0] in RUN:
-                self.runs.append((k, left[0]))
-            elif left:
-                todo.append((k, ids))
+            mine = [i for i in ids if i in used]                # đúng khung cấp nhân vật
+            left = [i for i in mine if not used[i]]
+            if mine and mine[0] in RUN:
+                if left:
+                    self.runs.append((k, left[0]))
+            elif left or mine and self.buying(k, kind):
+                todo.append((k, ids, bool(left)))
         if not todo:
             return True
         if not self.pb_open:
@@ -218,41 +226,124 @@ class Daily(Setup):
         got = self.see("tab_" + kind)                       # bảng nhớ tab lần trước: đúng tab rồi thì khỏi bấm
         if got is None or not (got["tab_" + kind] or self.tap_see(tab, "tab_" + kind)):
             return False
-        for k, ids in todo:
+        for k, ids, free in todo:
             name = P.DUNGEONS[ids[0]]["name"]
             if not self.tap_see(CARD[k], "the%d" % k):
                 return False
-            if not self.wait_see("quet_" + kind, 1.5):
-                if not self._ok():
+            if free or (self.see("quet_" + kind) or {}).get("quet_" + kind):
+                ok = self.sweep_one(kind, btn, name)
+                if ok is False:
                     return False
-                self.why = ""
-                self.skip.append("%s không quét được" % name)
-                continue
-            if not self.tap_see(btn, "hoi"):
+                if ok is None:
+                    continue
+            while self.buying(k, kind):
+                got = self.buy(k, kind, ids, name)
+                if got is False:
+                    return False
+                if got is None:
+                    break
+                if self.sweep_one(kind, btn, name) is not True:     # mua rồi mà không quét được: ngưng, đừng mua nữa
+                    self.why = self.why or "%s: mua lượt rồi mà không quét được" % name
+                    return False
+        return True
+
+    def sweep_one(self, kind, btn, name):
+        """Quét 1 lượt của thẻ đang chọn. -> True, None = bỏ qua phó bản này, False = ngưng."""
+        if not self.wait_see("quet_" + kind, 3.0):
+            if not self._ok():
                 return False
-            t0, n0 = time.time(), len(self.got)
-            if not self._tap(1924, 944, 0.1):                       # Có
+            self.why = ""
+            self.skip.append("%s không quét được" % name)
+            return None
+        if not self.tap_see(btn, "hoi") or not self.wait_see("hoiquet", 1.0):
+            return False
+        t0, n0 = time.time(), len(self.got)
+        if not self._tap(*YES, wait=0.1):
+            return False
+        b = self.sent(0x2F, 0x05, t0, 3.0)
+        # game chưa gửi lệnh mà hộp hỏi còn nguyên = hụt chạm: bấm lại đúng 1 lần
+        if b is None and (self.see("hoiquet") or {}).get("hoiquet"):
+            if not self._tap(*YES, wait=0.1):
                 return False
             b = self.sent(0x2F, 0x05, t0, 3.0)
-            # game chưa gửi lệnh mà hộp hỏi còn nguyên = hụt chạm: bấm lại đúng 1 lần
-            if b is None and (self.see("hoi") or {}).get("hoi"):
-                if not self._tap(1924, 944, 0.1):
-                    return False
-                b = self.sent(0x2F, 0x05, t0, 3.0)
-            r = self.reply(0x2F, 0x05, n0, 4.0) if b else None
-            if not r:
-                self.why = "%s: game không gửi lệnh quét" % name
+        r = self.reply(0x2F, 0x05, n0, 4.0) if b else None
+        if not r:
+            self.why = "%s: game không gửi lệnh quét" % name
+            return False
+        did = struct.unpack_from("<H", b)[0] if len(b) >= 2 else 0
+        if r[0] == 0:
+            self.swept += 1
+            self.say("✓ quét %s" % P.DUNGEONS.get(did, {}).get("name", name))
+        else:
+            self.skip.append("%s: %s" % (name, P.RESULT.get(r[0], "lỗi %d" % r[0])))
+        if not self.wait_see("hoi", want=False):
+            return False
+        self.sleep(0.2)
+        return True if r[0] == 0 else None
+
+    # ---- mua thêm lượt bằng vàng (theo mục 🏰 Phó bản của app: có mua không, tối đa mấy lượt, mấy vàng)
+    def buying(self, k, kind):
+        o = self.opts
+        n = self.bought.get((kind, k), 0)
+        return bool(o.get("buy")) and not self.poor and n < (o.get("max_buys") or 99)
+
+    def buy(self, k, kind, ids, name):
+        """Mua 1 lượt cho thẻ đang chọn. Giá đọc từ gói S:54-01 (không đọc hình). Chỉ bấm Có khi server vừa báo giá đúng
+        phó bản này, trả bằng vàng, trong ngân sách, và hình đúng là hộp mua. -> True, None = thôi mua phó bản này, False."""
+        if not self.wait_see("muathem", 3.0):
+            if not self._ok():
                 return False
-            did = struct.unpack_from("<H", b)[0] if len(b) >= 2 else 0
-            if r[0] == 0:
-                self.swept += 1
-                self.say("✓ quét %s" % P.DUNGEONS.get(did, {}).get("name", name))
-            else:
-                self.skip.append("%s: %s" % (name, P.RESULT.get(r[0], "lỗi %d" % r[0])))
-            if not self.wait_see("hoi", want=False):
+            self.why = ""
+            return None
+        for _i in range(2):                                     # hụt chạm thì bấm lại 1 lần: nút này mới chỉ hỏi giá
+            t0, n0 = time.time(), len(self.got)
+            if not self._tap(*ROOM, wait=0.1):
                 return False
-            self.sleep(0.2)
-        return True
+            ask = self.sent(0x54, 0x01, t0, 3.0)
+            if ask is not None or not (self.see("muathem") or {}).get("muathem"):
+                break
+        q = self.reply(0x54, 0x01, n0, 4.0) if ask else None
+        want = [struct.pack("<HH", P.SELL_RESET, i) for i in ids]
+        if not q or len(q) < 4 or bytes(ask[:4]) not in want or struct.unpack_from("<H", q)[0] != P.SELL_RESET:
+            self.why = "%s: không đọc được giá mua lượt" % name
+            return False
+        if q[2] == 0:                                           # server từ chối: 11 = đã mua tối đa, 5 = thiếu vàng
+            self.poor = q[3] == 5
+            if q[3] != 11:
+                self.skip.append("%s: không mua được lượt (%s)" % (name, "thiếu vàng" if self.poor else "mã %d" % q[3]))
+            self.sleep(0.5)
+            return None
+        price = struct.unpack_from("<i", q, 3)[0] if len(q) >= 7 else -1
+        cap, gold = self.opts.get("max_gold") or 0, getattr(self.t.c, "gold", None)
+        no = "" if q[2] == 1 else "server đòi trả kiểu %d, không phải vàng" % q[2]
+        if not no and not 0 < price <= TOP_PRICE:
+            no = "giá %d vàng lạ (cao nhất từng thấy là %d)" % (price, TOP_PRICE)
+        if not no and cap and self.gold + price > cap:
+            no, self.poor = "hết mức vàng cho mua lượt (%d)" % cap, True
+        if not no and isinstance(gold, int) and price > gold:
+            no, self.poor = "thiếu vàng", True
+        if not self.wait_see("hoi", 4.0) or not self.wait_see("hoimua", 1.0):
+            return False
+        if no:
+            self.skip.append("%s: không mua, %s" % (name, no))
+            return None if self._tap(*NO, wait=0.3) and self.wait_see("hoi", want=False) else False
+        t0, n0 = time.time(), len(self.got)
+        if not self._tap(*YES, wait=0.1):
+            return False
+        b = self.sent(0x54, 0x02, t0, 3.0)
+        got = self.see("hoi", "hoimua") if b is None else None
+        if got and got["hoi"] and got["hoimua"]:                # chưa gửi lệnh mua và hộp còn nguyên = hụt chạm
+            if not self._tap(*YES, wait=0.1):
+                return False
+            b = self.sent(0x54, 0x02, t0, 3.0)
+        r = self.reply(0x54, 0x02, n0, 5.0) if b else None
+        if not r or len(r) < 3 or r[2] != 1:
+            self.why = "%s: mua lượt không thành công" % name
+            return False
+        self.gold += price
+        self.bought[(kind, k)] = self.bought.get((kind, k), 0) + 1
+        self.say("🪙 mua 1 lượt %s, %d vàng" % (name, price))
+        return self.wait_see("hoi", want=False)
 
     # ---- đi phó bản đội
     def _until(self, cond, secs):
@@ -472,6 +563,7 @@ class Daily(Setup):
         self.got, self.done, self.skip = [], [], []
         self.pb_open = self.full = False
         self.swept, self.runs, self.inside = 0, [], False
+        self.gold, self.bought, self.poor = 0, {}, False
         if self.ratio is None:
             self.ratio, self.high = float(TF._java("ratio")), int(TF._java("high"))
         c = self.t.c
@@ -496,7 +588,8 @@ class Daily(Setup):
         finally:
             c.listeners.remove(self._listen)
         if self.swept:
-            self.done.insert(0, "quét %d phó bản" % self.swept)
+            self.done.insert(0, "quét %d lượt phó bản%s" % (self.swept, ", mua %d lượt hết %d vàng" % (
+                sum(self.bought.values()), self.gold) if self.gold else ""))
         for m in self.skip:
             self.say("· " + m)
         self.say(("✅ " if ok else "⏹ ngưng: %s. " % (self.why or "không rõ")) + ("đã " + ", ".join(self.done) if self.done else "không có gì để làm"))
@@ -517,7 +610,7 @@ def running():
     return _RUN is not None and _RUN.running
 
 
-def toggle(tap):
+def toggle(tap, opts=None):
     """Bấm 📋 Daily: chạy; đang chạy thì dừng. -> (ok, câu báo)."""
     global _RUN
     from . import tap_fight as TF
@@ -535,7 +628,7 @@ def toggle(tap):
         return False, "đang trong trận, đánh xong hãy bấm"
     if TS.running():
         return False, "đang cài phím, đợi xong đã"
-    _RUN = Daily(tap)
+    _RUN = Daily(tap, opts=opts)
     _RUN.running = True
     threading.Thread(target=_RUN.run, daemon=True, name="tap-daily").start()
     return True, "bắt đầu"

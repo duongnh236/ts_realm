@@ -1113,6 +1113,12 @@ class AccountPanel extends LinearLayout {
         bo.addView(pairFields(c, "Vàng tối đa để mua lượt", pbGold, "Số lượt mua tối đa / PB", pbMaxBuys));
         card.addView(bo);
         bindToggle(pbBuy, bo);
+        pbBuy.setOnCheckedChangeListener((b, on) -> {           // lưu ngay: 📋 Daily ở cửa sổ nổi đọc 3 mục này
+            bo.setVisibility(on ? VISIBLE : GONE);
+            prefs.edit().putBoolean("pb_buy", on).apply();
+        });
+        saveOnType(pbGold, "pb_gold");
+        saveOnType(pbMaxBuys, "pb_max_buys");
         LinearLayout r = Ui.row(c);
         r.setPadding(0, Ui.dp(c, 8), 0, 0);
         pbGo = Ui.button(c, "🏰  Bắt đầu", Ui.OK);
@@ -6198,6 +6204,16 @@ class AccountPanel extends LinearLayout {
         TextView t = Ui.text(c, s, 13, Ui.DIM);
         t.setPadding(0, Ui.dp(c, 2), 0, Ui.dp(c, 4));
         return t;
+    }
+
+    private void saveOnType(EditText e, String key) {
+        e.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                prefs.edit().putString(key, s.toString().trim()).apply();
+            }
+        });
     }
 
     private static void bindToggle(CheckBox cb, View opts) {
