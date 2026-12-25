@@ -52,7 +52,7 @@ SOLO = (1876, 940)
 # Boss Đặc Biệt: S.Kiện -> Vào ở dòng thứ 4 cột "Vào cả ngày" (thứ tự cố định) -> màn chọn cấp -> Đánh. Boss quân đoàn (mã
 # 220): Đoàn -> Hoạt Động -> Boss Tổ Đội -> Tạo phòng. Mục "Boss" kế bên là boss chung cả đoàn: không đụng
 EVENTS, SPECIAL, X10, HIT, SPECIAL_X = (2190, 630), (1938, 650), (1740, 316), (1698, 978), (1874, 136)
-GUILD, GUILD_ACT, GUILD_BOSS, GUILD_ROOM, GUILD_X = (2062, 500), (530, 816), (530, 752), (1364, 892), (2002, 66)
+GUILD, GUILD_ACT, GUILD_BOSS, GUILD_ROOM, GUILD_X = (2062, 500), (530, 816), (530, 752), (1364, 892), (1954, 146)
 SLOT_X = (620, 1006, 1392)                  # 3 chỗ vận tiêu miễn phí; chỗ 4 phải mua, không đụng
 
 TOL = 14                                    # lệch cho phép mỗi kênh màu; nền bảng gần như không đổi giữa các ảnh
@@ -80,6 +80,7 @@ SEE = {
     "hoatdong": [(448, 42, 60, 24, (157, 204, 246)), (440, 850, 40, 10, (200, 217, 245))],
     "choncap": [(1700, 134, 60, 6, (114, 167, 229)), (1300, 978, 60, 20, (236, 241, 248)), (1698, 950, 100, 6, (165, 210, 247))],
     "x10": [(1762, 316, 60, 10, (160, 186, 228))],
+    "doan": [(1954, 120, 24, 8, (180, 206, 227)), (700, 128, 40, 16, (134, 196, 247))],
     "mucdoan": [(530, 776, 60, 6, (162, 159, 218))],                # mục Boss Tổ Đội đã xổ ra, chưa chọn
     "todoi": [(530, 776, 60, 6, (97, 211, 152)), (1364, 866, 60, 6, (152, 199, 245))],
     "tab_boss": [(1650, 150, 60, 8, (133, 175, 216))],              # (1574, 196) bị chữ chạy ngang che
@@ -539,8 +540,7 @@ class Daily(Setup):
         """Boss quân đoàn (Boss Tổ Đội) tạo phòng 1 mình tới hết 3 lượt."""
         n = Q.runs_today(self.t.c)
         while n < Q.MAX_RUNS:
-            if not self.menu() or not self._tap(*GUILD, wait=1.0) or not (
-                    self.wait_see("menu", 2.0, want=False) or self._tap(*GUILD, wait=1.0) and self.wait_see("menu", 3.0, want=False)):
+            if not self.menu() or not self.tap_see(GUILD, "doan", 0.6):
                 return False
             got = self.see("todoi", "mucdoan")
             if got is None:
@@ -555,10 +555,7 @@ class Daily(Setup):
                     return False
                 Q._remember(self.t.c, Q.MAX_RUNS)
                 self.skip.append("Boss quân đoàn hết lượt hôm nay")
-                got = self.see("taophong")
-                if got and got["taophong"]:
-                    self._tap(*GUILD_X, wait=0.6)
-                return self._tap(*GUILD_X, wait=0.6)
+                return self.shut(GUILD_X, "doan")
             n = Q.runs_today(self.t.c)
             if not self.fight("Boss quân đoàn lượt %d" % (n + 1)):
                 self.why = self.why or "Boss quân đoàn: bấm Bắt đầu mà không vào trận"
@@ -770,7 +767,7 @@ class Daily(Setup):
         if got and got["hoi"]:
             self._tap(*NO, wait=0.5)
         self.pb_open = False
-        for xy, panel in ((SPECIAL_X, "choncap"), ((2002, 66), "pb"), ((1955, 146), "vantieu")):
+        for xy, panel in ((SPECIAL_X, "choncap"), ((2002, 66), "pb"), (GUILD_X, "doan"), ((1955, 146), "vantieu")):
             got = self.see(panel)
             if got and got[panel] and not self.shut(xy, panel):
                 break
