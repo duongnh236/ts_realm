@@ -313,6 +313,14 @@ final class GameOverlay {
             info.setText(x.optBoolean("ok") ? "🎁 Đang nhận + tặng quà bạn bè…" : "🎁 " + x.optString("error"));
         }, "gift_now", "VPN"));
         btns.addView(giftBtn);
+        TextView cal = small(c, "📍");                // chạm mẫu vị trí nút trong trận cho AUTO bằng Trợ năng
+        cal.setOnClickListener(v -> {
+            if (!TapService.ready()) { info.setText("Bật Trợ năng cho TS Realm trước (app bot › 📡 › 👆)"); return; }
+            if (autoOn) toggleAuto();
+            root.setVisibility(View.GONE);
+            TapCalib.start(ctx, m -> { root.setVisibility(View.VISIBLE); info.setText(m); });
+        });
+        btns.addView(cal);
         body.addView(btns);
         log = Ui.text(c, "", 10, Ui.DIM);
         log.setPadding(0, p / 2, 0, 0);
@@ -505,7 +513,9 @@ final class GameOverlay {
         else if (!conn) sb.append("Chưa thấy game nối server (bật VPN trước khi đăng nhập game)");
         else {
             title.setText("🤖 " + x.optString("char", "Game thật"));
-            if (x.optBoolean("read_only")) sb.append("🔒 Game bản mới: chỉ xem, bot không ra lệnh được\n");
+            if (x.optBoolean("read_only")) sb.append(x.optBoolean("tap_ready") ? "👆 Đánh trận bằng Trợ năng\n"
+                    : !x.optBoolean("tap_layout") ? "🔒 Vào trận bấm 📍 chỉ nút để bot đánh được\n"
+                    : "🔒 Bật Trợ năng để bot đánh được\n");
             JSONObject b = x.optJSONObject("battle");
             if (b == null) sb.append("Ngoài trận");
             else {

@@ -206,6 +206,15 @@ def tap_ready():
         return False
 
 
+def _tap_at(fx, fy):
+    """Chạm đúng điểm (nút nhỏ trong trận), không lệch ngẫu nhiên như ``_tap``."""
+    try:
+        from java import jclass
+        return bool(jclass("com.fen.tsrealm.TapService").tapAt(float(fx), float(fy)))
+    except Exception:
+        return False
+
+
 def _tap(fx, fy):
     try:
         from java import jclass

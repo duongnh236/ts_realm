@@ -218,6 +218,12 @@ def _mask_login(dec: bytearray):
         i = dec.find(b"\xc0\x91", i + 2)
 
 
+def unit_name(u):
+    from .legend_smartai import npc_info
+    d = npc_info(u.npc) if not u.name and u.npc else None
+    return u.name or (d[4] if d else str(u.npc or "?"))
+
+
 class Tap:
     def __init__(self, folder, host, port):
         self.folder, self.host, self.port = folder, host, int(port)
@@ -651,6 +657,9 @@ def vpn_overlay():
     if t is not None:
         st = t.status()
         out["read_only"] = st["read_only"]
+        from . import tap_fight
+        out["tap_ready"] = tap_fight.ready()
+        out["tap_layout"] = tap_fight.layout() is not None
         out["connected"], out["char"] = st["connected"], st["char"]
         out["auto"] = st["auto"]
         b = st.get("battle")
