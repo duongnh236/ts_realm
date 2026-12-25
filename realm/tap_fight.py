@@ -85,6 +85,7 @@ class TapTurn:
         self.wrong = {}                 # mã võ tướng (0 = nhân vật) -> số lần ra sai skill liên tiếp
         self.gap = FAST
         self.told = False
+        self.no_pick = set()            # đơn vị đã báo skill chọn không có trên phím
         self.out = []                   # (giờ, op, sub, thân) các gói game vừa gửi
         self.edits = []                 # các lần game đổi phím tắt: (loại, trang, phím, mã) (tap_setup đợi ở đây)
         self.npc_keys = {}              # mã võ tướng -> 10 mã skill phím riêng (S:40-03, game 2.7)
@@ -183,6 +184,18 @@ class TapTurn:
             self.told = True
             self._say("👆 chưa có skill nào ở trang 1 phím tắt: nhân vật chỉ đánh thường. Bấm ⚙ Tự cài phím")
         return out
+
+    def rule(self, u, rule):
+        """Rule "Skill chọn" mà không skill nào đã chọn nằm trên phím (vd chỉ chọn đặc kỹ): đánh kiểu Tự động bằng các
+        skill bấm được, thay vì đánh thường cả trận."""
+        ks = (rule or {}).get("skills") or []
+        if (rule or {}).get("mode") != "pick" or not ks or any(self._key(u, k) for k in ks):
+            return rule
+        if u.npc not in self.no_pick:
+            self.no_pick.add(u.npc)
+            self._say("👆 %s: %s không có trên phím tắt, tạm đánh kiểu Tự động" % (
+                self.t.fighter._who(u), ", ".join(skill_name(k) for k in ks)))
+        return dict(rule, mode="smart")
 
     def has_item(self, iid):
         self.lay = self.lay or screen_layout()

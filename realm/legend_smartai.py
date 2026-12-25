@@ -1905,6 +1905,8 @@ class Fighter:
                     self.ai.extra = {k for k, t in self.extras_of(me).items() if t == "VK"}
                     self.ai.learned = self.learned
                     rule = self.rule_of(me)
+                    if getattr(self.c, "signed", False) and self.c.taps is not None:
+                        rule = self.c.taps.rule(me, rule)
                     sid, tgt, why = self.ai.decide(me, self.skills_of(me), units, rule=rule)
                     if tgt is None:
                         sid, tgt, why = ATTACK, foes[0], "dự phòng"
