@@ -56,7 +56,7 @@ EVENTS, SPECIAL, X10, HIT, SPECIAL_X = (2190, 630), (1938, 650), (1740, 316), (1
 GUILD, GUILD_ACT, GUILD_BOSS, GUILD_ROOM, GUILD_X = (2062, 500), (530, 816), (530, 752), (1364, 892), (1954, 146)
 # Boss Thế Giới: S.Kiện -> Vào dòng đầu = bay tới cạnh NPC -> chạm NPC -> Nói -> Thách đấu. Đứng đông thì NPC bị che, phải đặt
 # "Số người chơi hiển thị" = "Ẩn người khác" (fen tự đặt: màn Cài đặt có nút Xóa tài khoản, bot không bấm ở đó)
-WORLD, WORLD_AT, WORLD_NPC, SAY, DARE = (1938, 328), (1930, 1310), (1500, 396), (2196, 822), (974, 846)
+WORLD, WORLD_NPC, SAY, DARE = (1938, 328), (1500, 396), (2196, 822), (974, 846)
 SLOT_X = (620, 1006, 1392)                  # 3 chỗ vận tiêu miễn phí; chỗ 4 phải mua, không đụng
 
 TOL = 14                                    # lệch cho phép mỗi kênh màu; nền bảng gần như không đổi giữa các ảnh
@@ -560,9 +560,9 @@ class Daily(Setup):
         if lead:
             c.rules[str(lead)] = WB._boss_rule(rules.get(str(lead)))
         try:
-            most = 5
+            most, near = 5, False
             while n < most and not (goal and total >= goal):
-                if not self.meet_boss():
+                if not self.meet_boss(near):
                     return False
                 w.ev.clear()
                 if self.press_send(DARE, "hopboss", 0x02, 0x02) is None:
@@ -576,6 +576,7 @@ class Daily(Setup):
                     if (self.see("hopboss") or {}).get("hopboss"):
                         return self.shut((2030, 702), "hopboss")
                     return True
+                near = True
                 tries, res = w.take("tries", 0.1), w.take("result", 3.0)
                 n, most = tries[1][:2] if tries else (n + 1, most)
                 res = res[1] if res else {1: w.dmg}
@@ -590,8 +591,17 @@ class Daily(Setup):
             c.rules = old
             w.detach()
 
-    def meet_boss(self):
-        """Bay tới cạnh NPC Boss Thế Giới, chạm NPC rồi bấm Nói -> hộp có nút Thách đấu."""
+    def meet_boss(self, near):
+        """Bay tới cạnh NPC Boss Thế Giới, chạm NPC rồi bấm Nói -> hộp có nút Thách đấu. ``near``: vừa đánh xong 1 trận,
+        còn đứng đúng chỗ đó (đo 25/12) thì khỏi bay."""
+        for k in range(3):
+            got = self.talk_boss(time.time()) if near and not k else self.fly_boss()
+            if got is not None:
+                return got
+        self.why = "không chạm trúng NPC"
+        return False
+
+    def fly_boss(self):
         if not self.menu() or not self.tap_see(EVENTS, "hoatdong"):
             return False
         t0, n0 = time.time(), len(self.got)
@@ -600,14 +610,18 @@ class Daily(Setup):
         if self.reply(0x07, 0x00, n0, 15.0) is None:
             self.why = "Boss thế giới: bấm Vào mà server không đưa tới NPC"
             return False
-        self.inside = True                                      # chạm hụt NPC là nhân vật bước đi: không tính là đi lạc
+        self.sleep(1.5)
+        return self.talk_boss(t0)
+
+    def talk_boss(self, t0):
+        """-> True = hộp Thách đấu đang mở, None = đã bước lệch khỏi NPC, False = ngưng."""
+        self.inside = True                                      # chạm hụt NPC là nhân vật bước đi: không tính là lỗi
         try:
-            return self.talk_boss(t0)
+            return self._talk_boss(t0)
         finally:
             self.inside, self.began = False, time.time()
 
-    def talk_boss(self, t0):
-        self.sleep(1.5)
+    def _talk_boss(self, t0):
         end = time.time() + 40                                  # lần đầu tới map này game vẽ tới 30 giây
         while time.time() < end:
             got = self.see("menu", "hopboss", "noi_npc", "noi_nguoi")
@@ -627,14 +641,9 @@ class Daily(Setup):
                 if not self._tap(*MENU, wait=0.5):
                     return False
             else:
-                x, y = WORLD_NPC
-                if self.t.c.walk_log and self.t.c.walk_log[-1][0] > t0 and self.t.c.pos:       # đã bước khỏi chỗ bay tới
-                    x += (WORLD_AT[0] - self.t.c.pos[0]) * UNIT
-                    y += (WORLD_AT[1] - self.t.c.pos[1]) * UNIT
-                if not (400 < x < 1950 and 150 < y < 780):
-                    self.why = "đi lạc khỏi NPC"
-                    return False
-                if not self._tap(x, y, 1.0):
+                if self.t.c.walk_log and self.t.c.walk_log[-1][0] > t0:     # chạm hụt nên bước khỏi chỗ bay tới: bay lại
+                    return None
+                if not self._tap(*WORLD_NPC, wait=1.0):
                     return False
         self.why = self.why or "không chạm trúng NPC"
         return False
