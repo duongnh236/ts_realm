@@ -502,6 +502,12 @@ class Tap:
         if m[:1] not in "⬆⬇🤖":                 # lời của bot giữ riêng: trong thành, dòng gói tin đẩy hết chỉ sau 7 giây
             self.said.append(line)
             del self.said[:-MAX_LINES]
+            if m[:1] in "🧠👆":                    # lệnh đánh và lần chạm hụt: có trong file 📤 Xuất log
+                try:
+                    from . import legend_log
+                    legend_log.write("Đánh", m)
+                except Exception:
+                    pass
 
     # ---- trạng thái cho app
     def _battle(self):
@@ -768,7 +774,7 @@ def vpn_auto(on="false", delay=""):
         AUTO["on"] = str(on).lower() in ("1", "true", "yes", "on")
         _apply_block()
         if AUTO["on"] and not was and _TAP is not None:
-            _TAP.taps.wrong = {}
+            _TAP.taps.wrong, _TAP.taps.refused, _TAP.taps.fights = {}, {}, {}
             from .tap_fight import PACE, START
             _TAP.taps.gap, _TAP.taps.failed = PACE[START], {}
             _TAP.resume()

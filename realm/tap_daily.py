@@ -398,6 +398,21 @@ class Daily(TE.Events, Setup):
         n = self.bought.get((kind, k), 0)
         return bool(o.get("buy")) and not self.poor and n < (o.get("max_buys") or 99)
 
+    def buy_box(self, secs):
+        """Hộp hỏi đang mở đúng là hộp mua? Chữ dài ngắn theo tên phó bản nên hộp của Khăn Vàng có chữ ngay chỗ hộp quét
+        (nhật ký 25/12 16:22, 16:53). Gọi sau khi game vừa hỏi giá đúng phó bản này (C:54-01) nên không thể là hộp quét."""
+        end = time.time() + secs
+        while True:
+            got = self.see("hoimua", "hoiquet")
+            if got is None:
+                return False
+            if got["hoimua"] or got["hoiquet"]:
+                return True
+            if time.time() > end:
+                self.why = "màn hình không như dự tính (hoimua %s)" % self.rgb["hoimua"]
+                return False
+            self.sleep(0.2)
+
     def buy(self, k, kind, ids, name):
         """Mua 1 lượt cho thẻ đang chọn. Giá đọc từ gói S:54-01 (không đọc hình). Chỉ bấm Có khi server vừa báo giá đúng
         phó bản này, trả bằng vàng, trong ngân sách, và hình đúng là hộp mua. -> True, None = thôi mua phó bản này, False."""
@@ -434,7 +449,7 @@ class Daily(TE.Events, Setup):
             no, self.poor = "hết mức vàng cho mua lượt (%d)" % cap, True
         if not no and isinstance(gold, int) and price > gold:
             no, self.poor = "thiếu vàng", True
-        if not self.wait_see("hoi", 4.0) or not self.wait_see("hoimua", 1.0):
+        if not self.wait_see("hoi", 4.0) or not self.buy_box(1.0):
             return False
         if no:
             self.skip.append("%s: không mua, %s" % (name, no))
@@ -443,8 +458,7 @@ class Daily(TE.Events, Setup):
         if not self._tap(*YES, wait=0.1):
             return False
         b = self.sent(0x54, 0x02, t0, 3.0)
-        got = self.see("hoi", "hoimua") if b is None else None
-        if got and got["hoi"] and got["hoimua"]:                # chưa gửi lệnh mua và hộp còn nguyên = hụt chạm
+        if b is None and (self.see("hoi") or {}).get("hoi") and self.buy_box(0):    # chưa gửi lệnh mua và hộp còn nguyên = hụt chạm
             if not self._tap(*YES, wait=0.1):
                 return False
             b = self.sent(0x54, 0x02, t0, 3.0)

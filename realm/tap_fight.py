@@ -24,7 +24,8 @@ DELAY = 0.35                    # đợi đầu lượt (thay 1,2 giây của AU
 FIRST = 6                       # lượt đầu trận game còn diễn ra quân, 5-9 giây mới nhận chạm: bấm lại từng này lần
 SMOOTH, MAX_SLOW = 8, 2         # trơn tru từng này lệnh thì thử nhanh hơn 1 mức; mức nào hụt từng này lần thì không thử lại
 MAX_WRONG = 3                   # 1 đơn vị ra sai skill liền từng này lần thì bỏ skill đang định dùng tới hết trận
-REST = 3                        # game từ chối skill lần đầu: nghỉ skill đó từng này lượt (có thể đang hồi), lần 2 thì tới hết trận
+REST = 3                        # game từ chối skill lần đầu: nghỉ skill đó từng này lượt (có thể đang hồi); lần 2 thì tới hết trận;
+                                # trận khác lại bị nữa thì bỏ tới khi bật lại AUTO (Bạch Hổ của Trụ Vương 25/12: 14 lần không lần nào được)
 SWAPS = 3                       # 1 lượt đổi skill tối đa từng này lần cho 1 đơn vị, sau đó đánh thường
 NPC_KEYS = 10                   # số phím 1 hàng (game 2.7: võ tướng cũng 10 phím, ảnh 25/12)
 
@@ -115,8 +116,9 @@ class TapTurn:
         self.out = []                   # (giờ, op, sub, thân) các gói game vừa gửi
         self.edits = []                 # các lần game đổi phím tắt: (loại, trang, phím, mã) (tap_setup đợi ở đây)
         self.npc_keys = {}              # mã võ tướng -> 10 mã skill phím riêng (S:40-03, game 2.7)
-        self.refused = {}               # (mã võ tướng, skill) -> (số lần bị từ chối, lượt được thử lại); xoá khi sang trận mới
+        self.refused = {}               # (mã võ tướng, skill) -> (số lần bị từ chối trận này, lượt được thử lại); xoá khi sang trận mới
         self.fight = None               # trận mà ``refused`` thuộc về
+        self.fights = {}                # (mã võ tướng, skill) -> số trận liền bị từ chối; dùng được 1 lần thì xoá
         self.fixed = {}                 # mã võ tướng -> hàng phím đã xếp lại theo skill game thật sự gửi
 
     def on_npc_keys(self, b):
@@ -217,13 +219,16 @@ class TapTurn:
         f = self.t.fighter
         if self.fight != f.battles:
             self.fight, self.refused = f.battles, {}
-        return f.turns < self.refused.get((0 if u.main else u.npc, sid), (0, 0))[1]
+        k = (0 if u.main else u.npc, sid)
+        return self.fights.get(k, 0) >= 2 or f.turns < self.refused.get(k, (0, 0))[1]
 
     def _refuse(self, u, sid, whole=False):
         """Bỏ ``sid`` của ``u``: lần đầu nghỉ ``REST`` lượt, lần 2 hoặc ``whole`` thì tới hết trận."""
         self._resting(u, sid)
         k = (0 if u.main else u.npc, sid)
         n = self.refused.get(k, (0, 0))[0] + 1
+        if n == 1:
+            self.fights[k] = self.fights.get(k, 0) + 1
         self.refused[k] = (n, 10 ** 6 if whole or n > 1 else self.t.fighter.turns + REST + 1)
 
     def _other(self, u, foe):
@@ -472,6 +477,7 @@ class TapTurn:
         got = self.t.cmds.get(pos, (None, None))[1]
         if isinstance(sid, tuple) or got == sid:
             self.wrong[who] = 0
+            self.fights.pop((who, sid), None)
             if i <= opening:
                 self._faster()
         elif got is not None and key != "attack":
