@@ -19,6 +19,7 @@ import struct
 import threading
 import time
 
+from . import legend_boss as B
 from . import legend_pb as P
 from .legend_team import Scene, blk, scene_of
 from .tap_setup import H, Setup
@@ -40,6 +41,11 @@ CARD = [(x, y) for y in (264, 444, 624) for x in (900, 1660)]
 # loại -> (tab, nút Quét nhanh, thứ tự thẻ: các mã phó bản của thẻ)
 PB = {"team": ((720, 172), (1368, 940), [(1,), (14,), (15,), (16,), (17,)]),
       "solo": ((952, 172), (1620, 940), [(2, 3, 4, 5), (6, 7, 8, 9), (10, 11, 12, 13)])}
+# Boss, Ải truyền thuyết: cùng bảng Phó bản, "Vào đơn" là vào trận luôn. Lượt đọc ở S:02-0a lúc mở bảng (nút không đổi khi
+# hết lượt). Thẻ -> mã: chỉ chắc thẻ 1; mã thật đọc ở C:2f-02 lúc vào rồi nhớ lại
+BOSS = {"boss": ((1650, 172), 6, "Boss"), "legend": ((1882, 172), 5, "Ải")}
+CARD_ID = {("boss", 0): 211, ("legend", 0): 231}
+SOLO = (1876, 940)
 SLOT_X = (620, 1006, 1392)                  # 3 chỗ vận tiêu miễn phí; chỗ 4 phải mua, không đụng
 
 TOL = 14                                    # lệch cho phép mỗi kênh màu; nền bảng gần như không đổi giữa các ảnh
@@ -61,10 +67,13 @@ SEE = {
     "taophong": [(1112, 664, 20, 24, (62, 155, 238)), (1200, 600, 60, 16, (247, 252, 248))],
     "phong": [(1530, 892, 16, 24, (63, 155, 238)), (1300, 780, 60, 20, (243, 248, 244))],
     "den": [(2350, 306, 60, 8, (60, 128, 189))],                    # trong trận 81,39,20
-    "ketqua": [(760, 810, 60, 20, (245, 251, 246)), (1352, 764, 10, 20, (59, 116, 181))],
+    "ketqua": [(1440, 736, 60, 6, (156, 202, 245)), (800, 700, 60, 20, (247, 252, 248))],
+    "tab_boss": [(1650, 150, 60, 8, (133, 175, 216))],              # (1574, 196) bị chữ chạy ngang che
+    "tab_legend": [(1806, 196, 24, 12, (52, 163, 234))],
+    "vaodon": [(1784, 940, 16, 24, (61, 155, 238))],
     "xuatphat": [(1412, 808, 60, 24, (70, 164, 231))],
 }
-for _k in range(5):                         # thẻ thứ k đang chọn (nền vàng)
+for _k in range(6):                         # thẻ thứ k đang chọn (nền vàng)
     SEE["the%d" % _k] = [((952, 1660)[_k % 2] + 208, 300 + 180 * (_k // 2), 60, 24, (255, 244, 214))]
 
 
@@ -184,6 +193,8 @@ class Daily(Setup):
             self.sleep(0.1)
 
     def _listen(self, pkt):
+        if (pkt[6], pkt[7]) == (0x02, 0x0A):
+            self.panel.update(B.parse_panel(pkt) or {})
         if pkt[6] in (0x2F, 0x56, 0x1F, 0x14, 0x07, 0x54):
             self.got.append((pkt[6], pkt[7], bytes(pkt[9:])))
 
@@ -222,12 +233,7 @@ class Daily(Setup):
                 todo.append((k, ids, bool(left)))
         if not todo:
             return True
-        if not self.pb_open:
-            if not self.open(PB_BTN, "pb", 0x2F, 0x01):
-                return False
-            self.pb_open = True
-        got = self.see("tab_" + kind)                       # bảng nhớ tab lần trước: đúng tab rồi thì khỏi bấm
-        if got is None or not (got["tab_" + kind] or self.tap_see(tab, "tab_" + kind)):
+        if not self.panel_open(tab, "tab_" + kind):
             return False
         for k, ids, free in todo:
             name = P.DUNGEONS[ids[0]]["name"]
@@ -347,6 +353,86 @@ class Daily(Setup):
         self.bought[(kind, k)] = self.bought.get((kind, k), 0) + 1
         self.say("🪙 mua 1 lượt %s, %d vàng" % (name, price))
         return self.wait_see("hoi", want=False)
+
+    # ---- Boss, Ải truyền thuyết
+    def panel_open(self, tab, name):
+        """Mở bảng Phó bản (nếu chưa mở) ở tab ``name``."""
+        if not self.pb_open:
+            if not self.open(PB_BTN, "pb", 0x2F, 0x01):
+                return False
+            self.pb_open = True
+        got = self.see(name)                                # bảng nhớ tab lần trước: đúng tab rồi thì khỏi bấm
+        return got is not None and (got[name] or self.tap_see(tab, name))
+
+    def bosses(self, kind):
+        """Mỗi Boss / Ải còn lượt thì vào đánh 1 lần. Thua thì sang con kế (thua không mất lượt, mai hoặc bấm lại thì đánh)."""
+        tab, cards, title = BOSS[kind]
+        ids = B.MODES[kind]["ids"]
+        for k in range(cards):
+            if not self.panel_open(tab, "tab_" + kind):
+                return False
+            if not self._until(lambda: any(i in self.panel for i in ids), 4.0):
+                self.why = self.why or "không đọc được số lượt %s" % title
+                return False
+            left = [i for i in ids if i in self.panel and self.panel[i][0] < self.panel[i][1]]
+            if not left:
+                return True
+            if CARD_ID.get((kind, k), left[0]) not in left:
+                continue
+            if not self.tap_see(CARD[k], "the%d" % k) or not self.wait_see("vaodon"):
+                return False
+            for _k in range(3):                                 # game chưa gửi lệnh vào mà nút còn đó: bấm lại (không tốn gì)
+                t0, n0 = time.time(), len(self.got)
+                if not self._tap(*SOLO, wait=0.1):
+                    return False
+                b = self.sent(0x2F, 0x02, t0, 3.0)
+                if b or not (self.see("vaodon") or {}).get("vaodon"):
+                    break
+            r = self.reply(0x2F, 0x02, n0, 4.0) if b else None
+            if not r:
+                self.why = "%s ô %d: bấm Vào mà game không gửi lệnh" % (title, k + 1)
+                return False
+            did = struct.unpack_from("<H", b)[0]
+            CARD_ID[(kind, k)] = did
+            if r[0] != 0:
+                self.skip.append("%s: %s" % (B.stage_name(kind, did), P.RESULT.get(r[0], "lỗi %d" % r[0])))
+                continue
+            if not self.duel(B.stage_name(kind, did), n0):
+                return False
+            if self.won:
+                self.panel[did] = (1, 1)
+        return True
+
+    def duel(self, name, n0):
+        """Đã vào phó bản chỉ có 1 trận: đợi đánh xong, đóng bảng kết quả, đợi về thành. ``self.won`` = thắng."""
+        f, self.won, self.pb_open = self.t.fighter, False, False
+        end = lambda: [b for o, s, b in self.got[n0:] if (o, s) == (0x2F, 0x0C)]
+        self.inside = True
+        try:
+            if not self._until(lambda: f.battle or end(), 20):
+                self.why = self.why or "%s: vào rồi mà không thấy trận" % name
+                return False
+            self.say("⚔ đánh %s" % name)
+            if not self._until(end, 900):
+                self.why = self.why or "%s: quá giờ" % name
+                return False
+            r = end()[0]
+            self.won = not r or r[0] == 0
+            (self.done if self.won else self.skip).append("%s %s" % ("thắng" if self.won else "thua", name))
+            self.say("%s %s" % ("✓ thắng" if self.won else "✗ thua", name))
+            there = self.t.c.scene
+            if self.wait_see("ketqua", 6.0):                    # không tự đóng; để yên thì 60 giây sau server mới đưa về
+                self._tap(*CLOSE, wait=0.3)
+            self.why = ""
+            if not self._until(lambda: self.t.c.scene != there, 75):
+                self.why = self.why or "%s: đánh xong mà chưa về thành" % name
+                return False
+            self.sleep(2.0)
+            if (self.see("ketqua") or {}).get("ketqua"):
+                self._tap(*CLOSE, wait=0.5)
+            return self._ok()
+        finally:
+            self.inside, self.began = False, time.time()
 
     # ---- đi phó bản đội
     def _until(self, cond, secs):
@@ -601,6 +687,7 @@ class Daily(Setup):
         self.pb_open = self.full = False
         self.swept, self.runs, self.inside = 0, [], False
         self.gold, self.bought, self.poor = 0, {}, False
+        self.panel = {}
         if self.ratio is None:
             self.ratio, self.high = float(TF._java("ratio")), int(TF._java("high"))
         c = self.t.c
@@ -614,12 +701,13 @@ class Daily(Setup):
                 ok = self.walk(P.DUNGEONS[here]["name"], c.scene)
                 self.inside, self.began = False, time.time()
             ok = ok and self.step("phó bản đội", self.sweep, "team") and self.step("phó bản đơn", self.sweep, "solo")
+            if ok and not V.AUTO["on"]:
+                self.say("🧠 AUTO đang tắt: bot chỉ đi và vào trận, fen hoặc auto của game đánh")
+            ok = ok and self.step("Ải", self.bosses, "legend") and self.step("Boss", self.bosses, "boss")
             if ok and self.pb_open:
                 ok = self.shut((2002, 66), "pb")
                 self.pb_open = False
             ok = ok and self.step("vận tiêu", self.escort)
-            if self.runs and ok and not V.AUTO["on"]:
-                self.say("🧠 AUTO đang tắt: bot chỉ đi, trận thì fen hoặc auto của game đánh")
             for k, did in self.runs:                                # lâu nhất (tới 20 phút / cái) nên để cuối
                 ok = ok and self.step(P.DUNGEONS[did]["name"], self.dungeon, k, did)
             if ok and (self.see("menu") or {}).get("menu"):
