@@ -7,7 +7,8 @@ lệnh (Hotkey.UpdateRoleSkill): nhân vật = phím người chơi tự gán, v
 (trang của bảng dùng chung cho mọi đơn vị, dễ lạc). Skill không có trên phím thì bộ chọn lệnh không được chọn (``reach``).
 
 Xong 1 đơn vị phải thấy game gửi lệnh của đúng ô đó (đọc qua VPN) mới chạm tiếp. Ra sai skill thì xếp lại hàng phím đoán của
-con đó; sai 3 lần liền thì riêng con đó đánh thường tới khi bật lại AUTO, cả đội vẫn đánh tiếp. Vị trí nút tính sẵn (``layout``), đo từ màn hình thật 2400x1080 ngày 25/12.
+con đó; sai 3 lần liền thì bỏ riêng skill đó tới hết trận. Game từ chối skill (bấm phím mà không hiện khung chọn đích,
+Trụ Vương 25/12 16:53) thì chọn ngay skill khác cho con đó (``_other``) và tạm bỏ skill bị từ chối. Vị trí nút tính sẵn (``layout``), đo từ màn hình thật 2400x1080 ngày 25/12.
 """
 from __future__ import annotations
 
@@ -22,7 +23,9 @@ FAST, GAP = 0.45, PACE[-1]      # FAST: nhịp cho bảng Võ Tướng
 DELAY = 0.35                    # đợi đầu lượt (thay 1,2 giây của AUTO chèn gói): game hiện xong hàng nút
 FIRST = 6                       # lượt đầu trận game còn diễn ra quân, 5-9 giây mới nhận chạm: bấm lại từng này lần
 SMOOTH, MAX_SLOW = 8, 2         # trơn tru từng này lệnh thì thử nhanh hơn 1 mức; mức nào hụt từng này lần thì không thử lại
-MAX_WRONG = 3                   # 1 đơn vị ra sai skill liền từng này lần thì chỉ đánh thường
+MAX_WRONG = 3                   # 1 đơn vị ra sai skill liền từng này lần thì bỏ skill đang định dùng tới hết trận
+REST = 3                        # game từ chối skill lần đầu: nghỉ skill đó từng này lượt (có thể đang hồi), lần 2 thì tới hết trận
+SWAPS = 3                       # 1 lượt đổi skill tối đa từng này lần cho 1 đơn vị, sau đó đánh thường
 NPC_KEYS = 10                   # số phím 1 hàng (game 2.7: võ tướng cũng 10 phím, ảnh 25/12)
 
 # Gọi thêm võ tướng giữa trận (Boss quân đoàn), đo 25/12: nút Võ Tướng -> bảng -> nút "Nghỉ" ở hàng của ô túi, không hỏi lại.
@@ -31,6 +34,8 @@ PET_BTN, PET_X, PET_Y, PET_STEP, PET_CLOSE = (2330, 750), 1060, 365, 145, (1954,
 PET_SEE = [(700, 90, 40, 16, (154, 196, 237)), (1954, 96, 20, 8, (108, 159, 196)), (1620, 960, 60, 20, (213, 216, 228))]
 PET_REST = (154, 210, 220)      # màu nút Nghỉ (viền trên)
 PET_TOL = 14
+FRAME = []                      # vùng màu của khung chọn đích (nút Hủy tâm 1294, 573), CHƯA đo: trống = không nhìn, bấm lại
+                                # 1 lần không được thì đổi skill
 
 
 def _chip(col, row):
@@ -110,18 +115,26 @@ class TapTurn:
         self.out = []                   # (giờ, op, sub, thân) các gói game vừa gửi
         self.edits = []                 # các lần game đổi phím tắt: (loại, trang, phím, mã) (tap_setup đợi ở đây)
         self.npc_keys = {}              # mã võ tướng -> 10 mã skill phím riêng (S:40-03, game 2.7)
+        self.refused = {}               # (mã võ tướng, skill) -> (số lần bị từ chối, lượt được thử lại); xoá khi sang trận mới
+        self.fight = None               # trận mà ``refused`` thuộc về
         self.fixed = {}                 # mã võ tướng -> hàng phím đã xếp lại theo skill game thật sự gửi
 
     def on_npc_keys(self, b):
-        """S:40-03 phím skill riêng của võ tướng: [mã võ tướng u16][số trang][số phím] + mã skill u16 (pcap 25/12)."""
-        o = 0
-        while o + 4 <= len(b):
-            npc, pages, n = struct.unpack_from("<HBB", b, o)
-            o += 4
-            if not pages * n or o + 2 * pages * n > len(b):
+        """S:40-03 phím skill riêng của võ tướng: [1 byte] rồi từng con [mã võ tướng u16][số trang][số phím] + mã skill u16
+        (pcap 25/12: 01 cf b1 01 0a … = Nhị Lang Thần). Trước 1.4.80 không bỏ byte đầu nên đọc trượt hết."""
+        for start in (1, 0):
+            o, got = start, {}
+            while o + 4 <= len(b):
+                npc, pages, n = struct.unpack_from("<HBB", b, o)
+                o += 4
+                if not pages * n or o + 2 * pages * n > len(b) or not npc_info(npc):
+                    got = {}
+                    break
+                got[npc] = list(struct.unpack_from("<%dH" % n, b, o))
+                o += 2 * pages * n
+            if got and o == len(b):
+                self.npc_keys.update(got)
                 return
-            self.npc_keys[npc] = list(struct.unpack_from("<%dH" % n, b, o))
-            o += 2 * pages * n
 
     def add(self, body, item=False):
         """Lệnh của bộ chọn lệnh. Dùng đồ: skill = ("item", mã đồ)."""
@@ -192,10 +205,45 @@ class TapTurn:
             return "attack"
         if isinstance(sid, tuple):
             return self._hot("it", sid[1])
+        if self._resting(u, sid):
+            return None
         if u.main:
             return self._hot("hk", sid)
         ks = self._npc_keys(u)
         return "hk%d" % (ks.index(sid) + 1) if sid in ks else None
+
+    # ---- skill game không cho dùng
+    def _resting(self, u, sid):
+        f = self.t.fighter
+        if self.fight != f.battles:
+            self.fight, self.refused = f.battles, {}
+        return f.turns < self.refused.get((0 if u.main else u.npc, sid), (0, 0))[1]
+
+    def _refuse(self, u, sid, whole=False):
+        """Bỏ ``sid`` của ``u``: lần đầu nghỉ ``REST`` lượt, lần 2 hoặc ``whole`` thì tới hết trận."""
+        self._resting(u, sid)
+        k = (0 if u.main else u.npc, sid)
+        n = self.refused.get(k, (0, 0))[0] + 1
+        self.refused[k] = (n, 10 ** 6 if whole or n > 1 else self.t.fighter.turns + REST + 1)
+
+    def _other(self, u, foe):
+        """Lệnh khác cho ``u`` sau khi game từ chối skill: bộ chọn lệnh chọn lại trong các skill còn bấm được."""
+        f, units = self.t.fighter, list(self.t.fighter.units.values())
+        try:
+            f.ai.extra = {k for k, t in f.extras_of(u).items() if t == "VK"}
+            sid, tgt, _why = f.ai.decide(u, f.skills_of(u), units, rule=self.rule(u, f.rule_of(u)))
+            if tgt is not None and not isinstance(sid, tuple) and self._key(u, sid):
+                return tgt.pos, sid
+        except Exception:
+            pass
+        return foe, ATTACK
+
+    def _picking(self):
+        """Khung chọn đích (có nút Hủy) đang hiện? None = không nhìn được."""
+        if not FRAME:
+            return None
+        got = self._see(FRAME)
+        return None if got is None else all(got)
 
     def reach(self, u, sks):
         """Chỉ giữ skill bấm được bằng phím tắt."""
@@ -269,6 +317,11 @@ class TapTurn:
 
     def _pet_panel(self, slot):
         """(bảng Võ Tướng đang mở?, thấy nút Nghỉ của hàng ``slot``?), None khi không chụp được màn hình."""
+        ok = self._see(PET_SEE + [(PET_X, PET_Y + PET_STEP * (slot - 1) - 23, 80, 6, PET_REST)])
+        return None if ok is None else (all(ok[:-1]), all(ok))
+
+    def _see(self, areas):
+        """Từng vùng (x, y, rộng, cao, màu) có đúng màu không, None khi không chụp được màn hình."""
         if self.look is None:
             from .tap_daily import _colors
             self.look = _colors
@@ -276,15 +329,13 @@ class TapTurn:
             ratio, high = float(_java("ratio")), int(_java("high"))
         except Exception:
             ratio, high = 2400 / 1080.0, 1080
-        areas = PET_SEE + [(PET_X, PET_Y + PET_STEP * (slot - 1) - 23, 80, 6, PET_REST)]
         k, boxes = high / 1080.0, []
         for x, y, w, h, _c in areas:                                # bảng neo giữa màn hình
             boxes += [int(ratio * high / 2 + (x - 1200) * k), int(y * k), max(2, int(w * k)), max(2, int(h * k))]
         v = self.look(boxes)
         if not v or len(v) != 3 * len(areas):
             return None
-        ok = [all(abs(a - b) <= PET_TOL for a, b in zip(v[3 * i:3 * i + 3], areas[i][4])) for i in range(len(areas))]
-        return all(ok[:-1]), all(ok)
+        return [all(abs(a - b) <= PET_TOL for a, b in zip(v[3 * i:3 * i + 3], areas[i][4])) for i in range(len(areas))]
 
     def _pet_tap(self, x, y, right=False):
         ratio = (self.lay or {}).get("ratio", 2400 / 1080.0)
@@ -361,45 +412,79 @@ class TapTurn:
             u, (tpos, sid) = units.get(pos), orders[pos]
             if u is None or pos in self.t.acted:
                 continue
-            tgt = "u%d_%d" % tpos
-            foe = next(("u%d_%d" % v.pos for v in list(units.values()) if not v.ally and v.alive), None)
-            who = 0 if u.main else u.npc
-            key = self._key(u, sid) if self.wrong.get(who, 0) < MAX_WRONG else None
-            if key is None:
-                key, sid, tgt = "attack", ATTACK, foe or tgt
+            got = self._command(tid, u, tpos, sid)
+            if not got:
+                return False
+            self._wait(tid, self.gap - time.time() + self.pressed)  # game chuyển sang đơn vị kế, đổi hàng phím skill
+        return True
+
+    def _command(self, tid, u, tpos, sid):
+        """Ra lệnh cho 1 đơn vị; game từ chối skill thì đổi skill khác. False = dừng lượt này."""
+        pos, units, who = u.pos, self.t.fighter.units, 0 if u.main else u.npc
+        for swap in range(SWAPS + 1):
+            foe = next((v.pos for v in list(units.values()) if not v.ally and v.alive), None)
+            key = self._key(u, sid)
+            if key is None or swap == SWAPS:
+                key, sid, tpos = "attack", ATTACK, foe or tpos
+            tgt, opening = "u%d_%d" % tpos, 0
             tries = [[key, tgt], [tgt], ["cancel", key, tgt]]       # chạm hụt đích -> chạm lại đích -> làm lại từ đầu
-            if key != "attack" and foe:             # skill buff đang nhắm phe mình: đánh thường phải nhắm địch
-                tries.append(["cancel", "attack", foe])
-            done, opening = False, 0
+            if key.startswith("hk") and not FRAME:                  # không nhìn được khung: bấm lại 1 lần rồi đổi skill
+                del tries[1]
             if not self.t.acted and self.t.fighter.turns <= 1:
                 opening = FIRST
                 tries = [[key, tgt]] * FIRST + tries
+            done = False
             for i, names in enumerate(tries):
                 if i > opening:
+                    if key.startswith("hk"):
+                        open_ = self._picking()
+                        if pos in self.t.acted:
+                            done = True
+                            break
+                        if open_ is False:                          # bấm phím mà khung chọn đích không hiện: bấm phím thêm 1 lần
+                            if not self._ok(tid) or not self.press(*self.lay[key]):
+                                break
+                            self.pressed = time.time()
+                            self._wait(tid, self.gap)
+                            if self._picking() is False:            # vẫn không hiện: game từ chối skill này
+                                done = pos in self.t.acted
+                                break
+                            names = [tgt]
                     self._slow()
                     self._say("👆 game chưa nhận lệnh ô %s: bấm lại lần %d" % (pos, i - opening))
                 done = self._press_all(tid, pos, names)
                 if done or not self._ok(tid):
                     break
-            if not done:
+            if done:
+                break
+            if not self._ok(tid) or key == "attack":
                 if self.t.turn_open and tid == self.t.turn_id:
-                    self._say("👆 bấm %d lần game vẫn chưa nhận: lượt sau bot tự bấm lại" % len(tries))
+                    self._say("👆 bấm mãi game vẫn chưa nhận: lượt sau bot tự bấm lại")
                 return False
-            got = self.t.cmds.get(pos, (None, None))[1]
-            if isinstance(sid, tuple) or got == sid:
-                self.wrong[who] = 0
-                if i <= opening:
-                    self._faster()
-            elif got is not None and "attack" not in names:
-                self._say("👆 muốn %s mà ra %s" % (skill_name(sid), skill_name(got)))
-                if self.gap < GAP:
-                    self._slow()                                    # có thể do chạm sớm quá: chậm lại, chưa tính là sai
-                else:
-                    self.gap = FAST                                 # đã chậm mà vẫn sai = đoán sai phím, không phải tại nhịp
-                    self.wrong[who] = self.wrong.get(who, 0) + 1
-                    if not u.main:
-                        self._realign(u, int(key[2:]) - 1, got)
-                    if self.wrong[who] >= MAX_WRONG:
-                        self._say("👆 ra sai skill %d lần: con này chỉ đánh thường tới khi bật lại 🧠 AUTO" % MAX_WRONG)
-            self._wait(tid, self.gap - time.time() + self.pressed)  # game chuyển sang đơn vị kế, đổi hàng phím skill
+            if not isinstance(sid, tuple):
+                self._refuse(u, sid)
+            old = "vật phẩm" if isinstance(sid, tuple) else skill_name(sid)
+            tpos, sid = self._other(u, foe or tpos)
+            self._say("👆 game không cho %s dùng %s: đổi sang %s" % (self.t.fighter._who(u), old, skill_name(sid)))
+            if self._picking() is not False and (not self._ok(tid) or not self.press(*self.lay["cancel"])):
+                return False
+            self._wait(tid, self.gap)
+        got = self.t.cmds.get(pos, (None, None))[1]
+        if isinstance(sid, tuple) or got == sid:
+            self.wrong[who] = 0
+            if i <= opening:
+                self._faster()
+        elif got is not None and key != "attack":
+            self._say("👆 muốn %s mà ra %s" % (skill_name(sid), skill_name(got)))
+            if self.gap < GAP:
+                self._slow()                                        # có thể do chạm sớm quá: chậm lại, chưa tính là sai
+            else:
+                self.gap = FAST                                     # đã chậm mà vẫn sai = đoán sai phím, không phải tại nhịp
+                self.wrong[who] = self.wrong.get(who, 0) + 1
+                if not u.main:
+                    self._realign(u, int(key[2:]) - 1, got)
+                if self.wrong[who] >= MAX_WRONG:
+                    self.wrong[who] = 0
+                    self._refuse(u, sid, whole=True)
+                    self._say("👆 ra sai %d lần: trận này không dùng %s nữa" % (MAX_WRONG, skill_name(sid)))
         return True
