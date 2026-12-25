@@ -31,6 +31,7 @@ from .legend_team import Scene, blk, scene_of
 from .tap_setup import H, Setup
 
 RUN = (16, 17)                              # quét nhanh khoá theo cấp VIP (3, 5): nút Quét sáng thì quét, không thì vào đánh ngay
+IN_PANEL = ("pb_solo", "pb_team", "pb_khan", "legend", "boss")      # mục làm trong bảng Phó bản, khỏi đóng rồi mở lại
 EVENT, EVENT_TAB, FIGHT = 60, (1420, 172), (974, 936)       # Bình Định Khăn Vàng (thẻ 1 tab Sự Kiện), nút Quyết Chiến ở hộp Trương Giác
 ROOM, OK_BTN, START = (1876, 940), (1200, 664), (1612, 892)     # Tạo phòng, Đồng Ý (không mật mã), Bắt đầu
 GO, CLOSE = (2350, 290), (1440, 764)        # nút Đến ở dòng nhiệm vụ phó bản, Xác định ở bảng kết quả
@@ -1026,11 +1027,10 @@ class Daily(TE.Events, Setup):
         n0 = len(self.got)
         if not self.open(ESC_BTN, "vantieu", 0x56, 0x01):
             return False
-        b = self.reply(0x56, 0x03, n0, 3.0)
-        if b is None:
+        if self.reply(0x56, 0x06, n0, 3.0) is None:             # số chỗ: server luôn gửi khi mở bảng
             self.why = "không đọc được các chuyến vận tiêu"
             return False
-        trips = self.trips(b)
+        trips = self.trips(self.reply(0x56, 0x03, n0, 0.5) or b"")      # không có chuyến nào thì server không gửi gói này (25/12 23:45)
         took = sent = 0
         for slot in (1, 2, 3):
             end = trips.get(slot)
@@ -1120,7 +1120,7 @@ class Daily(TE.Events, Setup):
                 return False
 
     def step(self, name, fn, *args):
-        """Làm 1 mục; mục này lỗi thì ghi lý do, về lại màn chính rồi làm mục kế (cuối cùng bot làm lại các mục lỗi).
+        """Làm 1 việc; lỗi thì ghi lý do, về lại màn chính (``item`` làm lại sau).
         -> False = phải ngưng hẳn."""
         if fn(*args):
             return True
@@ -1172,40 +1172,60 @@ class Daily(TE.Events, Setup):
         on = self.opts.get("steps")
         return on is None or any(k in on for k in keys)
 
-    def once(self):
-        """Đi 1 vòng hết các mục còn lượt. -> False = phải ngưng hẳn."""
-        c = self.t.c
-        jobs = [(("pb_team",), "phó bản đội", self.sweep, "team"), (("pb_solo",), "phó bản đơn", self.sweep, "solo"),
-                (("legend",), "Ải", self.bosses, "legend"), (("boss",), "Boss", self.bosses, "boss"),
-                (("escort",), "vận tiêu", self.escort), (("bossdb",), "Boss đặc biệt", self.special),
-                (("guild",), "Boss quân đoàn", self.guild), (("world",), "Boss thế giới", self.world)]
-        if self.want("pb_khan") and ("event", 0) not in self.over:
-            n = P.runs_done(c, EVENT)
-            if not n or self.buying(0, "event"):
-                self.walks[("event", 0)] = EVENT, not n
-        on = list(self.opts.get("steps") or ())
-        jobs += [((k,), title, fn, *a) for k, title, fn, *a in (       # event chỉ chạy khi được chọn, không nằm trong Daily thường
-            ("loidai", "40 NPC", self.loidai), ("vucsau", "Vực Sâu", self.tower, "vucsau"),
-            ("tower", "Luân Hồi", self.tower, "tower"), ("tamgioi", "Tam Giới", self.old, "tamgioi"),
-            ("dianguc", "18 tầng Địa Ngục", self.old, "dianguc"), ("thienduong", "18 tầng Thiên Đường", self.old, "thienduong"),
-            ("thiengioi", "40 ải", self.old, "thiengioi")) if k in on]
-        jobs.sort(key=lambda j: on.index(j[0][0]) if j[0][0] in TE.KEYS and j[0][0] in on else -1)       # event: theo thứ tự fen xếp
-        for keys, name, fn, *args in jobs:
-            if not self.want(*keys) or name in self.over:
-                continue
-            if self.pb_open and keys[0] not in ("pb_team", "pb_solo", "legend", "boss"):
-                if not self.step("đóng bảng", self.shut_pb):
+    def plan(self):
+        """[(khoá, tên, hàm, tham số…)] theo đúng thứ tự các dòng ở tab 📋 Daily từ trên xuống, chỉ mục được tick; event đứng sau,
+        theo thứ tự fen xếp và chỉ khi được chọn."""
+        from .daily_api import STEPS
+        table = {"pb_solo": ("Phó bản đơn", self.sweep, "solo"), "pb_team": ("Phó bản đội", self.sweep, "team"),
+                 "pb_khan": ("Khăn Vàng", self.khan), "guild": ("Boss quân đoàn", self.guild),
+                 "legend": ("Ải", self.bosses, "legend"), "boss": ("Boss", self.bosses, "boss"),
+                 "world": ("Boss thế giới", self.world), "bossdb": ("Boss đặc biệt", self.special),
+                 "escort": ("Vận tiêu", self.escort), "loidai": ("40 NPC", self.loidai),
+                 "vucsau": ("Vực Sâu", self.tower, "vucsau"), "tower": ("Luân Hồi", self.tower, "tower"),
+                 "tamgioi": ("Tam Giới", self.old, "tamgioi"), "dianguc": ("18 tầng Địa Ngục", self.old, "dianguc"),
+                 "thienduong": ("18 tầng Thiên Đường", self.old, "thienduong"), "thiengioi": ("40 ải", self.old, "thiengioi")}
+        keys = [k for k, _t in STEPS if self.want(k)]
+        keys += [k for k in dict.fromkeys(self.opts.get("steps") or ()) if k in TE.KEYS]
+        return [(k,) + table[k] for k in keys]
+
+    def item(self, key, name, fn, *args):
+        """Làm cho xong hẳn 1 mục: quét / đánh, rồi đi các phó bản của mục đó không quét được. Lỗi thì làm lại ngay tại đây
+        (tối đa 3 lần) chứ không để dành tới cuối, để bot không nhảy qua nhảy lại giữa các mục. -> False = phải ngưng hẳn."""
+        kind = {"pb_solo": "solo", "pb_team": "team", "pb_khan": "event"}.get(key)
+        for turn in range(3):
+            self.failed = []
+            if name not in self.over:
+                if not self.step(name, fn, *args):
                     return False
-            n = len(self.failed)
-            if not self.step(name, fn, *args):
+                if not self.failed:
+                    self.over.add(name)
+            for at, (did, free) in [w for w in self.walks.items() if w[0][0] == kind]:
+                if at not in self.over and not self.step(P.DUNGEONS[did]["name"], self.play, *at, did, free):
+                    return False
+                # hỏng giữa chừng thì lần sau đi lại; còn lượt hay phải mua thì nhìn nút trên thẻ (True = chưa biết)
+                self.walks[at] = did, True
+            if not self.failed:
+                return True
+            if turn < 2:
+                self.say("làm lại: " + ", ".join(dict.fromkeys(m.split(":")[0] for m in self.failed)))
+        self.missed += self.failed
+        return True
+
+    def khan(self):
+        n = P.runs_done(self.t.c, EVENT)
+        if not n or self.buying(0, "event"):
+            self.walks[("event", 0)] = EVENT, not n
+        return True
+
+    def items(self):
+        """Lần lượt từng mục từ trên xuống. -> False = phải ngưng hẳn."""
+        jobs = self.plan()
+        for i, (key, name, fn, *args) in enumerate(jobs):
+            if self.pb_open and key not in IN_PANEL and not self.step("đóng bảng", self.shut_pb):
                 return False
-            if len(self.failed) == n:
-                self.over.add(name)
-        for (kind, k), (did, free) in sorted(self.walks.items(), key=lambda x: x[0][0] != "event"):    # lâu nhất nên để cuối
-            if (kind, k) not in self.over and not self.step(P.DUNGEONS[did]["name"], self.play, kind, k, did, free):
+            self.say("▶ %d/%d %s" % (i + 1, len(jobs), name))
+            if not self.item(key, name, fn, *args):
                 return False
-        # cái nào hỏng giữa chừng thì vòng sau đi lại; còn lượt hay phải mua thì nhìn nút trên thẻ (True = chưa biết)
-        self.walks = {at: (did, True) for at, (did, _free) in self.walks.items() if at not in self.over}
         return not self.pb_open or self.step("đóng bảng", self.shut_pb)
 
     def shut_pb(self):
@@ -1216,7 +1236,8 @@ class Daily(TE.Events, Setup):
         from . import tap_fight as TF
         from . import vpn_tap as V
         self.began, self.why, self.slow = time.time(), "", 0
-        self.got, self.done, self.skip, self.failed = [], [], [], []
+        self.got, self.done, self.skip = [], [], []
+        self.failed, self.missed = [], []                       # lỗi của mục đang làm; lỗi còn lại sau 3 lần của các mục đã qua
         self.pb_open = self.full = False
         self.swept, self.walks, self.over, self.inside, self.scene_in = 0, {}, set(), False, None
         self.ghost = self.opened = 0.0                          # lần cuối thấy trận chồng còn đánh (0 = không có); giờ vào trận
@@ -1237,13 +1258,7 @@ class Daily(TE.Events, Setup):
             ok, here = self.calm(), next((d for d in RUN + (EVENT,) if scene_of(d) == c.scene), None)
             if ok and here:                                         # đang đứng trong phó bản (lần trước Dừng): đi nốt
                 ok = self.resume(P.DUNGEONS[here]["name"], c.scene)
-            for turn in range(3):                                   # mục nào lỗi thì vòng sau làm lại
-                self.failed = []
-                ok = ok and self.once()
-                if not ok or not self.failed:
-                    break
-                if turn < 2:
-                    self.say("làm lại các mục bị lỗi: " + ", ".join(dict.fromkeys(m.split(":")[0] for m in self.failed)))
+            ok = ok and self.items()
             if ok and (self.see("menu") or {}).get("menu"):
                 self._tap(*MENU, wait=0.3)
         finally:
@@ -1252,7 +1267,7 @@ class Daily(TE.Events, Setup):
             self.done.insert(0, "quét %d lượt phó bản" % self.swept)
         if self.gold:
             self.done.append("mua %d lượt hết %d vàng" % (sum(self.bought.values()), self.gold))
-        for m in dict.fromkeys(self.skip + self.failed):
+        for m in dict.fromkeys(self.skip + self.missed + ([] if ok else self.failed)):
             self.say("· " + m)
         self.say(self.missions())
         self.say("hôm nay đã đi: " + TC.summary(c))
