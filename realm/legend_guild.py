@@ -41,15 +41,16 @@ def _load():
         return {}
 
 
-def runs_today(client):
-    """Số lượt bot biết đã đi hôm nay (lượt đánh tay thì không biết, khi đó server tự chặn)."""
-    row = _load().get(str(getattr(client, "player_id", None)))
+def runs_today(client, kind=""):
+    """Số lượt bot biết đã đi hôm nay (lượt đánh tay thì không biết, khi đó server tự chặn). ``kind``: loại Boss khác
+    cũng không có cờ đếm lượt."""
+    row = _load().get(kind + str(getattr(client, "player_id", None)))
     return int(row.get("n", 0)) if isinstance(row, dict) and row.get("day") == _today() else 0
 
 
-def _remember(client, n):
+def _remember(client, n, kind=""):
     d = {k: v for k, v in _load().items() if isinstance(v, dict) and v.get("day") == _today()}
-    d[str(client.player_id)] = {"day": _today(), "n": n}
+    d[kind + str(client.player_id)] = {"day": _today(), "n": n}
     try:
         with open(_path(), "w", encoding="utf-8") as f:
             json.dump(d, f)
