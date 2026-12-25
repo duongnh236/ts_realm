@@ -110,8 +110,27 @@ public class TapService extends AccessibilityService {
     }
 
     private static boolean press(TapService s, Path p) {
+        return stroke(s, p, 80);
+    }
+
+    private static boolean stroke(TapService s, Path p, int ms) {
         return s.dispatchGesture(new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(p, 0, 80)).build(), null, null);
+                .addStroke(new GestureDescription.StrokeDescription(p, 0, ms)).build(), null, null);
+    }
+
+    /** Vuốt thẳng giữa 2 điểm (tỉ lệ màn hình thật): cuộn danh sách trong bảng của game (realm/tap_setup). */
+    public static boolean swipe(float x1, float y1, float x2, float y2) {
+        TapService s = self;
+        if (s == null) return false;
+        android.graphics.Point m = screen(s);
+        Path p = new Path();
+        p.moveTo(m.x * x1, m.y * y1);
+        p.lineTo(m.x * x2, m.y * y2);
+        if (GameOverlay.clearFor(m.x * x1, m.y * y1)) {
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> stroke(s, p, 500), 150);
+            return true;
+        }
+        return stroke(s, p, 500);
     }
 
     static void openSettings(Context c) {

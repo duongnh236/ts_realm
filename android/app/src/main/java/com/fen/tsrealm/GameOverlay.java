@@ -206,7 +206,7 @@ final class GameOverlay {
     private final WindowManager wm;
     private final WindowManager.LayoutParams lp;
     private final LinearLayout root, body;
-    private final TextView bubble, title, info, log, autoBtn, bossBtn, legendBtn, towerBtn, worldBtn, giftBtn;
+    private final TextView bubble, title, info, log, autoBtn, bossBtn, legendBtn, towerBtn, worldBtn, giftBtn, keyBtn;
     private boolean expanded = true, autoOn, bossRunning, polling;
     private float scale = 1f;                        // độ to của bot nổi (kéo góc ◢), nhớ ở "ov_scale"
     private final java.util.HashMap<TextView, Float> baseSize = new java.util.HashMap<>();
@@ -349,7 +349,16 @@ final class GameOverlay {
             info.setText(x.optBoolean("ok") ? "🎁 Đang nhận + tặng quà bạn bè…" : "🎁 " + x.optString("error"));
         }, "gift_now", "VPN"));
         btns3.addView(giftBtn);
-        for (LinearLayout r : new LinearLayout[]{btns, btns2, btns3}) body.addView(r, new LinearLayout.LayoutParams(-2, -2));
+        keyBtn = small(c, "⚙ Tự cài phím");           // gán skill theo rule vào phím tắt còn trống (tap_setup)
+        keyBtn.setVisibility(View.GONE);
+        keyBtn.setOnClickListener(v -> {
+            returnPanel();
+            Py.call(x -> { info.setText("⚙ " + x.optString("msg")); }, "vpn_setup_keys");
+        });
+        LinearLayout btns4 = Ui.row(c);
+        btns4.setPadding(0, p / 2, 0, 0);
+        btns4.addView(keyBtn);
+        for (LinearLayout r : new LinearLayout[]{btns, btns2, btns3, btns4}) body.addView(r, new LinearLayout.LayoutParams(-2, -2));
         log = Ui.text(c, "", 10, Ui.DIM);
         log.setPadding(0, p / 2, 0, 0);
         body.addView(log, new LinearLayout.LayoutParams(Ui.dp(c, 240), -2));
@@ -560,6 +569,8 @@ final class GameOverlay {
         }
         JSONObject au = x.optJSONObject("auto");
         showAuto(au != null && au.optBoolean("on"));
+        keyBtn.setVisibility(conn && x.optBoolean("read_only") && x.optBoolean("tap_ready") ? View.VISIBLE : View.GONE);
+        keyBtn.setText(x.optBoolean("setup") ? "■ Dừng cài phím" : "⚙ Tự cài phím");
         JSONObject bs = x.optJSONObject("boss");
         bossRunning = bs != null && bs.optBoolean("running");
         bossBtn.setText(bossRunning ? "■ Dừng" : "👹 Boss");

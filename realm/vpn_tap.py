@@ -661,6 +661,8 @@ def vpn_overlay():
         out["read_only"] = st["read_only"]
         from . import tap_fight
         out["tap_ready"] = tap_fight.ready()
+        from . import tap_setup
+        out["setup"] = tap_setup.running()
         out["connected"], out["char"] = st["connected"], st["char"]
         out["auto"] = st["auto"]
         b = st.get("battle")
@@ -693,6 +695,13 @@ def vpn_overlay():
     except Exception:
         pass
     return json.dumps(out, ensure_ascii=False)
+
+
+def vpn_setup_keys():
+    """Nút ⚙ Tự cài phím ở cửa sổ nổi (tap_setup)."""
+    from . import tap_setup
+    ok, msg = tap_setup.toggle(_TAP)
+    return json.dumps({"ok": ok, "msg": msg}, ensure_ascii=False)
 
 
 def vpn_auto(on="false", delay=""):

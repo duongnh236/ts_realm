@@ -1724,9 +1724,10 @@ class Fighter:
             return 0, 0.0, T.get(key, 0)
         return row[0], row[1] / float(row[2]), T.get(key, 0)
 
-    def potion(self, kind, need):
+    def potion(self, kind, need, any_key=False):
         """Thuốc ``kind`` ("hp" / "sp") trong túi (legend_items) -> (mã, tên, lượng hồi): món nhỏ nhất đủ bù ``need``,
-        không món nào đủ thì món hồi nhiều nhất. Chỉ đồ ăn / thuốc (kd 17/18, thuộc tính HP / SP), không đụng đồ khác."""
+        không món nào đủ thì món hồi nhiều nhất. Chỉ đồ ăn / thuốc (kd 17/18, thuộc tính HP / SP), không đụng đồ khác.
+        ``any_key``: kể cả thuốc chưa có trên phím tắt (game 2.7 chỉ dùng được thuốc trên phím)."""
         inv = getattr(self.c, "inv", None) or {}
         bag = inv.get("bag") or {}
         if not bag:
@@ -1742,7 +1743,7 @@ class Fighter:
         cand = {}
         for it in list(bag.values()):
             iid = it.get("id")
-            if getattr(self.c, "signed", False) and not (self.c.taps is not None and self.c.taps.has_item(iid)):
+            if not any_key and getattr(self.c, "signed", False) and not (self.c.taps is not None and self.c.taps.has_item(iid)):
                 continue
             if not iid or (it.get("qty") or 0) - used.get(iid, 0) <= 0:
                 continue

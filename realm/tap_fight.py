@@ -82,6 +82,7 @@ class TapTurn:
         self.per = {"hk": 0, "it": 0}   # số phím / trang
         self.wrong = 0                  # số lần ra sai skill liên tiếp
         self.told = False
+        self.edits = []                 # các lần game đổi phím tắt: (loại, trang, phím, mã) (tap_setup đợi ở đây)
         self.npc_keys = {}              # mã võ tướng -> 10 mã skill phím riêng (S:40-03, game 2.7)
         self.seen = {}                  # (mã võ tướng, số phím) -> skill game thật sự gửi khi bấm phím đó
 
@@ -118,6 +119,8 @@ class TapTurn:
 
     def on_key_edit(self, b):
         """C:40-02 người chơi đổi phím tắt: loại (1 skill, 2 đồ), trang, phím, mã."""
+        if len(b) >= 5:
+            self.edits.append((b[0], b[1], b[2], struct.unpack_from("<H", b, 3)[0]))
         ks = self.keys.get({1: "hk", 2: "it"}.get(b[0] if b else 0))
         if ks is not None and len(b) >= 5 and b[1] == 1 and 1 <= b[2] <= len(ks):
             ks[b[2] - 1] = struct.unpack_from("<H", b, 3)[0]
@@ -161,7 +164,7 @@ class TapTurn:
         out = [s for s in sks if self._key(u, s)]
         if u.main and sks and not out and not self.told:
             self.told = True
-            self._say("👆 chưa có skill nào ở trang 1 phím tắt: nhân vật chỉ đánh thường. Kéo skill ra phím tắt trong game")
+            self._say("👆 chưa có skill nào ở trang 1 phím tắt: nhân vật chỉ đánh thường. Bấm ⚙ Tự cài phím")
         return out
 
     def has_item(self, iid):
