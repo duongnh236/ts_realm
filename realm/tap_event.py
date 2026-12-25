@@ -33,6 +33,8 @@ RIGHT = {"world": ((1618, (179, 177, 187)), (1669, (181, 185, 177))), "tamgioi":
 SEE = {"noi_ld": [(2158, 790, 30, 8, (251, 250, 252)), (2184, 822, 30, 8, (83, 83, 161))]}      # nút Nói, hàng 2 nút
 SEE["bangthap"] = [(920, 866, 60, 6, (170, 210, 247)), (1300, 96, 60, 16, (133, 196, 247))]           # Bắt đầu, khung bảng
 SEE["hoptang"] = [(1434, 852, 60, 6, (146, 196, 244)), (964, 852, 60, 6, (192, 195, 197))]            # Chiến đấu, Hủy
+SEE["hop350"] = [(300, 470, 60, 8, (178, 215, 248)), (300, 350, 40, 8, (234, 240, 247))]
+AD_X = (354, 330)                                    # nút Mở khóa ở x 0-384, y 464-566: bot không bấm gì trong vùng đó
 START, FIGHT, TOWER_X, LH_NPC = (920, 896), (1434, 886), (1852, 114), (1450, 510)
 LH_HOME, FIGHT_NO = (760, 226), (964, 886)
 TOWERS = {"vucsau": ("Vực Sâu", b"\x0c\x01"), "tower": ("Luân Hồi", b"\x0d\x01")}
@@ -249,8 +251,11 @@ class Events:
                 self.say("%s: %s" % (title, end))
                 if name == "tower" and self.press_send(LH_HOME, "bangthap", 0x02, 0x02) is not None:   # Rời thành
                     self.sleep(3.0)
-                    return self._ok()
-                return self.shut(TOWER_X, "bangthap")
+                elif not self.shut(TOWER_X, "bangthap"):
+                    return False
+                if (self.see("hop350") or {}).get("hop350"):    # hộp "Mở khóa (350 TSL)" còn nằm lại: bấm X của nó
+                    self._tap(*AD_X, wait=0.5)
+                return self._ok()
             t0, n0, b0 = time.time(), len(self.got), f.battles
             b = self.press_send(START, "bangthap", 0x30, 0x01)
             if b is None:
