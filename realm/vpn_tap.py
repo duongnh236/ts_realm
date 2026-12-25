@@ -231,6 +231,7 @@ class Tap:
         self.conns = {}               # cid -> {"open": t, "C": bytes, "S": bytes, "closed": t|None}
         self.buf = {}                 # (cid, d) -> bytearray đã giải XOR
         self.lines = []
+        self.said = []
         self.counts = {"C": 0, "S": 0}
         self.frames = {"C": 0, "S": 0}
         self.errors = 0
@@ -479,8 +480,12 @@ class Tap:
                 self.last_battle = self._battle()
 
     def _line(self, m):
-        self.lines.append(time.strftime("%H:%M:%S ") + m)
+        line = time.strftime("%H:%M:%S ") + m
+        self.lines.append(line)
         del self.lines[:-MAX_LINES]
+        if m[:1] not in "⬆⬇🤖":                 # lời của bot giữ riêng: trong thành, dòng gói tin đẩy hết chỉ sau 7 giây
+            self.said.append(line)
+            del self.said[:-MAX_LINES]
 
     # ---- trạng thái cho app
     def _battle(self):
@@ -773,6 +778,8 @@ def legend_export(tab="VPN", folder=""):
         pass
     t = _TAP
     if t is not None and getattr(t, "lines", None):
+        out.append("===== 📡 Bot làm gì — %d dòng" % len(t.said))
+        out += list(t.said)
         out.append("===== 📡 VPN — %d dòng" % len(t.lines))
         out += list(t.lines)
     stamp = time.strftime("%Y%m%d_%H%M%S")
