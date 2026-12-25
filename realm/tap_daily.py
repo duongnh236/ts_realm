@@ -1092,7 +1092,9 @@ class Daily(TE.Events, Setup):
         on = list(self.opts.get("steps") or ())
         jobs += [((k,), title, fn, *a) for k, title, fn, *a in (       # event chỉ chạy khi được chọn, không nằm trong Daily thường
             ("loidai", "40 NPC", self.loidai), ("vucsau", "Vực Sâu", self.tower, "vucsau"),
-            ("tower", "Luân Hồi", self.tower, "tower")) if k in on]
+            ("tower", "Luân Hồi", self.tower, "tower"), ("tamgioi", "Tam Giới", self.old, "tamgioi"),
+            ("dianguc", "18 tầng Địa Ngục", self.old, "dianguc"), ("thienduong", "18 tầng Thiên Đường", self.old, "thienduong"),
+            ("thiengioi", "40 ải", self.old, "thiengioi")) if k in on]
         jobs.sort(key=lambda j: on.index(j[0][0]) if j[0][0] in TE.KEYS and j[0][0] in on else -1)       # event: theo thứ tự fen xếp
         for keys, name, fn, *args in jobs:
             if not self.want(*keys) or name in self.over:
@@ -1185,7 +1187,7 @@ def options(o):
 
     return {"steps": [str(k) for k in o["steps"]] if "steps" in o else None, "buy": str(o.get("pb_buy", True)).lower() == "true",
             "max_gold": num(o.get("max_gold", 0)), "max_buys": num(o.get("max_buys", 0)), "max_losses": num(o.get("max_losses", 3)),
-            "wb_goal": num(o.get("wb_goal", 0)), "to_floor": num(o.get("to_floor", 0)), "wb_pet": num(o.get("pet", 0)), "wb_rules": o.get("wb_rules") or {}}
+            "wb_goal": num(o.get("wb_goal", 0)), "to_floor": num(o.get("to_floor", 0)), "path": str(o.get("path") or ""), "wb_pet": num(o.get("pet", 0)), "wb_rules": o.get("wb_rules") or {}}
 
 
 def start_for(r, o, steps, fight=False):

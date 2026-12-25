@@ -26,20 +26,24 @@ from .legend_luanhoi import chat_cmd, floor_done
 LEFT_Y, LEFT_X = (322, 414, 505, 597, 689), 1438     # cột "Theo giờ" của bảng Hoạt động: các dòng, nút Vào
 RIGHT_Y, RIGHT_X = (328, 434, 542, 650, 758, 865), 1938     # cột "Vào cả ngày": dòng hết lượt bị game đẩy xuống cuối
 # event -> màu các icon quà của dòng (ô 36x36): thứ tự dòng đổi theo ngày và theo lượt còn, nên phải nhận bằng icon
-LEFT = {"loidai": ((1172, (140, 210, 118)), (1226, (221, 183, 178)), (1280, (128, 140, 130)), (1334, (181, 183, 191)))}
+LEFT = {"loidai": ((1172, (140, 210, 118)), (1226, (221, 183, 178)), (1280, (128, 140, 130)), (1334, (181, 183, 191))),
+        "dianguc": ((1172, (169, 149, 129)), (1226, (154, 101, 116)), (1280, (180, 178, 186)), (1334, (176, 162, 193))),
+        "thienduong": ((1172, (169, 149, 129)), (1226, (233, 222, 195)), (1280, (180, 178, 186)), (1334, (176, 162, 193))),
+        "thiengioi": ((1172, (169, 149, 130)), (1226, (193, 165, 117)), (1280, (182, 184, 191)), (1334, (221, 183, 178)))}
 RIGHT = {"world": ((1618, (179, 177, 187)), (1669, (181, 185, 177))), "tamgioi": ((1618, (114, 135, 165)), (1669, (203, 191, 186))),
          "x10": ((1618, (89, 162, 157)), (1669, (202, 143, 90))), "vucsau": ((1618, (115, 149, 76)), (1669, (206, 187, 218))),
          "tower": ((1618, (217, 181, 116)), (1669, (236, 241, 248)))}
 SEE = {"noi_ld": [(2158, 790, 30, 8, (251, 250, 252)), (2184, 822, 30, 8, (83, 83, 161))]}      # nút Nói, hàng 2 nút
 SEE["bangthap"] = [(920, 866, 60, 6, (170, 210, 247)), (1300, 96, 60, 16, (133, 196, 247))]           # Bắt đầu, khung bảng
-SEE["hoptang"] = [(1434, 852, 60, 6, (146, 196, 244)), (964, 852, 60, 6, (192, 195, 197))]            # Chiến đấu, Hủy
+SEE["hoptang"] = [(1434, 852, 60, 6, (146, 196, 244)), (964, 852, 60, 6, (192, 195, 197)), (1300, 886, 30, 16, (61, 155, 238))]            # Chiến đấu, Hủy
 SEE["hop350"] = [(300, 470, 60, 8, (178, 215, 248)), (300, 350, 40, 8, (234, 240, 247))]
 AD_X = (354, 330)                                    # nút Mở khóa ở x 0-384, y 464-566: bot không bấm gì trong vùng đó
 START, FIGHT, TOWER_X, LH_NPC = (920, 896), (1434, 886), (1852, 114), (1450, 510)
 LH_HOME, FIGHT_NO = (760, 226), (964, 886)
 TOWERS = {"vucsau": ("Vực Sâu", b"\x0c\x01"), "tower": ("Luân Hồi", b"\x0d\x01")}
 TOP = 100
-KEYS = ("loidai", "vucsau", "tower")
+KEYS = ("loidai", "vucsau", "tower", "tamgioi", "dianguc", "thienduong", "thiengioi")
+OLD = KEYS[3:]                                       # chạy bằng logic cũ qua tap_old
 ROWS = {}                                            # event -> [(tên vùng icon, tên vùng nút Vào sáng, tâm nút)]
 for _side, _ys, _x, _dy, _top, _c in ((LEFT, LEFT_Y, LEFT_X, 0, 22, (184, 219, 249)), (RIGHT, RIGHT_Y, RIGHT_X, 25, 22, (182, 218, 249))):
     for _k, _y in enumerate(_ys):
@@ -54,7 +58,11 @@ COLS, LAST, ROW = (974, 1670), 936, 91
 
 
 def button_at(i, n):
-    """Tâm nút thứ ``i`` (từ 0) trong hộp thoại ``n`` nút."""
+    """Tâm nút thứ ``i`` (từ 0) trong hộp thoại ``n`` nút. Hơn 6 nút thì trang đầu chỉ có 5 nút + "Khác": nút sau -> None."""
+    if n > 6:
+        if i >= 5:
+            return None
+        n = 6
     return COLS[i % 2], LAST - ROW * ((n + 1) // 2 - 1 - i // 2)
 
 
@@ -78,6 +86,9 @@ class Events:
             self.why = "hộp thoại không có nút cần bấm"
             return False
         xy, want = button_at(btns.index(cmd), len(btns)), chat_cmd(cmd)
+        if xy is None:
+            self.why = "nút cần bấm nằm ở trang Khác của hộp thoại"
+            return False
         for _i in range(3):
             t0 = time.time()
             if not self._tap(*xy, wait=0.1):
@@ -106,6 +117,17 @@ class Events:
             self.sleep(1.0)                                     # icon có lúc tải chậm hơn bảng
         self.why, self.row_missing = "không thấy dòng cần bấm trong bảng Hoạt động", True
         return None
+
+    unit = 2.9                                                  # px màn hình cho 1 đơn vị map
+
+    def feet(self, scene, pos):
+        """Chân nhân vật nằm ở đâu trên màn (camera đi theo nhân vật)."""
+        return 1245, 645
+
+    def old(self, mode):
+        """Event còn lại: logic cũ, mỗi lệnh đổi thành cú bấm (tap_old)."""
+        from . import tap_old
+        return tap_old.run(self, mode, str(self.opts.get("path") or ""))
 
     # ---- 🥊 40 NPC
     def loidai(self):
