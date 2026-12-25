@@ -709,6 +709,8 @@ def vpn_overlay():
         out["read_only"] = st["read_only"]
         from . import tap_fight
         out["tap_ready"] = tap_fight.ready()
+        from . import tap_layout
+        out["layout_saved"] = tap_layout.saved() is not None
         from . import tap_setup
         from . import tap_daily
         out["setup"] = tap_setup.running()
@@ -757,6 +759,27 @@ def vpn_tap_daily(opts="{}"):
         o = {}
     ok, msg = tap_daily.toggle(_TAP, tap_daily.options(o))
     return json.dumps({"ok": ok, "msg": msg}, ensure_ascii=False)
+
+
+def vpn_layout(act="view", marks=""):
+    """📍 Setup nút đánh (KeySetup.java, tap_layout). ``act``: open = mở bảng kéo (bot ngưng chạm), view = tính lại theo mốc
+    đang kéo, save = lưu (mốc rỗng = về vị trí tính sẵn), close = đóng, bot chạm tiếp."""
+    from . import tap_layout
+    try:
+        m = json.loads(marks) if marks else None
+    except ValueError:
+        m = None
+    taps = _TAP.taps if _TAP is not None else None
+    if act == "save" and not tap_layout.save(m or {}):
+        return json.dumps({"ok": False, "error": "không lưu được vị trí nút"}, ensure_ascii=False)
+    if taps is not None:
+        taps.paused = act not in ("save", "close")
+        if act in ("save", "close"):
+            taps.lay = None                             # lượt sau đọc lại vị trí vừa lưu
+            if AUTO["on"]:
+                _TAP.bot_acted = False                  # lượt này lúc đang setup bot chưa chạm gì
+                _TAP.resume()
+    return json.dumps(tap_layout.view(m if act == "view" else None), ensure_ascii=False)
 
 
 def vpn_setup_keys():

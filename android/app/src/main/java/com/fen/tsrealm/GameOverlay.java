@@ -206,7 +206,7 @@ final class GameOverlay {
     private final WindowManager wm;
     private final WindowManager.LayoutParams lp;
     private final LinearLayout root, body;
-    private final TextView bubble, title, info, log, autoBtn, bossBtn, legendBtn, towerBtn, worldBtn, giftBtn, keyBtn, dayBtn;
+    private final TextView bubble, title, info, log, autoBtn, bossBtn, legendBtn, towerBtn, worldBtn, giftBtn, keyBtn, dayBtn, posBtn;
     private boolean expanded = true, autoOn, bossRunning, polling;
     private float scale = 1f;                        // độ to của bot nổi (kéo góc ◢), nhớ ở "ov_scale"
     private final java.util.HashMap<TextView, Float> baseSize = new java.util.HashMap<>();
@@ -412,10 +412,17 @@ final class GameOverlay {
             } catch (Exception ignored) {}
             Py.call(x -> { info.setText("📋 " + x.optString("msg")); }, "vpn_tap_daily", o.toString());
         });
+        posBtn = small(c, "📍 Setup nút");             // kéo vòng tròn cho khớp nút đánh của game trên máy này (KeySetup)
+        posBtn.setVisibility(View.GONE);
+        posBtn.setOnClickListener(v -> {
+            returnPanel();
+            KeySetup.show(ctx);
+        });
         LinearLayout btns4 = Ui.row(c);
         btns4.setPadding(0, p / 2, 0, 0);
         btns4.addView(dayBtn);
         btns4.addView(keyBtn);
+        btns4.addView(posBtn);
         for (LinearLayout r : new LinearLayout[]{btns, btns2, btns3, btns4}) body.addView(r, new LinearLayout.LayoutParams(-2, -2));
         log = Ui.text(c, "", 10, Ui.DIM);
         log.setPadding(0, p / 2, 0, 0);
@@ -634,6 +641,9 @@ final class GameOverlay {
         dayBtn.setText(daily ? "■ Dừng Daily" : "📋 Daily");
         dayBtn.setBackground(Ui.round(ctx, daily ? Ui.BAD : Ui.FIELD, 12));
         keyBtn.setVisibility(conn && x.optBoolean("read_only") && x.optBoolean("tap_ready") ? View.VISIBLE : View.GONE);
+        posBtn.setVisibility(keyBtn.getVisibility());
+        posBtn.setBackground(Ui.round(ctx, x.optBoolean("layout_saved") ? Ui.FIELD : Ui.ACCENT, 12));      // chưa setup máy này: tô nổi
+        KeySetup.offer(ctx, x);
         keyBtn.setText(x.optBoolean("setup") ? "■ Dừng cài phím" : "⚙ Tự cài phím");
         JSONObject bs = x.optJSONObject("boss");
         bossRunning = bs != null && bs.optBoolean("running");

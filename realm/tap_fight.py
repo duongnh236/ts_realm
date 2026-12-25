@@ -70,11 +70,17 @@ def _java(name):
     return getattr(jclass("com.fen.tsrealm.TapService"), name)()
 
 
-def screen_layout():
+def base_layout():
     try:
         return layout(float(_java("ratio")))
     except Exception:
         return layout()
+
+
+def screen_layout():
+    """Vị trí nút của máy này: người dùng đã setup (📍) thì theo đó, chưa thì tính sẵn."""
+    from . import tap_layout
+    return tap_layout.load(base_layout())
 
 
 def game_front():
@@ -110,6 +116,7 @@ class TapTurn:
         self.gap, self.pressed = PACE[START], 0.0
         self.failed, self.smooth = {}, 0    # nhịp -> số lần bị hụt; số lệnh trơn tru từ lần đổi nhịp trước
         self.told = False
+        self.paused = False             # đang mở 📍 setup nút: không chạm
         self.summon = None              # (ô nhân vật, mã võ tướng, ô túi) cần gọi lượt này
         self.look = None                # hàm đọc màu màn hình (tap_daily._colors)
         self.no_pick = set()            # đơn vị đã báo skill chọn không có trên phím
@@ -280,7 +287,7 @@ class TapTurn:
 
     def _ok(self, tid):
         from . import vpn_tap as V
-        return (V.AUTO["on"] and self.t.c.alive and self.t.turn_open and tid == self.t.turn_id
+        return (V.AUTO["on"] and not self.paused and self.t.c.alive and self.t.turn_open and tid == self.t.turn_id
                 and self.t.fighter.battle and self.front())
 
     def _wait(self, tid, secs, done=lambda: False):
@@ -398,7 +405,7 @@ class TapTurn:
         """Chạm hết lệnh của lượt ``tid``. False = dừng giữa chừng."""
         orders, self.orders = self.orders, {}
         summon, self.summon = self.summon, None
-        if not orders and not summon:
+        if self.paused or not orders and not summon:
             return False
         if not self.front():
             self._say("👆 game không ở phía trước màn hình (đang thấy: %s): bot không chạm" % front_name())
