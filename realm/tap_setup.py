@@ -18,6 +18,8 @@ import time
 from .legend_smartai import _care_kinds, skill, skill_name
 
 W, H = 2400.0, 1080.0
+# giây chờ sau mỗi cú chạm (nhanh, chậm). Chạy nhanh trước: game chưa kịp thì C:40-02 ra sai mã, làm lại với bộ chậm
+WAIT = {"tab": (1.0, 1.6), "skill": (0.5, 2.0), "swipe": (0.8, 1.2)}   # vuốt mất 0,35 giây
 SCALE = 1.449                   # px / đơn vị toạ độ client, bảng Đặc Kỹ
 CX = 1309
 EARTH, WATER, FIRE, WIND, TURN1, LIGHT = 1, 2, 3, 4, 6, 8
@@ -149,25 +151,30 @@ class Setup:
             self.why = why
         return not why
 
-    def _tap(self, x, y, wait=1.0):
+    def _w(self, k):
+        return WAIT[k][self.slow]
+
+    def _tap(self, x, y, wait):
         if not self._ok() or not self.press(*self._at(x, y)):
             return False
         self.sleep(wait)
         return True
 
-    def _swipe(self, x1, y1, x2, y2, wait=1.0):
-        if not self._ok() or not self.swipe_to(*(self._at(x1, y1) + self._at(x2, y2))):
-            return False
-        self.sleep(wait)
+    def _swipe(self, x1, y1, x2, y2):
+        """Vuốt 1 lần là tới mép; lượt chậm vuốt 2 lần cho chắc (tới mép thì dừng, vị trí luôn như nhau)."""
+        for _ in range(1 + self.slow):
+            if not self._ok() or not self.swipe_to(*(self._at(x1, y1) + self._at(x2, y2))):
+                return False
+            self.sleep(self._w("swipe"))
         return True
 
     def _row(self, i):
-        """Đưa hàng phím về đầu (ô 1-6) / cuối (ô 5-10). Vuốt 2 lần: tới mép thì dừng, vị trí luôn như nhau."""
+        """Đưa hàng phím về đầu (ô 1-6) / cuối (ô 5-10)."""
         end = i > 6
         if self.row == end:
             return True
         a, b = (1870, 1350) if end else (1350, 1870)
-        ok = self._swipe(a, 245, b, 245) and self._swipe(a, 245, b, 245)
+        ok = self._swipe(a, 245, b, 245)
         if ok:
             self.row = end
         return ok
@@ -176,10 +183,10 @@ class Setup:
         end = tab == LIGHT
         if self.end != end:
             a, b = (850, 350) if end else (350, 850)
-            if not (self._swipe(530, a, 530, b) and self._swipe(530, a, 530, b)):
+            if not self._swipe(530, a, 530, b):
                 return False
             self.end = end
-        if not self._tap(530, TAB_Y[tab], 1.2):
+        if not self._tap(530, TAB_Y[tab], self._w("tab")):
             return False
         self.tab, self.sel = tab, FIRST[tab]
         return True
@@ -190,13 +197,13 @@ class Setup:
         if self.tab != tab and not self._open_tab(tab):
             return None
         if self.sel != sid:
-            if not self._tap(x, y, 2.0):
+            if not self._tap(x, y, self._w("skill")):
                 return None
             self.sel = sid
         n = len(self.taps.edits)
-        if not self._row(i) or not self._tap(*key_px(i), wait=0.3):
+        if not self._row(i) or not self._tap(*key_px(i), 0.1):
             return None
-        for _ in range(20):
+        for _ in range(25):
             got = self.taps.edits[n:]
             if got:
                 self.last = got[-1]
@@ -216,7 +223,7 @@ class Setup:
     def _run(self):
         from . import tap_fight as TF
         f, keys = self.t.fighter, self.taps.keys["hk"][:10]
-        self.began, self.why = time.time(), ""
+        self.began, self.why, self.slow = time.time(), "", 0
         self.row = self.end = self.tab = self.sel = self.last = None
         if self.ratio is None:
             try:
@@ -244,19 +251,21 @@ class Setup:
                             ", ".join(skill_name(s) for s in want[:3]))
         if not self._ok():
             return self.say("chưa chạy được: " + self.why)
-        plan = list(zip(free, want))
+        todo = sorted(want[:len(free)], key=lambda s: NODE[s][0])      # gom theo tab, đỡ đổi tab / vuốt qua lại
+        plan = list(zip(free, todo))
         self.say("sẽ gán %d skill, đừng chạm màn hình" % len(plan))
         done, bad = 0, ""
         x = 1 - (W - 2192) / H / self.ratio                    # nút Đặc Kỹ neo mép phải
         if not self.press(x, 1005 / H):
             return self.say("không chạm được: kiểm tra Trợ năng")
-        self.sleep(2.0)
+        self.sleep(1.5)
         for i, sid in plan:
             self.last = None
             got = self._assign(i, sid)
             if got != sid and (got is None or self.last[:3] == (1, 1, i)) and self._ok():
                 # làm lại 1 lần, qua 2 tab khác (hệ khắc thì tab không mở) để skill chọn về skill đầu, không chạm trùng
                 self.row = self.end = None
+                self.slow = 1
                 if all(self._open_tab(t) for t in (WATER, TURN1, FIRE) if t != NODE[sid][0]):
                     got = self._assign(i, sid)
             if got != sid:

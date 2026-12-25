@@ -127,10 +127,10 @@ public class TapService extends AccessibilityService {
         p.moveTo(m.x * x1, m.y * y1);
         p.lineTo(m.x * x2, m.y * y2);
         if (GameOverlay.clearFor(m.x * x1, m.y * y1)) {
-            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> stroke(s, p, 500), 150);
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> stroke(s, p, 350), 150);
             return true;
         }
-        return stroke(s, p, 500);
+        return stroke(s, p, 350);
     }
 
     static void openSettings(Context c) {
