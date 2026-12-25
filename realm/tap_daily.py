@@ -524,7 +524,7 @@ class Daily(Setup):
             self.inside, self.began = False, time.time()
 
     def special(self):
-        """Boss Đặc Biệt cấp ×10 tới hết 3 lượt. Không có cờ đếm lượt: bot tự nhớ, server không cho vào trận là hết."""
+        """Boss Đặc Biệt cấp ×10 tới hết 3 lượt (số lượt server gửi, tap_count đọc); server không cho vào trận là hết."""
         n = Q.runs_today(self.t.c, "x10:")
         while n < 3:
             if not self.menu() or not self.tap_see(EVENTS, "hoatdong") or not self.tap_see(SPECIAL, "choncap", 0.6):

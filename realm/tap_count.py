@@ -3,16 +3,16 @@ bấm trong game). Lưu chung chỗ với legend_guild (theo nhân vật, qua ng
 qua cờ ngày server gửi lúc đăng nhập (phó bản: đã đi ít nhất 1) và bảng Phó bản (Boss, Ải: đúng số)."""
 from __future__ import annotations
 
+import re
 import struct
-import time
 
 from . import legend_boss as B
 from . import legend_guild as Q
 from . import legend_pb as P
 
 SOLO, TEAM, KHAN, GUILD = tuple(range(2, 14)), (1, 14, 15, 16, 17), 60, 220
+WORLD_FLAG = 12207              # cờ ngày server đặt lúc vào Boss thế giới
 BUYS = 3                        # số lượt mua tối đa từng thấy của mỗi phó bản / ngày
-X10 = "เริ่ม".encode("utf-16-le")     # lệnh chat của nút Đánh ở màn Boss Đặc Biệt
 _STAGES = set(B.MODES["boss"]["ids"]) | set(B.MODES["legend"]["ids"])
 
 
@@ -22,7 +22,7 @@ def add(c, kind, n=1):
 
 def track(c, d, op, sub, b):
     """Gọi với mọi gói của game thật; ``b`` = thân gói."""
-    st = c.__dict__.setdefault("_count", {"room": 0, "sweep": 0, "ask": 0, "x10": 0.0})
+    st = c.__dict__.setdefault("_count", {"room": 0, "sweep": 0, "ask": 0})
     u16 = struct.unpack_from("<H", b)[0] if len(b) >= 2 else 0
     if d == "C":
         if (op, sub) == (0x2F, 0x02):
@@ -31,8 +31,6 @@ def track(c, d, op, sub, b):
             st["sweep"] = u16
         elif (op, sub) == (0x54, 0x01) and len(b) >= 4:
             st["ask"] = struct.unpack_from("<H", b, 2)[0] if u16 == P.SELL_RESET else 0
-        elif (op, sub) == (0x02, 0x02) and X10 in b:
-            st["x10"] = time.time()
         return
     if (op, sub) == (0x2F, 0x05) and b[:1] == b"\0" and st["sweep"]:
         add(c, "r%d:" % st["sweep"])
@@ -48,9 +46,6 @@ def track(c, d, op, sub, b):
         st["ask"] = 0
     elif (op, sub) == (0x2F, 0x0C) and len(b) >= 3 and b[0] == 0 and struct.unpack_from("<H", b, 1)[0] in _STAGES:
         Q._remember(c, 1, "p%d:" % struct.unpack_from("<H", b, 1)[0])
-    elif (op, sub) == (0x0B, 0xFA) and time.time() - st["x10"] < 15:
-        add(c, "x10:")
-        st["x10"] = 0.0
     elif (op, sub) == (0x49, 0x03) and len(b) >= 5 and b[0] == 3:
         Q._remember(c, struct.unpack_from("<I", b, 1)[0], "wbd:")
     elif (op, sub) == (0x02, 0x0A):
@@ -58,6 +53,9 @@ def track(c, d, op, sub, b):
             if i in _STAGES:
                 Q._remember(c, n, "p%d:" % i)
         g, w = Q.server_runs(b), Q.world_runs(b)
+        s = re.search(rb"\x01mS\x1f\d+\x1f(\d+)\x1f(\d+)", b)      # Boss đặc biệt: gửi lúc đăng nhập và sau mỗi trận
+        if s:
+            Q._remember(c, int(s.group(1)), "x10:")
         if g is not None:
             Q._remember(c, g)
         if w is not None:
@@ -95,7 +93,7 @@ def view(c):
     for key in ("legend", "boss"):
         out[key] = [(B.stage_name(key, i), got("p%d:" % i), 1, "") for i in B.MODES[key]["ids"]]
     dmg = Q.runs_today(c, "wbd:")
-    out["world"] = [("Boss thế giới", got("wb:", 48), 5,
+    out["world"] = [("Boss thế giới", got("wb:", 48) or (1 if (getattr(c, "marks", None) or {}).get(WORLD_FLAG) else got("wb:")), 5,
                      "tổng dame {:,}".format(dmg) if dmg else "")]
     out["bossdb"] = [("Boss đặc biệt", got("x10:", 53), 3, "")]
     used, most = (getattr(c, "counters", None) or {}).get(8, (0, 0))
