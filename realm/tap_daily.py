@@ -51,13 +51,13 @@ PB = {"team": ((720, 172), (1368, 940), [(1,), (14,), (15,), (16,), (17,)]),
 BOSS = {"boss": ((1650, 172), 6, "Boss"), "legend": ((1882, 172), 5, "Ải")}
 CARD_ID = {("boss", 0): 211, ("legend", 0): 231}
 SOLO = (1876, 940)
-# Boss Đặc Biệt: S.Kiện -> Vào ở dòng thứ 4 cột "Vào cả ngày" (thứ tự cố định) -> màn chọn cấp -> Đánh. Boss quân đoàn (mã
+# Boss Đặc Biệt: S.Kiện -> Vào ở dòng của nó (tap_event.find_row) -> màn chọn cấp -> Đánh. Boss quân đoàn (mã
 # 220): Đoàn -> Hoạt Động -> Boss Tổ Đội -> Tạo phòng. Mục "Boss" kế bên là boss chung cả đoàn: không đụng
-EVENTS, SPECIAL, X10, HIT, SPECIAL_X = (2190, 630), (1938, 650), (1740, 316), (1698, 978), (1874, 136)
+X10, HIT, SPECIAL_X = (1740, 316), (1698, 978), (1874, 136)
 GUILD, GUILD_ACT, GUILD_BOSS, GUILD_ROOM, GUILD_X = (2062, 500), (530, 816), (530, 752), (1364, 892), (1954, 146)
-# Boss Thế Giới: S.Kiện -> Vào dòng đầu = bay tới cạnh NPC -> chạm NPC -> Nói -> Thách đấu. Đứng đông thì NPC bị che, phải đặt
+# Boss Thế Giới: S.Kiện -> Vào ở dòng của nó = bay tới cạnh NPC -> chạm NPC -> Nói -> Thách đấu. Đứng đông thì NPC bị che, phải đặt
 # "Số người chơi hiển thị" = "Ẩn người khác" (fen tự đặt: màn Cài đặt có nút Xóa tài khoản, bot không bấm ở đó)
-WORLD, WORLD_NPC, SAY, DARE = (1938, 328), (1500, 396), (2196, 822), (974, 846)
+WORLD_NPC, SAY, DARE = (1500, 396), (2196, 822), (974, 846)
 SLOT_X = (620, 1006, 1392)                  # 3 chỗ vận tiêu miễn phí; chỗ 4 phải mua, không đụng
 
 TOL = 14                                    # lệch cho phép mỗi kênh màu; nền bảng gần như không đổi giữa các ảnh
@@ -624,7 +624,11 @@ class Daily(TE.Events, Setup):
         """Boss Đặc Biệt cấp ×10 tới hết 3 lượt (số lượt server gửi, tap_count đọc); server không cho vào trận là hết."""
         n = Q.runs_today(self.t.c, "x10:")
         while n < 3:
-            if not self.menu() or not self.tap_see(EVENTS, "hoatdong") or not self.tap_see(SPECIAL, "choncap", 0.6):
+            row = self.find_row("x10")
+            if row == "tắt":                                    # dòng ghi "Hết lượt hôm nay"
+                self.skip.append("Boss đặc biệt hết lượt hôm nay")
+                return self.shut((2002, 66), "hoatdong")
+            if row is None or not self.tap_see(row, "choncap", 0.6):
                 return False
             if not (self.see("x10") or {}).get("x10") and not self.tap_see(X10, "x10"):
                 return False
@@ -699,10 +703,12 @@ class Daily(TE.Events, Setup):
         return False
 
     def fly_boss(self):
-        if not self.menu() or not self.tap_see(EVENTS, "hoatdong"):
+        row = self.find_row("world")
+        if row is None or row == "tắt":
+            self.why = self.why or "Boss thế giới: nút Vào đang tắt"
             return False
         t0, n0 = time.time(), len(self.got)
-        if self.press_send(WORLD, "hoatdong", 0x4D, 0x03) is None:
+        if self.press_send(row, "hoatdong", 0x4D, 0x03) is None:
             return False
         if self.reply(0x07, 0x00, n0, 15.0) is None:
             self.why = "Boss thế giới: bấm Vào mà server không đưa tới NPC"

@@ -16,9 +16,20 @@ from . import legend_events as E
 from .legend_luanhoi import chat_cmd
 
 LEFT_Y, LEFT_X = (322, 414, 505, 597, 689), 1438     # cột "Theo giờ" của bảng Hoạt động: các dòng, nút Vào
-ICON_X = (1172, 1226, 1280, 1334)                    # 4 icon quà của dòng: để biết dòng nào là event nào
-LD_ICONS = ((139, 210, 118), (220, 183, 178), (127, 140, 130), (181, 182, 191))
-SEE = {"loidai%d" % k: [(x, y, 36, 36, c) for x, c in zip(ICON_X, LD_ICONS)] for k, y in enumerate(LEFT_Y)}
+RIGHT_Y, RIGHT_X = (328, 434, 542, 650, 758, 865), 1938     # cột "Vào cả ngày": dòng hết lượt bị game đẩy xuống cuối
+# event -> màu các icon quà của dòng (ô 36x36): thứ tự dòng đổi theo ngày và theo lượt còn, nên phải nhận bằng icon
+LEFT = {"loidai": ((1172, (140, 210, 118)), (1226, (221, 183, 178)), (1280, (128, 140, 130)), (1334, (181, 183, 191)))}
+RIGHT = {"world": ((1618, (179, 177, 187)), (1669, (181, 185, 177))), "tamgioi": ((1618, (114, 135, 165)), (1669, (203, 191, 186))),
+         "x10": ((1618, (89, 162, 157)), (1669, (202, 143, 90))), "vucsau": ((1618, (115, 149, 76)), (1669, (206, 187, 218))),
+         "tower": ((1618, (217, 181, 116)), (1669, (236, 241, 248)))}
+SEE = {"noi_ld": [(2158, 790, 30, 8, (251, 250, 252)), (2184, 822, 30, 8, (83, 83, 161))]}      # nút Nói, hàng 2 nút
+ROWS = {}                                            # event -> [(tên vùng icon, tên vùng nút Vào sáng, tâm nút)]
+for _side, _ys, _x, _dy, _top, _c in ((LEFT, LEFT_Y, LEFT_X, 0, 22, (184, 219, 249)), (RIGHT, RIGHT_Y, RIGHT_X, 25, 22, (182, 218, 249))):
+    for _k, _y in enumerate(_ys):
+        SEE["vao%d_%d" % (_x, _k)] = [(_x, _y - _top, 60, 6, _c)]
+        for _n, _icons in _side.items():
+            SEE["%s_%d" % (_n, _k)] = [(x, _y + _dy, 36, 36, c) for x, c in _icons]
+            ROWS.setdefault(_n, []).append(("%s_%d" % (_n, _k), "vao%d_%d" % (_x, _k), (_x, _y)))
 LD_MASTER, LD_SAY = (1770, 335), (2158, 822)         # Chủ Đài Chiến lúc vừa được đưa tới, nút Nói (hàng 2 nút)
 LD_WIN = re.compile("(?:ชนะชั้นที่|[Tt]hắng tầng|[Qq]ua tầng)\\s*(\\d+)")   # server đang dịch dần chữ Thái sang tiếng Việt
 EVENTS, MENU = (2190, 630), (2330, 1010)
@@ -62,6 +73,22 @@ class Events:
                 return False
         self.why = self.why or "bấm nút trong hộp thoại mà game không gửi lệnh"
         return False
+
+    def find_row(self, name):
+        """Mở bảng Hoạt động, tìm dòng ``name``. -> tâm nút Vào, "tắt" = dòng không bấm được (hết lượt, chưa mở), None = lỗi."""
+        if not self.menu() or not self.tap_see(EVENTS, "hoatdong"):
+            return None
+        rows = ROWS[name]
+        for _i in range(2):
+            got = self.see(*[n for row in rows for n in row[:2]])
+            if got is None:
+                return None
+            for icon, lit, xy in rows:
+                if got[icon]:
+                    return xy if got[lit] else "tắt"
+            self.sleep(1.0)                                     # icon có lúc tải chậm hơn bảng
+        self.why = "không thấy dòng cần bấm trong bảng Hoạt động"
+        return None
 
     # ---- 🥊 40 NPC
     def loidai(self):
@@ -147,12 +174,13 @@ class Events:
                     return None
                 t0, p0 = time.time(), self.t.c.pos
                 is_ld = lambda s: s.startswith("\x01M") and E.parse_ld(s)
-                if not self._tap(*LD_MASTER, wait=0.9):
+                if not self._tap(*LD_MASTER, wait=0.5):
                     return None
-                if self.t.c.pos == p0 and not self._tap(*LD_SAY, wait=0.1):
+                if self.wait_see("noi_ld", 2.0) and not self._tap(*LD_SAY, wait=0.1):
                     return None
-                if self._until(lambda: self.heard(t0, is_ld), 4.0) is None:
+                if not self._ok() or self._until(lambda: self.heard(t0, is_ld), 4.0) is None:
                     return None
+                self.why = ""
                 text = self.heard(t0, is_ld)
                 if text:
                     self.sleep(0.8)                             # đợi hộp vẽ xong
@@ -164,20 +192,15 @@ class Events:
 
     def go_loidai(self):
         # đang đứng ở đài mà bấm Vào lần nữa thì server đưa về đúng chỗ đứng cạnh NPC (chưa thử thật)
-        if not self.menu() or not self.tap_see(EVENTS, "hoatdong"):
+        xy = self.find_row("loidai")
+        if xy is None:
             return False
-        got = self.see(*SEE)
-        if got is None:
-            return False
-        k = next((k for k in range(len(LEFT_Y)) if got["loidai%d" % k]), None)
-        if k is None:
-            self.why = "bảng Hoạt động hôm nay không có 40 NPC"
-            self.shut((2002, 66), "hoatdong")
-            return False
-        b = self.press_send((LEFT_X, LEFT_Y[k]), "hoatdong", 0x4D, 0x03)
-        if b is None:
+        if xy == "tắt":
             self.why = "40 NPC chưa mở (mở thứ 2 và thứ 6, 08:00 tới 23:00)"
             self.shut((2002, 66), "hoatdong")
+            return False
+        b = self.press_send(xy, "hoatdong", 0x4D, 0x03)
+        if b is None:
             return False
         if bytes(b[:2]) != b"\x04\x00":
             self.why = "bấm nhầm dòng trong bảng Hoạt động"
