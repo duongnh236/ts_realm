@@ -37,7 +37,22 @@ public class TapService extends AccessibilityService {
     }
 
     @Override
-    public void onAccessibilityEvent(AccessibilityEvent event) {}
+    public void onAccessibilityEvent(AccessibilityEvent e) {
+        if (e.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || e.getPackageName() == null) return;
+        String p = e.getPackageName().toString();
+        if (p.equals("com.android.systemui")) return;
+        // bảng nổi của bot nằm trên game: chỉ tính khi mở hẳn app bot
+        if (p.equals(getPackageName()) && !String.valueOf(e.getClassName()).endsWith("Activity")) return;
+        front = p;
+    }
+
+    private static volatile String front = "";
+
+    /** App đang mở phía trước là game (để bot không chạm nhầm vào app khác). */
+    public static boolean gameFront() {
+        TapService s = self;
+        return s != null && (front.equals(GameVpn.GAME_PKG) || front.equals(GameVpn.pkg(s)));
+    }
 
     @Override
     public void onInterrupt() {}

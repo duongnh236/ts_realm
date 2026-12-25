@@ -76,6 +76,7 @@ class VpnClient(SoulClient):
         super().__init__(log=lambda m: None)
         self.alive = False
         self.signed = False              # game có xác thực từng gói: chỉ đọc
+        self.taps = None                 # tap_fight.TapTurn: nhận lệnh đánh khi game khoá gói tin
         self.user = "Game thật"
         self.sent_frames = 0
         self.walk_log = []               # [(giờ, (x, y))] các bước C:06-01 game vừa gửi
@@ -90,6 +91,10 @@ class VpnClient(SoulClient):
     def send(self, op, sub, body=b""):
         if not self.alive:
             raise ConnectionError("game chưa nối server (VPN)")
+        if self.signed and (op, sub) in ((0x32, 0x01), (0x32, 0x02)) and self.taps is not None:
+            if sub == 0x01:                      # dùng đồ trong trận: chưa làm bằng chạm
+                self.taps.add(body)
+            return
         if self.signed:
             raise ConnectionError(READ_ONLY)
         if (op, sub) in SWALLOW_REPLY:
@@ -232,6 +237,8 @@ class Tap:
         self.c = _Client()
         self.c.tab = TAB
         self.fighter = None
+        from .tap_fight import TapTurn
+        self.taps = self.c.taps = TapTurn(self)
         self.turn_id = 0
         self._new_turn(False)
         self.auto_turns = 0
@@ -265,6 +272,7 @@ class Tap:
 
     def _new_turn(self, is_open):
         self.turn_open = is_open      # đã S:34-01, server chưa đánh (S:32-01): còn nhận lệnh
+        self.cmds = {}                # ô -> (ô đích, skill) game đã gửi lượt này
         self.acted = set()            # ô đã có lệnh tới server lượt này
         self.bot_acted = False        # bot (AUTO 📡 / PB / 2K / Boss) đã ra lệnh lượt này
         self.game_dropped = False     # lệnh lượt này của game đã bị chặn: game không gửi lại nữa
@@ -297,8 +305,12 @@ class Tap:
         return [f for f in fs if f is not self.fighter and hasattr(f, "game_ordered")]
 
     def _order(self, delay):
-        if not self.c.alive or self.c.signed:
+        if not self.c.alive:
             return
+        if self.c.signed:
+            from . import tap_fight
+            if not tap_fight.ready():
+                return
         if self._bot_fighters():
             delay = max(delay, 0.5)                # bot (Daily, Boss, tháp…) ra lệnh ngay đầu lượt: đợi thấy lệnh đó
         tid = self.turn_id
@@ -319,7 +331,10 @@ class Tap:
                 self.bot_acted = True
                 self.auto_turns += 1
             try:
+                self.taps.orders = {}
                 self._real_turn(skip)
+                if self.c.signed:
+                    self.taps.run(tid)
             except Exception as e:
                 self._line("🧠 lỗi AUTO: %s" % e)
 
@@ -414,6 +429,8 @@ class Tap:
                 # (pcap 14/12: PB ra lệnh ngay đầu lượt, 1,2 giây sau AUTO 📡 gửi thêm 1 bộ lệnh -> buff trùng)
                 pos = tuple(pkt[9:11])
                 self.acted.add(pos)
+                if len(pkt) >= 15:
+                    self.cmds[pos] = (tuple(pkt[11:13]), struct.unpack_from("<H", pkt, 13)[0])
                 if bot:
                     self.bot_acted = True
                 elif self.fighter is not None:       # lệnh cũ của bot còn sót: đừng tưởng server từ chối skill
