@@ -749,8 +749,8 @@ def vpn_auto(on="false", delay=""):
         _apply_block()
         if AUTO["on"] and not was and _TAP is not None:
             _TAP.taps.wrong = {}
-            from .tap_fight import FAST
-            _TAP.taps.gap = FAST
+            from .tap_fight import PACE, START
+            _TAP.taps.gap, _TAP.taps.failed = PACE[START], {}
             _TAP.resume()
     try:
         if str(delay).strip():

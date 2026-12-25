@@ -16,11 +16,12 @@ import time
 
 from .legend_smartai import ATTACK, npc_info, skill, skill_name
 
-GAP = 0.6                       # giây giữa 2 cú chạm: game kịp đổi màn
-FAST = 0.45                     # nhịp nhanh nhất từng thấy game vẫn nhận (đo 25/12), dùng tới khi có cú chạm hụt hay ra sai skill thì đổi sang GAP
-DELAY = 0.6                     # đợi đầu lượt (thay 1,2 giây của AUTO chèn gói): game hiện xong hàng nút
+PACE = (0.2, 0.28, 0.36, 0.45, 0.6)     # giây giữa 2 cú chạm, từ nhanh tới chậm; 0,45 = nhanh nhất đã đo tay (25/12)
+START = 1                       # bắt đầu ở mức này; trơn tru thì nhanh lên 1 mức, chạm hụt / ra sai skill thì chậm lại 1 mức
+FAST, GAP = 0.45, PACE[-1]      # FAST: nhịp cho bảng Võ Tướng
+DELAY = 0.35                    # đợi đầu lượt (thay 1,2 giây của AUTO chèn gói): game hiện xong hàng nút
 FIRST = 6                       # lượt đầu trận game còn diễn ra quân, 5-9 giây mới nhận chạm: bấm lại từng này lần
-SMOOTH, MAX_SLOW = 6, 3         # chậm lại rồi mà trơn tru từng này lệnh thì nhanh lại; phải chậm quá 3 lần thì chậm luôn
+SMOOTH, MAX_SLOW = 8, 2         # trơn tru từng này lệnh thì thử nhanh hơn 1 mức; mức nào hụt từng này lần thì không thử lại
 MAX_WRONG = 3                   # 1 đơn vị ra sai skill liền từng này lần thì chỉ đánh thường
 NPC_KEYS = 10                   # số phím 1 hàng (game 2.7: võ tướng cũng 10 phím, ảnh 25/12)
 
@@ -100,8 +101,8 @@ class TapTurn:
         self.keys = {"hk": [], "it": []}    # phím tắt của game: mã skill / mã đồ theo ô (S:40-01)
         self.per = {"hk": 0, "it": 0}   # số phím / trang
         self.wrong = {}                 # mã võ tướng (0 = nhân vật) -> số lần ra sai skill liên tiếp
-        self.gap = FAST
-        self.slowed = self.smooth = 0   # số lần phải chậm lại, số lệnh trơn tru từ lần đó
+        self.gap = PACE[START]
+        self.failed, self.smooth = {}, 0    # nhịp -> số lần bị hụt; số lệnh trơn tru từ lần đổi nhịp trước
         self.told = False
         self.summon = None              # (ô nhân vật, mã võ tướng, ô túi) cần gọi lượt này
         self.look = None                # hàm đọc màu màn hình (tap_daily._colors)
@@ -240,9 +241,16 @@ class TapTurn:
         return done() or None
 
     def _slow(self):
-        if self.gap < GAP:
-            self.slowed += 1
-        self.gap, self.smooth = GAP, 0
+        """Vừa chạm hụt / ra sai skill: chậm lại 1 mức."""
+        self.failed[self.gap] = self.failed.get(self.gap, 0) + 1
+        self.gap, self.smooth = PACE[min(PACE.index(self.gap) + 1, len(PACE) - 1)], 0
+
+    def _faster(self):
+        """1 lệnh trơn tru; đủ ``SMOOTH`` lệnh thì nhanh lên 1 mức, trừ mức đã hụt ``MAX_SLOW`` lần."""
+        self.smooth += 1
+        i = PACE.index(self.gap)
+        if self.smooth >= SMOOTH and i and self.failed.get(PACE[i - 1], 0) < MAX_SLOW:
+            self.gap, self.smooth = PACE[i - 1], 0
 
     def _press_all(self, tid, pos, names):
         """Chạm lần lượt ``names`` rồi đợi game gửi lệnh của ô ``pos``. Lệnh tới muộn của lần bấm trước cũng tính."""
@@ -309,7 +317,7 @@ class TapTurn:
         for _i in range(FIRST if self.t.fighter.turns <= 1 else 3):     # đầu trận game còn diễn ra quân, chưa nhận chạm
             if done():
                 break
-            if not self._ok(tid) or not self._pet_tap(*PET_BTN, right=True) or self._wait(tid, self.gap) is False:
+            if not self._ok(tid) or not self._pet_tap(*PET_BTN, right=True) or self._wait(tid, FAST) is False:
                 return None
             got = self._pet_panel(slot)
             if got is None or got[0] and not got[1]:                    # không nhìn được, hoặc hàng đó không có nút Nghỉ
@@ -379,15 +387,14 @@ class TapTurn:
             got = self.t.cmds.get(pos, (None, None))[1]
             if isinstance(sid, tuple) or got == sid:
                 self.wrong[who] = 0
-                self.smooth += 1
-                if self.gap > FAST and self.smooth >= SMOOTH and self.slowed <= MAX_SLOW:
-                    self.gap = FAST
+                if i <= opening:
+                    self._faster()
             elif got is not None and "attack" not in names:
                 self._say("👆 muốn %s mà ra %s" % (skill_name(sid), skill_name(got)))
                 if self.gap < GAP:
                     self._slow()                                    # có thể do chạm sớm quá: chậm lại, chưa tính là sai
                 else:
-                    self.gap = FAST                                 # chậm mà vẫn sai = đoán sai phím, không phải tại nhịp
+                    self.gap = FAST                                 # đã chậm mà vẫn sai = đoán sai phím, không phải tại nhịp
                     self.wrong[who] = self.wrong.get(who, 0) + 1
                     if not u.main:
                         self._realign(u, int(key[2:]) - 1, got)

@@ -442,7 +442,7 @@ class Daily(Setup):
             if not self._until(lambda: self.t.c.scene != there, 75):
                 self.why = self.why or "%s: đánh xong mà chưa về thành" % name
                 return False
-            self.sleep(2.0)
+            self.sleep(1.0)
             if (self.see("ketqua") or {}).get("ketqua"):
                 self._tap(*CLOSE, wait=0.5)
             return self._ok()
@@ -511,7 +511,7 @@ class Daily(Setup):
                 self.why = self.why or "%s: quá giờ" % name
                 return False
             self.say("xong %s" % name)
-            self.sleep(3.0)
+            self.sleep(1.0)
             return self._ok()
         finally:
             self.inside, self.began = False, time.time()
@@ -646,7 +646,7 @@ class Daily(Setup):
                 return True
             walked = self.t.c.walk_log[-1][0] if self.t.c.walk_log else 0
             talked = max([a for a, o, _s, _b in list(self.taps.out)[-20:] if o == 0x14] or [0])
-            # đợi yên 1,5 giây (vào map game tự vào trận đầu nên đợi 4 giây) rồi mới bấm
+            # đợi yên 1,5 giây (kết quả tới sau trận cuối 1,1-1,3 giây) (vào map game tự vào trận đầu nên đợi 4 giây) rồi mới bấm
             if time.time() - max(calm, walked, talked) < (1.5 if fights else 4.0):
                 self.sleep(0.2)
                 continue
@@ -698,7 +698,7 @@ class Daily(Setup):
             if not self._until(lambda: self.t.c.scene != scene, 15):
                 self.why = self.why or "xong %s mà chưa ra khỏi phó bản" % name
                 return False
-        self.sleep(2.0)                                         # đợi về thành
+        self.sleep(1.0)                                         # đợi về thành
         return self._ok()
 
     # ---- vận tiêu
