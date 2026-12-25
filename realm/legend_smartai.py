@@ -1834,7 +1834,12 @@ class Fighter:
         d = npc_info(n)
         self._say("[L%d] 📣 gọi %s ra trận (đang có %d võ tướng)" % (
             self.turns, d[4] if d and len(d) > 4 and d[4] else "võ tướng %d" % n, len(here)))
-        self.c.send(0x13, 0x01, struct.pack("<H", n))
+        taps = getattr(self.c, "taps", None)
+        if taps is not None and getattr(self.c, "signed", False):   # game 2.7: bấm nút trong game thay vì gửi lệnh
+            slot = next((s for s, p in (r.get("pets") or {}).items() if p.get("npc") == n), 0)
+            taps.call_pet(me.pos, n, slot)
+        else:
+            self.c.send(0x13, 0x01, struct.pack("<H", n))
         return me.pos
 
     def game_ordered(self, pos):

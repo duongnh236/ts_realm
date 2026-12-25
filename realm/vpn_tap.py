@@ -339,7 +339,7 @@ class Tap:
                 self.bot_acted = True
                 self.auto_turns += 1
             try:
-                self.taps.orders = {}
+                self.taps.orders, self.taps.summon = {}, None
                 self._real_turn(skip)
                 if self.c.signed:
                     # chưa chạm xong thì chưa có lệnh: ô không kịp ra lệnh bị server cho Đấu Vật, không phải server từ
@@ -466,6 +466,16 @@ class Tap:
             me = next((u.pos for u in self.fighter.units.values() if u.main), None)
             if me is not None:
                 self.acted.add(me)
+        if self.c.signed and self.fighter is not None:
+            if d == "C" and op == 0x2F and sub in (0x02, 0x0A):     # phòng Boss quân đoàn: trận chỉ ra sẵn 1 võ tướng, phải gọi thêm
+                self.fighter.call_pets = sub == 0x02 and struct.unpack_from("<H", pkt, 9)[0] == 220
+            elif d == "S" and (op, sub) == (0x13, 0x04) and self.turn_open and any(
+                    o == 0x13 and s == 0x01 and time.time() - a < 2 for a, o, s, _b in self.taps.out[-6:]):
+                me = next((u.pos for u in self.fighter.units.values() if u.main), None)     # server nhận lệnh gọi võ tướng
+                if me is not None:
+                    self.acted.add(me)
+            elif d == "S" and (op, sub) == (0x0B, 0x00):
+                self.fighter.call_pets = False
         if d == "S" and (op, sub) == (0x34, 0x01):
             self.turn_id += 1
             self._new_turn(True)

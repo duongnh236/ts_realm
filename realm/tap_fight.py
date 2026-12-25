@@ -24,6 +24,13 @@ SMOOTH, MAX_SLOW = 6, 3         # chậm lại rồi mà trơn tru từng này l
 MAX_WRONG = 3                   # 1 đơn vị ra sai skill liền từng này lần thì chỉ đánh thường
 NPC_KEYS = 10                   # số phím 1 hàng (game 2.7: võ tướng cũng 10 phím, ảnh 25/12)
 
+# Gọi thêm võ tướng giữa trận (Boss quân đoàn), đo 25/12: nút Võ Tướng -> bảng -> nút "Nghỉ" ở hàng của ô túi, không hỏi lại.
+# Kế bên phải (x 1216) là nút "Thả" = mất luôn võ tướng: chỉ chạm khi vừa thấy đúng khung bảng VÀ đúng nút Nghỉ của hàng đó
+PET_BTN, PET_X, PET_Y, PET_STEP, PET_CLOSE = (2330, 750), 1060, 365, 145, (1954, 118)
+PET_SEE = [(700, 90, 40, 16, (154, 196, 237)), (1954, 96, 20, 8, (108, 159, 196)), (1620, 960, 60, 20, (213, 216, 228))]
+PET_REST = (154, 210, 220)      # màu nút Nghỉ (viền trên)
+PET_TOL = 14
+
 
 def _chip(col, row):
     """Toạ độ ô trên sân (FightField.SetChipPos): cột cách (67, 35), hàng cách (-67, 33), 2 phe cách thêm (226, 117)."""
@@ -39,7 +46,7 @@ def layout(ratio=2400 / 1080.0):
     def mid(d, y):
         return [0.5 + d / ratio, y]
 
-    out = {"attack": right(0.18, 0.931), "cancel": mid(0.0867, 0.532)}
+    out = {"attack": right(0.18, 0.931), "cancel": mid(0.0867, 0.532), "ratio": ratio}
     for i in range(10):
         out["hk%d" % (i + 1)] = right(1.0511 - 0.1009 * i, 0.057)
         if i < 8:
@@ -96,6 +103,8 @@ class TapTurn:
         self.gap = FAST
         self.slowed = self.smooth = 0   # số lần phải chậm lại, số lệnh trơn tru từ lần đó
         self.told = False
+        self.summon = None              # (ô nhân vật, mã võ tướng, ô túi) cần gọi lượt này
+        self.look = None                # hàm đọc màu màn hình (tap_daily._colors)
         self.no_pick = set()            # đơn vị đã báo skill chọn không có trên phím
         self.out = []                   # (giờ, op, sub, thân) các gói game vừa gửi
         self.edits = []                 # các lần game đổi phím tắt: (loại, trang, phím, mã) (tap_setup đợi ở đây)
@@ -246,16 +255,99 @@ class TapTurn:
                 return True
         return bool(self._wait(tid, 1.2 if self.gap < GAP else 2.0, lambda: pos in self.t.acted))
 
+    def call_pet(self, pos, npc, slot):
+        self.summon = (tuple(pos), npc, slot)
+
+    def _pet_panel(self, slot):
+        """(bảng Võ Tướng đang mở?, thấy nút Nghỉ của hàng ``slot``?), None khi không chụp được màn hình."""
+        if self.look is None:
+            from .tap_daily import _colors
+            self.look = _colors
+        try:
+            ratio, high = float(_java("ratio")), int(_java("high"))
+        except Exception:
+            ratio, high = 2400 / 1080.0, 1080
+        areas = PET_SEE + [(PET_X, PET_Y + PET_STEP * (slot - 1) - 23, 80, 6, PET_REST)]
+        k, boxes = high / 1080.0, []
+        for x, y, w, h, _c in areas:                                # bảng neo giữa màn hình
+            boxes += [int(ratio * high / 2 + (x - 1200) * k), int(y * k), max(2, int(w * k)), max(2, int(h * k))]
+        v = self.look(boxes)
+        if not v or len(v) != 3 * len(areas):
+            return None
+        ok = [all(abs(a - b) <= PET_TOL for a, b in zip(v[3 * i:3 * i + 3], areas[i][4])) for i in range(len(areas))]
+        return all(ok[:-1]), all(ok)
+
+    def _pet_tap(self, x, y, right=False):
+        ratio = (self.lay or {}).get("ratio", 2400 / 1080.0)
+        return self.press(1 - (2400 - x) / 1080.0 / ratio if right else 0.5 + (x - 1200) / 1080.0 / ratio, y / 1080.0)
+
+    def _pet_shut(self, tid, slot, looks):
+        """Bảng Võ Tướng chắc chắn đã đóng (``looks`` lần nhìn liền không thấy)? Ô quân trên sân nằm ngay dưới nút Thả nên
+        chưa chắc thì không được chạm gì nữa."""
+        clear = 0
+        for _i in range(8):
+            got = self._pet_panel(slot)
+            if got is not None and not got[0]:
+                clear += 1
+                if clear >= looks:
+                    return True
+            else:
+                clear = 0
+                if got and (not self._ok(tid) or not self._pet_tap(*PET_CLOSE)):
+                    return False
+            if self._wait(tid, FAST) is False:
+                return False
+        return False
+
+    def _summon(self, tid, pos, npc, slot):
+        """Gọi 1 võ tướng thay lệnh của nhân vật. -> True = server đã nhận (S:13-04, vpn_tap ghi vào ``acted``), False =
+        không gọi được, None = bảng có thể còn mở: thôi chạm lượt này."""
+        done = lambda: pos in self.t.acted
+        if self._pet_panel(slot) is None:                               # chưa mở bảng thì chưa có gì nguy hiểm
+            self._say("👆 không nhìn được màn hình nên không gọi thêm tướng: tắt rồi bật lại Trợ năng")
+            return False
+        for _i in range(FIRST if self.t.fighter.turns <= 1 else 3):     # đầu trận game còn diễn ra quân, chưa nhận chạm
+            if done():
+                break
+            if not self._ok(tid) or not self._pet_tap(*PET_BTN, right=True) or self._wait(tid, self.gap) is False:
+                return None
+            got = self._pet_panel(slot)
+            if got is None or got[0] and not got[1]:                    # không nhìn được, hoặc hàng đó không có nút Nghỉ
+                break
+            if got[1]:
+                t0 = time.time()
+                if not self._ok(tid) or not self._pet_tap(PET_X, PET_Y + PET_STEP * (slot - 1)):
+                    return None
+                self._wait(tid, 1.5, done)
+                if any(a >= t0 and (o, s) == (0x13, 0x01) for a, o, s, _b in list(self.out)):
+                    break                                               # server nhận, hoặc báo con đó đã ở trên sân
+                if not self._pet_shut(tid, slot, 1):
+                    return None
+        if not self._pet_shut(tid, slot, 1 if done() else 2):
+            if self.t.turn_open and tid == self.t.turn_id:
+                self._say("👆 chưa chắc bảng Võ Tướng đã đóng: bot không chạm nữa lượt này")
+            return None
+        return done()
+
     def run(self, tid):
         """Chạm hết lệnh của lượt ``tid``. False = dừng giữa chừng."""
         orders, self.orders = self.orders, {}
-        if not orders:
+        summon, self.summon = self.summon, None
+        if not orders and not summon:
             return False
         if not self.front():
             self._say("👆 game không ở phía trước màn hình (đang thấy: %s): bot không chạm" % front_name())
             return False
         self.lay = self.lay or screen_layout()
         units = self.t.fighter.units
+        if summon and summon[0] not in self.t.acted:
+            got = self._summon(tid, *summon)
+            if got is None or not self._ok(tid):
+                return False
+            if not got:                                             # không gọi được thì nhân vật vẫn phải có lệnh
+                foe = next((v.pos for v in list(units.values()) if not v.ally and v.alive), None)
+                if foe is not None:
+                    orders[summon[0]] = (foe, ATTACK)
         for pos in sorted(orders, key=lambda p: (not (units.get(p) and units[p].main), p[0] * 5 + p[1])):
             u, (tpos, sid) = units.get(pos), orders[pos]
             if u is None or pos in self.t.acted:
