@@ -242,9 +242,12 @@ class Daily(TE.Events, Setup):
             n = Q.server_runs(pkt[9:])                              # Boss quân đoàn: lượt đã vào
             if n is not None:
                 Q._remember(self.t.c, n)
-        if (pkt[6], pkt[7]) in ((0x0B, 0x00), (0x0B, 0xFA)):
-            self.ghost = 0.0
-        elif (pkt[6], pkt[7]) in ((0x34, 0x01), (0x32, 0x01)) and not self.t.fighter.battle:
+        if (pkt[6], pkt[7]) == (0x0B, 0xFA):
+            self.twin = self.twin or time.time() - self.opened < 0.5     # 2 gói vào trận liền nhau
+            self.opened, self.ghost = time.time(), 0.0
+        elif (pkt[6], pkt[7]) == (0x0B, 0x00):
+            self.opened = self.ghost = 0.0
+        elif not self.t.fighter.battle and ((pkt[6], pkt[7]) == (0x34, 0x01) or self.twin and (pkt[6], pkt[7]) == (0x32, 0x01)):
             self.ghost = time.time()                                # còn lượt đánh mà đã báo hết trận: xem walk
         if pkt[6] in (0x2F, 0x30, 0x56, 0x1F, 0x14, 0x07, 0x54):
             self.got.append((pkt[6], pkt[7], bytes(pkt[9:])))
@@ -851,7 +854,7 @@ class Daily(TE.Events, Setup):
                 return False
         elif not self.start_room(ROOM, name):
             return False
-        self.inside, self.pb_open = True, False
+        self.inside, self.pb_open, self.twin = True, False, False
         try:
             if not self._until(lambda: self.t.c.scene != town, 20):
                 self.why = self.why or "%s: vào không được" % name
@@ -1216,7 +1219,8 @@ class Daily(TE.Events, Setup):
         self.got, self.done, self.skip, self.failed = [], [], [], []
         self.pb_open = self.full = False
         self.swept, self.walks, self.over, self.inside, self.scene_in = 0, {}, set(), False, None
-        self.ghost = 0.0                                        # lần cuối thấy trận chồng còn đánh, 0 = không có
+        self.ghost = self.opened = 0.0                          # lần cuối thấy trận chồng còn đánh (0 = không có); giờ vào trận
+        self.twin = False                                       # phó bản này server đã mở 2 trận chồng nhau
         self.won, self.now, self.nosweep = True, None, set()    # phó bản đang đi, các thẻ chắc chắn không quét được
         self.gold, self.bought, self.poor = 0, {}, False
         self.panel, self.msgs, self.ld_lost, self.tw_lost = {}, [], 0, {"vucsau": 0, "tower": 0}
