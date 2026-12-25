@@ -505,6 +505,7 @@ final class GameOverlay {
         else if (!conn) sb.append("Chưa thấy game nối server (bật VPN trước khi đăng nhập game)");
         else {
             title.setText("🤖 " + x.optString("char", "Game thật"));
+            if (x.optBoolean("read_only")) sb.append("🔒 Game bản mới: chỉ xem, bot không ra lệnh được\n");
             JSONObject b = x.optJSONObject("battle");
             if (b == null) sb.append("Ngoài trận");
             else {

@@ -408,6 +408,7 @@ final class VpnPanel extends LinearLayout {
                 + x.optString("host") + ":" + x.optInt("port")
                 + "\n⬆ " + kb(by, "C") + "  ⬇ " + kb(by, "S") + "  ·  " + (fr == null ? 0 : fr.optInt("C") + fr.optInt("S")) + " gói"
                 + (x.optInt("errors") > 0 ? "  ·  " + x.optInt("errors") + " lỗi đọc" : "")
+                + (x.optBoolean("read_only") ? "\n🔒 Game bản mới khoá gói tin: chỉ xem trạng thái, bot không ra lệnh được" : "")
                 + (note.isEmpty() ? "" : "\n⚠ " + note) + (err.isEmpty() ? "" : "\n⚠ " + err));
         state.setTextColor(conn ? Ui.OK : Ui.WARN);
         file.setText("Ghi: " + x.optString("pcap") + "  (" + (x.optLong("pcap_size") / 1024) + " KB)");

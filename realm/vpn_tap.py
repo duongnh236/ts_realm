@@ -57,6 +57,11 @@ def _inject(frame: bytes) -> bool:
 
 _INJECT_ERR = [""]
 
+# Game từ 2.7 (25/12): mỗi gói có thêm 8 byte xác thực ở cuối; bot bỏ / chèn gói là phiên bị ngắt. GameVpn khi đó chỉ
+# chuyển nguyên byte (Conn.signed), ở đây chỉ đọc.
+SIG_LEN = 8
+READ_ONLY = "game bản mới (2.7) khoá gói tin: VPN chỉ xem, bot không ra lệnh được"
+
 
 from .legend_soul import SoulClient     # noqa: E402
 
@@ -70,6 +75,7 @@ class VpnClient(SoulClient):
     def __init__(self):
         super().__init__(log=lambda m: None)
         self.alive = False
+        self.signed = False              # game có xác thực từng gói: chỉ đọc
         self.user = "Game thật"
         self.sent_frames = 0
         self.walk_log = []               # [(giờ, (x, y))] các bước C:06-01 game vừa gửi
@@ -84,6 +90,8 @@ class VpnClient(SoulClient):
     def send(self, op, sub, body=b""):
         if not self.alive:
             raise ConnectionError("game chưa nối server (VPN)")
+        if self.signed:
+            raise ConnectionError(READ_ONLY)
         if (op, sub) in SWALLOW_REPLY:
             swallow_reply(SWALLOW_REPLY[(op, sub)])
         if not _inject(LL.frame(op, sub, body)):
@@ -289,7 +297,7 @@ class Tap:
         return [f for f in fs if f is not self.fighter and hasattr(f, "game_ordered")]
 
     def _order(self, delay):
-        if not self.c.alive:
+        if not self.c.alive or self.c.signed:
             return
         if self._bot_fighters():
             delay = max(delay, 0.5)                # bot (Daily, Boss, tháp…) ra lệnh ngay đầu lượt: đợi thấy lệnh đó
@@ -374,6 +382,11 @@ class Tap:
             return
         self.frames[d] += 1
         op, sub = pkt[6], pkt[7]
+        if not self.c.signed and ((op, sub) == (0x8D, 0x03) or d == "C" and not bot and (op, sub) == (0x0A, 0x00) and len(pkt) > 9):
+            self.c.signed = True
+            self._line("🔒 " + READ_ONLY)
+        if self.c.signed and op != 0x8D and len(pkt) >= 9 + SIG_LEN:
+            pkt = pkt[:-SIG_LEN]                 # bỏ 8 byte xác thực để các bộ đọc gói chạy như cũ
         if not (d == "S" and (op, sub) in ((0x34, 0x01), (0x14, 0x01))):     # bỏ bớt gói lặp lại liên tục
             nm = NAMES.get((op, sub), "")
             self._line("%s %02x-%02x %4d%s" % ("🤖" if bot else "⬆" if d == "C" else "⬇", op, sub, len(pkt),
@@ -394,7 +407,7 @@ class Tap:
         if d == "C" and not bot and (op, sub) == (0x78, 0x02) and len(pkt) >= 33:
             self.c.game_triple = struct.unpack_from("<3q", pkt, 9)    # game tự ghép hồn: bot bỏ 3 hồn này khi server trả
         if d == "C" and (op, sub) == (0x32, 0x01):
-            if not bot and AUTO["on"]:
+            if not bot and AUTO["on"] and not self.c.signed:
                 self.game_dropped = True             # AUTO bật: GameVpn chặn lệnh lượt của game, không tới server
             else:
                 # người chơi / auto của game / bot PB · 2K · Boss đã ra lệnh -> AUTO 📡 không ra lệnh lần 2
@@ -464,7 +477,7 @@ class Tap:
         b = self._battle()
         return {
             "ok": True, "running": True, "host": self.host, "port": self.port,
-            "connected": bool(live), "conns": len(self.conns), "since": int(time.time() - self.started),
+            "connected": bool(live), "read_only": c.signed, "conns": len(self.conns), "since": int(time.time() - self.started),
             "char": c.char_name or "", "player_id": c.player_id or 0, "login": c.login_code,
             "scene": c.scene, "pos": list(c.pos) if c.pos else None, "gold": c.gold,
             "bytes": dict(self.counts), "frames": dict(self.frames), "errors": self.errors,
@@ -617,6 +630,7 @@ def vpn_overlay():
            "auto": {"on": AUTO["on"], "turns": 0, "skipped": 0}, "boss": None, "lines": []}
     if t is not None:
         st = t.status()
+        out["read_only"] = st["read_only"]
         out["connected"], out["char"] = st["connected"], st["char"]
         out["auto"] = st["auto"]
         b = st.get("battle")

@@ -109,16 +109,14 @@ public class GameVpn extends VpnService {
         GameVpn v = self;
         Conn c = v == null ? null : v.last;
         if (c == null || c.closed) return false;
-        c.injectDown(frame);
-        return true;
+        return c.injectDown(frame);
     }
 
     public static boolean inject(byte[] frame) {   // public: Chaquopy chỉ gọi được thành phần public
         GameVpn v = self;
         Conn c = v == null ? null : v.last;
         if (c == null || c.closed || c.out == null) return false;
-        c.inject(frame);
-        return true;
+        return c.inject(frame);
     }
     private final Random rnd = new Random();
 
@@ -293,6 +291,9 @@ public class GameVpn extends VpnService {
         private int frameLeft, hdrHave;
         private final byte[] hdr = new byte[4];
         private boolean desync;
+        /** Game từ 2.7 (25/12): mỗi gói có thêm 8 byte xác thực ở cuối. Bỏ / chèn gói là phiên bị ngắt (pcap 25/12
+         *  09:01:32: vừa chặn 5 gói C:32-01 là rớt) -> kết nối kiểu này chỉ chuyển nguyên byte và đọc, không đụng gói. */
+        volatile boolean signed;
         private final ArrayDeque<byte[]> pending = new ArrayDeque<>();
 
         Conn(int cid, byte[] cip, int cport, long clientIsn, int mss, int win) {
@@ -411,12 +412,20 @@ public class GameVpn extends VpnService {
             }
         }
 
+        /** Nhận ra game có xác thực gói: bắt tay có 8d-03, hoặc nhịp C:0a-00 dài hơn 9 byte. */
+        private void checkSigned(int op, int sub, int len, boolean fromGame) {
+            if (!signed && (op == 0x8D && sub == 0x03 || fromGame && op == 0x0A && sub == 0x00 && len > 9)) {
+                signed = true;
+            }
+        }
+
         private void endFrame() throws IOException {
             byte[] f = cur.toByteArray();
             cur.reset();
             if (f.length >= 8) {
                 int code = ((f[6] ^ 0xAD) & 0xFF) << 8 | ((f[7] ^ 0xAD) & 0xFF);
-                for (int b : blocked) if (b == code) { tapEvent("drop", String.format("%04x", code)); return; }
+                checkSigned(code >> 8, code & 0xFF, f.length, true);
+                if (!signed) for (int b : blocked) if (b == code) { tapEvent("drop", String.format("%04x", code)); return; }
             }
             out.write(f);
         }
@@ -428,12 +437,14 @@ public class GameVpn extends VpnService {
         private void flushPending() throws IOException {
             while (!pending.isEmpty() && atBoundary()) {
                 byte[] f = pending.pollFirst();
+                if (signed) continue;
                 out.write(f);
                 tapFeed("I", f);
             }
         }
 
-        void inject(byte[] frame) {
+        boolean inject(byte[] frame) {
+            if (signed) return false;
             final byte[] f = frame.clone();
             try {
                 wr.execute(() -> {
@@ -445,7 +456,8 @@ public class GameVpn extends VpnService {
                         close("ghi server lỗi: " + e.getMessage());
                     }
                 });
-            } catch (Exception ignored) {}
+            } catch (Exception e) { return false; }
+            return true;
         }
 
         // ---- chiều server -> game: chia theo khung để chèn khung của bot đúng ranh giới / giấu khung thoại
@@ -478,7 +490,9 @@ public class GameVpn extends VpnService {
                         int len = ((all[i + 2] ^ 0xAD) & 0xFF) | (((all[i + 3] ^ 0xAD) & 0xFF) << 8);
                         if (h0 != 0xC0 || h1 != 0x91 || len < 4) { dsDesync = true; break; }
                         if (all.length - i < len) break;
-                        if (hiddenTalk(all, i, len)) tapEvent("hide", "thoại sự kiện");
+                        if (len >= 8) checkSigned((all[i + 6] ^ 0xAD) & 0xFF, (all[i + 7] ^ 0xAD) & 0xFF, len, false);
+                        if (signed) o.write(all, i, len);
+                        else if (hiddenTalk(all, i, len)) tapEvent("hide", "thoại sự kiện");
                         else if (swallowed(all, i, len)) tapEvent("hide", "hộp xác nhận (bot tự làm)");
                         else o.write(all, i, len);
                         i += len;
@@ -490,6 +504,7 @@ public class GameVpn extends VpnService {
                         dsPart = java.util.Arrays.copyOfRange(all, i, all.length);
                         if (dsPart.length == 0) while (!dsPending.isEmpty()) {
                             byte[] f = dsPending.pollFirst();
+                            if (signed) continue;
                             o.write(f, 0, f.length);
                         }
                     }
@@ -499,7 +514,8 @@ public class GameVpn extends VpnService {
             if (outb.length > 0) toGame(outb);
         }
 
-        void injectDown(byte[] frame) {
+        boolean injectDown(byte[] frame) {
+            if (signed) return false;
             byte[] f = frame.clone();
             boolean now;
             synchronized (dsLock) {
@@ -509,6 +525,7 @@ public class GameVpn extends VpnService {
             if (now) {
                 new Thread(() -> { try { toGame(f); } catch (InterruptedException ignored) {} }, "vpn-down").start();
             }
+            return true;
         }
 
         /** Gửi byte cho game (tôn trọng cửa sổ, cắt theo MSS). */
