@@ -243,10 +243,24 @@ def _do_step(r, key, user, pw, o):
                             (" (%s)" % step["note"]) if step["note"] else ""))
 
 
+def _tap_start(opts_json):
+    from . import tap_daily, vpn_tap
+    try:
+        o = json.loads(opts_json or "{}")
+    except ValueError:
+        o = {}
+    if tap_daily.running():
+        return _j({"ok": False, "error": "Daily đang chạy rồi"})
+    ok, msg = tap_daily.toggle(vpn_tap._TAP, tap_daily.options(o))
+    return _j({"ok": ok, "error": "" if ok else msg, "open_game": ok})
+
+
 def daily_start(tab, user, pw, opts_json="{}"):
     tab = str(tab)
-    if sess.locked(tab):
-        return _j({"ok": False, "error": sess.LOCKED})
+    if sess.locked(tab):                                        # game 2.7: bot tự bấm trong game (tap_daily)
+        return _tap_start(opts_json)
+    if tab == "VPN" and sess.alive(tab) is None:
+        return _j({"ok": False, "error": "Chưa thấy game nối server: bật VPN rồi đăng nhập game, xong bấm lại"})
     r = _run(tab)
     if r.running or r.claiming:
         return _j({"ok": False, "error": "Daily đang chạy rồi"})
@@ -308,6 +322,11 @@ def daily_start(tab, user, pw, opts_json="{}"):
 
 def daily_stop(tab):
     r = _RUNS.get(str(tab))
+    if str(tab) == "VPN":
+        from . import tap_daily
+        if tap_daily.running():
+            tap_daily.toggle(None)
+            return _j({"ok": True})
     if r:
         r.stop.set()
         r.add("Đang dừng (xong trận / lượt đang chạy rồi dừng)…")
@@ -574,6 +593,10 @@ def daily_status(tab, since=0):
     ok |= {mid for mid, got in jgg.items() if got}         # ô đã nhận quà (server gửi lúc đăng nhập, S:05b-01)
     missions = [{"id": mid, "name": name, "need": n, "claimed": mid in ok, "manual": MANUAL.get(mid, "")}
                 for mid, name, n in MISSIONS]
-    return _j({"running": r.running, "claiming": r.claiming, "current": r.current, "next": nxt, "lines": lines,
+    tap = False
+    if str(tab) == "VPN":
+        from . import tap_daily
+        tap = tap_daily.running()
+    return _j({"running": r.running or tap, "claiming": r.claiming, "current": r.current, "next": nxt, "lines": lines,
                "steps": [r.steps[k] for k in r.order], "missions": missions, "claim": r.claim,
                "connected": sess.alive(tab) is not None})

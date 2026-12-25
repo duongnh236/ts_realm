@@ -125,6 +125,11 @@ class Daily(Setup):
     def say(self, m):
         self.state = m
         self.t._line("📋 " + m)
+        try:                                                    # hiện ở tab 📋 Daily của app và lưu vào nhật ký máy
+            from . import daily_api
+            daily_api._run("VPN").add(m)
+        except Exception:
+            pass
 
     def _at(self, x, y):
         if (x, y) == GO or y == SEE["den"][0][1]:               # khung nhiệm vụ neo mép phải
@@ -243,43 +248,57 @@ class Daily(Setup):
 
     # ---- quét phó bản
     def sweep(self, kind):
-        tab, btn, cards = PB[kind]
-        used = P.daily_used(self.t.c, [i for c in cards for i in c])
-        if used is None:
-            self.skip.append("chưa biết PB nào còn lượt, đăng nhập lại game khi VPN đang bật")
-            return True
-        todo = []
+        """Từng phó bản: quét lượt miễn phí, rồi mua thêm lượt quét tiếp. Cái nào không quét được thì để cuối đi tay."""
+        cards = PB[kind][2]
+        ids = [i for c in cards for i in c]
+        used = P.daily_used(self.t.c, ids)
+        if used is None:                                        # đăng nhập từ hôm qua / trước khi bật VPN: nút trên thẻ sẽ cho biết
+            used = {i: False for i in ids if P.fits_level(self.t.c, i)}
         for k, ids in enumerate(cards):
             mine = [i for i in ids if i in used]                # đúng khung cấp nhân vật
-            left = [i for i in mine if not used[i]]
-            if mine and mine[0] in RUN:
-                if left or self.buying(k, kind):
-                    self.runs.append((k, mine[0], bool(left)))
-            elif left or mine and self.buying(k, kind):
-                todo.append((k, ids, bool(left)))
-        if not todo:
-            return True
-        if not self.panel_open(tab, "tab_" + kind):
-            return False
-        for k, ids, free in todo:
-            name = P.DUNGEONS[ids[0]]["name"]
-            if not self.tap_see(CARD[k], "the%d" % k):
+            if not mine or (kind, k) in self.over:
+                continue
+            free = [i for i in mine if not used[i]]
+            if not free and not self.buying(k, kind):
+                continue
+            if mine[0] in RUN:
+                self.walks[(kind, k)] = (free or mine)[0], bool(free)
+            elif not self.step(P.DUNGEONS[ids[0]]["name"], self.sweep_card, kind, k, ids, bool(free)):
                 return False
-            if free or (self.see("quet_" + kind) or {}).get("quet_" + kind):
+        return True
+
+    def sweep_card(self, kind, k, ids, free):
+        tab, btn, _cards = PB[kind]
+        name = P.DUNGEONS[ids[0]]["name"]
+        if not self.panel_open(tab, "tab_" + kind) or not self.tap_see(CARD[k], "the%d" % k):
+            return False
+        got = self.see("quet_" + kind, "muathem")
+        if got is None:
+            return False
+        if not got["quet_" + kind] and got["muathem"]:          # hết lượt miễn phí
+            free = False
+        if free or got["quet_" + kind]:
+            ok = self.sweep_one(kind, btn, name)
+            if ok is None:                                      # chưa có dấu quét / khoá VIP: vào đánh
+                self.walks[(kind, k)] = ids[0], True
+            if not ok:
+                return ok is None
+        while self.buying(k, kind):
+            got = self.buy(k, kind, ids, name)
+            if got is None:
+                self.over.add((kind, k))
+                break
+            if not got:
+                return False
+            ok = self.sweep_one(kind, btn, name)
+            if ok is None:                                      # mua xong nút chưa đổi (25/12 14:32): mở lại bảng rồi quét
+                if not self.shut_pb() or not self.panel_open(tab, "tab_" + kind) or not self.tap_see(CARD[k], "the%d" % k):
+                    return False
                 ok = self.sweep_one(kind, btn, name)
-                if ok is False:
-                    return False
-                if ok is None:
-                    continue
-            while self.buying(k, kind):
-                got = self.buy(k, kind, ids, name)
-                if got is False:
-                    return False
-                if got is None:
-                    break
-                if self.sweep_one(kind, btn, name) is not True:     # mua rồi mà không quét được: ngưng, đừng mua nữa
-                    self.why = self.why or "%s: mua lượt rồi mà không quét được" % name
-                    return False
+            if ok is None:                                      # vẫn không quét được: lượt đã mua để đi tay
+                self.walks[(kind, k)] = ids[0], True
+            if not ok:
+                return ok is None
         return True
 
     def sweep_one(self, kind, btn, name):
@@ -288,7 +307,7 @@ class Daily(Setup):
             if not self._ok():
                 return False
             self.why = ""
-            self.skip.append("%s không quét được" % name)
+            self.say("%s không quét được, để vào đánh" % name)
             return None
         if not self.tap_see(btn, "hoi") or not self.wait_see("hoiquet", 1.0):
             return False
@@ -310,7 +329,7 @@ class Daily(Setup):
             self.swept += 1
             self.say("✓ quét %s" % P.DUNGEONS.get(did, {}).get("name", name))
         else:
-            self.skip.append("%s: %s" % (name, P.RESULT.get(r[0], "lỗi %d" % r[0])))
+            self.say("%s: không quét được, %s" % (name, P.RESULT.get(r[0], "lỗi %d" % r[0])))
         if not self.wait_see("hoi", want=False):
             return False
         self.sleep(0.2)
@@ -325,7 +344,7 @@ class Daily(Setup):
     def buy(self, k, kind, ids, name):
         """Mua 1 lượt cho thẻ đang chọn. Giá đọc từ gói S:54-01 (không đọc hình). Chỉ bấm Có khi server vừa báo giá đúng
         phó bản này, trả bằng vàng, trong ngân sách, và hình đúng là hộp mua. -> True, None = thôi mua phó bản này, False."""
-        more = "muathem2" if ids[0] in RUN else "muathem"
+        more = "muathem2"
         if not self.wait_see(more, 3.0):
             if not self._ok():
                 return False
@@ -374,6 +393,7 @@ class Daily(Setup):
             b = self.sent(0x54, 0x02, t0, 3.0)
         r = self.reply(0x54, 0x02, n0, 5.0) if b else None
         if not r or len(r) < 3 or r[2] != 1:
+            self.poor = True                                    # không chắc đã mua chưa: thôi mua hẳn
             self.why = "%s: mua lượt không thành công" % name
             return False
         self.gold += price
@@ -392,37 +412,54 @@ class Daily(Setup):
         return got is not None and (got[name] or self.tap_see(tab, name))
 
     def bosses(self, kind):
-        """Mỗi Boss / Ải còn lượt thì vào đánh 1 lần. Thua thì sang con kế (thua không mất lượt, mai hoặc bấm lại thì đánh)."""
-        tab, cards, title = BOSS[kind]
-        ids = B.MODES[kind]["ids"]
-        for k in range(cards):
-            if not self.panel_open(tab, "tab_" + kind):
-                return False
-            if not self._until(lambda: any(i in self.panel for i in ids), 4.0):
-                self.why = self.why or "không đọc được số lượt %s" % title
-                return False
-            left = [i for i in ids if i in self.panel and self.panel[i][0] < self.panel[i][1]]
-            if not left:
+        """Mỗi Boss / Ải đánh tới khi thắng 1 lần (thắng = có quà, hết lượt hôm nay). Thua không mất lượt: đi hết các con rồi
+        quay lại đánh tiếp, tới khi thua đủ số lần fen cài thì thôi."""
+        self.lost = 0
+        while True:
+            lost = self.lost
+            for k in range(BOSS[kind][1]):
+                if (kind, k) not in self.over and not self.step("%s ô %d" % (BOSS[kind][2], k + 1), self.boss_card, kind, k):
+                    return False
+                if self.lost >= (self.opts.get("max_losses") or 3):
+                    self.skip.append("%s: thua %d lần nên thôi" % (BOSS[kind][2], self.lost))
+                    return True
+            if self.lost == lost:                               # vòng này không thua con nào: xong
                 return True
-            if CARD_ID.get((kind, k), left[0]) not in left:
-                continue
-            if not self.tap_see(CARD[k], "the%d" % k) or not self.wait_see("vaodon"):
-                return False
-            b = self.press_send(SOLO, "vaodon", 0x2F, 0x02)
-            n0 = self.n0
-            r = self.reply(0x2F, 0x02, n0, 4.0) if b else None
-            if not r:
-                self.why = "%s ô %d: bấm Vào mà game không gửi lệnh" % (title, k + 1)
-                return False
-            did = struct.unpack_from("<H", b)[0]
-            CARD_ID[(kind, k)] = did
-            if r[0] != 0:
+
+    def boss_card(self, kind, k):
+        tab, _cards, title = BOSS[kind]
+        ids = B.MODES[kind]["ids"]
+        if not self.panel_open(tab, "tab_" + kind):
+            return False
+        if not self._until(lambda: any(i in self.panel for i in ids), 4.0):
+            self.why = self.why or "không đọc được số lượt"
+            return False
+        left = [i for i in ids if i in self.panel and self.panel[i][0] < self.panel[i][1]]
+        if not left or CARD_ID.get((kind, k), left[0]) not in left:
+            self.over.add((kind, k))
+            return True
+        if not self.tap_see(CARD[k], "the%d" % k) or not self.wait_see("vaodon"):
+            return False
+        b = self.press_send(SOLO, "vaodon", 0x2F, 0x02)
+        n0 = self.n0
+        r = self.reply(0x2F, 0x02, n0, 4.0) if b else None
+        if not r:
+            self.why = "bấm Vào mà game không gửi lệnh"
+            return False
+        did = struct.unpack_from("<H", b)[0]
+        CARD_ID[(kind, k)] = did
+        if r[0] != 0:
+            self.over.add((kind, k))
+            if r[0] != 4:                                       # 4 = hết lượt
                 self.skip.append("%s: %s" % (B.stage_name(kind, did), P.RESULT.get(r[0], "lỗi %d" % r[0])))
-                continue
-            if not self.duel(B.stage_name(kind, did), n0):
-                return False
-            if self.won:
-                self.panel[did] = (1, 1)
+            return True
+        if not self.duel(B.stage_name(kind, did), n0):
+            return False
+        if self.won:
+            self.panel[did] = (1, 1)
+            self.over.add((kind, k))
+        else:
+            self.lost += 1
         return True
 
     def duel(self, name, n0):
@@ -677,39 +714,58 @@ class Daily(Setup):
             self.done.append("%s Boss quân đoàn" % ("thắng" if self.t.fighter.result == "won" else "đánh"))
         return True
 
-    def play(self, k, did, free):
+    def play(self, kind, k, did, free):
         """Phó bản không quét được: đi lượt miễn phí rồi mua thêm lượt, đi tới khi server hết cho mua. Thua thì thôi mua."""
         self.won = True
-        if free and not self.dungeon(k, did):
-            return False
-        while self.won and self.buying(k, "team"):
-            if not self.dungeon(k, did, paid=True):
+        while free or self.won and self.buying(k, kind):
+            if not self.dungeon(kind, k, did, paid=not free):
                 return False
+            free = False
+        self.over.add((kind, k))
         return True
 
-    def dungeon(self, k, did, paid=False):
-        """Tạo phòng 1 mình rồi vào phó bản ở thẻ ``k`` (``paid``: mua 1 lượt trước). -> False thì ngưng cả Daily."""
-        name, scene = P.DUNGEONS[did]["name"], scene_of(did)
-        if not (self.panel_open(EVENT_TAB, "tab_event") if did == EVENT else self.panel_open(PB["team"][0], "tab_team")):
+    def dungeon(self, kind, k, did, paid=False):
+        """Vào phó bản ở thẻ ``k`` (đội: tạo phòng 1 mình; ``paid``: mua 1 lượt trước) rồi đi tới hết."""
+        name, town = P.DUNGEONS[did]["name"], self.t.c.scene
+        if not self.panel_open(EVENT_TAB if kind == "event" else PB[kind][0], "tab_" + kind) or \
+                not self.tap_see(CARD[k], "the%d" % k):
             return False
-        if not self.tap_see(CARD[k], "the%d" % k):
+        got = self.see("muathem2")
+        if got is None:
             return False
-        if paid:
-            got = self.buy(k, "team", (did,), name)
+        if paid or got["muathem2"]:                             # nút đang là Mua thêm = hết lượt miễn phí
+            got = self.buy(k, kind, [i for i in PB[kind][2][k]] if kind in PB else [did], name) if self.buying(k, kind) else None
             if not got:
                 self.won = False                                # hết cho mua: thôi phó bản này
                 return got is None
-        if not self.start_room(ROOM, name):
+        if kind == "solo":
+            b = self.press_send(SOLO, "vaodon", 0x2F, 0x02)
+            r = self.reply(0x2F, 0x02, self.n0, 4.0) if b else None
+            if not r or r[0]:
+                self.won = False
+                self.why = self.why or P.RESULT.get(r[0], "lỗi %d" % r[0]) if r else "bấm Vào mà game không gửi lệnh"
+                return False
+        elif not self.start_room(ROOM, name):
             return False
         self.inside, self.pb_open = True, False
         try:
-            got = self._until(lambda: self.t.c.scene == scene, 20)
-            if not got:
-                self.why = self.why or "%s: bấm Bắt đầu mà không vào được" % name
+            if not self._until(lambda: self.t.c.scene != town, 20):
+                self.why = self.why or "%s: vào không được" % name
                 return False
-            return self.walk(name, scene)
+            self.scene_in = self.t.c.scene
+            ok = self.walk(name, self.scene_in)
+            if ok:
+                self.scene_in = None
+            return ok
         finally:
             self.inside, self.began = False, time.time()        # bước đi trong phó bản không tính là đi lạc
+
+    def ground(self, scene):
+        """Bản đồ của phó bản, None khi bot chưa có (Khăn Vàng, phó bản đơn)."""
+        try:
+            return Scene(scene)
+        except KeyError:
+            return None
 
     def nudge(self, scene, npc, k):
         """NPC chê xa (C:14-01 -> S:14-08 00, PB 17 Tôn Sách 25/12): chạm đất cho nhân vật nhích lại gần NPC, cách thử
@@ -731,7 +787,7 @@ class Daily(Setup):
         f = self.t.fighter
         self.say("vào %s" % name)
         n0, t0, fights, miss, calm = len(self.got), time.time(), 0, 0, time.time()
-        near, asked, ground = 0, 0, None if scene == scene_of(EVENT) else Scene(scene)    # Khăn Vàng chưa có bản đồ
+        near, asked, ground = 0, 0, self.ground(scene)
         done = lambda: any((o, s) == (0x2F, 0x0C) for o, s, _b in self.got[n0:])
         while not done():
             if not self._ok():
@@ -881,29 +937,63 @@ class Daily(Setup):
         return self.shut((1955, 146), "vantieu")
 
     # ---- chạy
+    def calm(self):
+        """Đợi lại được màn ngoài trận: game bị che thì chờ mở lại, đang trong trận thì chờ đánh xong. False = phải ngưng hẳn."""
+        end, told = time.time() + 600, False
+        while time.time() < end:
+            if self.stop or not self.t.c.alive:
+                self._ok()
+                return False
+            front, f = self.front(), self.t.fighter
+            if front and not (f is not None and f.battle):
+                self.sleep(1.0)
+                self.began = time.time()
+                if self._ok():
+                    self.why = ""
+                    return True
+            elif not front and not told:
+                told = True
+                self.say("game không ở trước màn hình: mở lại game thì bot làm tiếp")
+            self.sleep(1.0)
+        self.why = "đợi 10 phút mà chưa làm tiếp được"
+        return False
+
     def step(self, name, fn, *args):
-        """Làm 1 mục; mục này lỗi thì ghi lý do, đóng bảng đang mở rồi làm mục kế. -> False = phải ngưng hẳn."""
+        """Làm 1 mục; mục này lỗi thì ghi lý do, về lại màn chính rồi làm mục kế (cuối cùng bot làm lại các mục lỗi).
+        -> False = phải ngưng hẳn."""
         if fn(*args):
             return True
         why, self.why = self.why or "không rõ", ""
-        if not self._ok():                                      # bấm Dừng, rớt mạng, game bị che, đang trong trận…
+        self.failed.append("%s: %s" % (name, why))
+        self.say("✗ %s: %s" % (name, why))
+        if not self.calm():
             return False
-        if self.t.c.scene in [scene_of(d) for d in RUN + (EVENT,)]:        # kẹt trong phó bản: đừng bấm menu ở đó
-            self.why = why
-            return False
-        self.skip.append("%s: %s" % (name, why))
-        self.poor = True                                        # không rõ đang ở đâu thì đừng mua lượt nữa
-        got = self.see("hoi")
-        if got and got["hoi"]:
-            self._tap(*NO, wait=0.5)
-        self.pb_open = False
-        for xy, panel in ((SPECIAL_X, "choncap"), ((2002, 66), "pb"), (GUILD_X, "doan"), ((1955, 146), "vantieu")):
-            got = self.see(panel)
-            if got and got[panel] and not self.shut(xy, panel):
-                break
-        if self.menu():                                         # về được màn chính có menu thì mới đi tiếp
-            self.why = ""
-            return True
+        if self.scene_in and self.t.c.scene == self.scene_in:   # kẹt trong phó bản: đi tiếp chứ đừng bấm menu ở đó
+            self.inside = True
+            ok = self.walk(name, self.scene_in)
+            self.inside, self.began = False, time.time()
+            if not ok:
+                self.why = self.why or why
+                return False
+        self.scene_in, self.pb_open = None, False
+        for _i in range(2):
+            got = self.see("ketqua", "hoi", "taophong", "choncap", "pb", "doan", "vantieu", "hopboss")
+            if got is None:
+                return False
+            if got["ketqua"]:
+                self._tap(*CLOSE, wait=0.5)
+            if got["hoi"]:
+                self._tap(*NO, wait=0.5)
+            for xy, panel in ((SPECIAL_X, "choncap"), ((2030, 702), "hopboss"), ((2002, 66), "pb"), (GUILD_X, "doan"),
+                              ((1955, 146), "vantieu")):
+                got = self.see(panel)
+                if got and got[panel]:
+                    self.shut(xy, panel)
+            if self.menu():                                     # về được màn chính có menu thì mới đi tiếp
+                self.why = ""
+                return True
+            if not self.calm():
+                return False
         self.why = why
         return False
 
@@ -915,13 +1005,50 @@ class Daily(Setup):
         left = [MISSION.get(m, "nhiệm vụ %d" % m) for m in sorted(j) if not j[m]]
         return "nhiệm vụ ngày xong %d/%d%s" % (len(j) - len(left), len(j), ", còn: " + ", ".join(left) if left else "")
 
+    def want(self, *keys):
+        """Mục nào trong ``keys`` (daily_api.STEPS) đang được tick ở tab Daily."""
+        on = self.opts.get("steps")
+        return on is None or any(k in on for k in keys)
+
+    def once(self):
+        """Đi 1 vòng hết các mục còn lượt. -> False = phải ngưng hẳn."""
+        c = self.t.c
+        jobs = [(("pb_team",), "phó bản đội", self.sweep, "team"), (("pb_solo",), "phó bản đơn", self.sweep, "solo"),
+                (("legend",), "Ải", self.bosses, "legend"), (("boss",), "Boss", self.bosses, "boss"),
+                (("escort",), "vận tiêu", self.escort), (("bossdb",), "Boss đặc biệt", self.special),
+                (("guild",), "Boss quân đoàn", self.guild), (("world",), "Boss thế giới", self.world)]
+        if self.want("pb_khan") and ("event", 0) not in self.over:
+            n = P.runs_done(c, EVENT)
+            if not n or self.buying(0, "event"):
+                self.walks[("event", 0)] = EVENT, not n
+        for keys, name, fn, *args in jobs:
+            if not self.want(*keys) or name in self.over:
+                continue
+            if self.pb_open and keys[0] not in ("pb_team", "pb_solo", "legend", "boss"):
+                if not self.step("đóng bảng", self.shut_pb):
+                    return False
+            n = len(self.failed)
+            if not self.step(name, fn, *args):
+                return False
+            if len(self.failed) == n:
+                self.over.add(name)
+        for (kind, k), (did, free) in sorted(self.walks.items(), key=lambda x: x[0][0] != "event"):    # lâu nhất nên để cuối
+            if (kind, k) not in self.over and not self.step(P.DUNGEONS[did]["name"], self.play, kind, k, did, free):
+                return False
+        self.walks = {}
+        return not self.pb_open or self.step("đóng bảng", self.shut_pb)
+
+    def shut_pb(self):
+        self.pb_open = False
+        return self.shut((2002, 66), "pb")
+
     def _run(self):
         from . import tap_fight as TF
         from . import vpn_tap as V
         self.began, self.why, self.slow = time.time(), "", 0
-        self.got, self.done, self.skip = [], [], []
+        self.got, self.done, self.skip, self.failed = [], [], [], []
         self.pb_open = self.full = False
-        self.swept, self.runs, self.inside = 0, [], False
+        self.swept, self.walks, self.over, self.inside, self.scene_in = 0, {}, set(), False, None
         self.gold, self.bought, self.poor = 0, {}, False
         self.panel = {}
         if self.ratio is None:
@@ -932,35 +1059,29 @@ class Daily(Setup):
             self.say("bắt đầu, đừng chạm màn hình")
             self.say(self.missions())
             self.say("hôm nay đã đi: " + TC.summary(c))
-            ok, here = True, next((d for d in RUN + (EVENT,) if scene_of(d) == c.scene), None)
-            if here:                                                # đang đứng trong phó bản (lần trước Dừng): đi nốt
+            if not V.AUTO["on"]:
+                self.say("🧠 AUTO đang tắt: bot chỉ đi và vào trận, fen hoặc auto của game đánh")
+            ok, here = self.calm(), next((d for d in RUN + (EVENT,) if scene_of(d) == c.scene), None)
+            if ok and here:                                         # đang đứng trong phó bản (lần trước Dừng): đi nốt
                 self.inside = True
                 ok = self.walk(P.DUNGEONS[here]["name"], c.scene)
                 self.inside, self.began = False, time.time()
-            ok = ok and self.step("phó bản đội", self.sweep, "team") and self.step("phó bản đơn", self.sweep, "solo")
-            if ok and not V.AUTO["on"]:
-                self.say("🧠 AUTO đang tắt: bot chỉ đi và vào trận, fen hoặc auto của game đánh")
-            ok = ok and self.step("Ải", self.bosses, "legend") and self.step("Boss", self.bosses, "boss")
-            if P.runs_done(c, EVENT) == 0:                             # 1 lượt / ngày
-                ok = ok and self.step(P.DUNGEONS[EVENT]["name"], self.dungeon, 0, EVENT)
-            if ok and self.pb_open:
-                ok = self.shut((2002, 66), "pb")
-                self.pb_open = False
-            ok = ok and self.step("vận tiêu", self.escort) and self.step("Boss đặc biệt", self.special)
-            ok = ok and self.step("Boss quân đoàn", self.guild) and self.step("Boss thế giới", self.world)
-            for k, did, free in self.runs:                                # lâu nhất (tới 20 phút / cái) nên để cuối
-                ok = ok and self.step(P.DUNGEONS[did]["name"], self.play, k, did, free)
-            if ok and self.pb_open:
-                ok = self.shut((2002, 66), "pb")
-                self.pb_open = False
+            for turn in range(3):                                   # mục nào lỗi thì vòng sau làm lại
+                self.failed = []
+                ok = ok and self.once()
+                if not ok or not self.failed:
+                    break
+                if turn < 2:
+                    self.say("làm lại các mục bị lỗi: " + ", ".join(dict.fromkeys(m.split(":")[0] for m in self.failed)))
             if ok and (self.see("menu") or {}).get("menu"):
                 self._tap(*MENU, wait=0.3)
         finally:
             c.listeners.remove(self._listen)
         if self.swept:
-            self.done.insert(0, "quét %d lượt phó bản%s" % (self.swept, ", mua %d lượt hết %d vàng" % (
-                sum(self.bought.values()), self.gold) if self.gold else ""))
-        for m in self.skip:
+            self.done.insert(0, "quét %d lượt phó bản" % self.swept)
+        if self.gold:
+            self.done.append("mua %d lượt hết %d vàng" % (sum(self.bought.values()), self.gold))
+        for m in dict.fromkeys(self.skip + self.failed):
             self.say("· " + m)
         self.say(self.missions())
         self.say("hôm nay đã đi: " + TC.summary(c))
@@ -981,6 +1102,16 @@ def _can_shot():
 
 def running():
     return _RUN is not None and _RUN.running
+
+
+def options(o):
+    """Cài đặt app gửi (chuỗi hoặc số, trống / 0 = không giới hạn) -> ``opts`` của Daily."""
+    def num(x):
+        return int(x) if str(x).strip().isdigit() else 0
+
+    return {"steps": [str(k) for k in o["steps"]] if "steps" in o else None, "buy": str(o.get("pb_buy", True)).lower() == "true",
+            "max_gold": num(o.get("max_gold", 0)), "max_buys": num(o.get("max_buys", 0)), "max_losses": num(o.get("max_losses", 3)),
+            "wb_goal": num(o.get("wb_goal", 0)), "wb_pet": num(o.get("pet", 0)), "wb_rules": o.get("wb_rules") or {}}
 
 
 def toggle(tap, opts=None):

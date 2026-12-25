@@ -368,10 +368,17 @@ final class GameOverlay {
         dayBtn.setVisibility(View.GONE);
         dayBtn.setOnClickListener(v -> {
             returnPanel();
-            SharedPreferences pb = ctx.getSharedPreferences("tab_VPN", Context.MODE_PRIVATE);   // mua lượt theo mục 🏰 Phó bản
-            Py.call(x -> { info.setText("📋 " + x.optString("msg")); }, "vpn_tap_daily",
-                    String.valueOf(pb.getBoolean("pb_buy", true)), pb.getString("pb_gold", "0"), pb.getString("pb_max_buys", "0"),
-                    pb.getString("lg_wb_goal", "100000"), String.valueOf(pb.getInt("wb_pet", 0)), pb.getString("wb_rules", "{}"));
+            SharedPreferences sp = ctx.getSharedPreferences("tab_VPN", Context.MODE_PRIVATE);
+            JSONObject o = new JSONObject();
+            try {                                      // mục nào chạy theo ô tick ở tab 📋 Daily, mua lượt theo mục 🏰 Phó bản
+                JSONArray st = new JSONArray();
+                for (String[] d : AccountPanel.DAILY_STEPS) if (sp.getBoolean("daily_" + d[0], true)) st.put(d[0]);
+                o.put("steps", st).put("pb_buy", sp.getBoolean("pb_buy", true)).put("max_gold", sp.getString("pb_gold", "0"))
+                        .put("max_buys", sp.getString("pb_max_buys", "0")).put("max_losses", sp.getString("boss_max_loss", "3"))
+                        .put("pet", sp.getInt("wb_pet", 0)).put("wb_goal", sp.getString("lg_wb_goal", "100000"))
+                        .put("wb_rules", new JSONObject(sp.getString("wb_rules", "{}")));
+            } catch (Exception ignored) {}
+            Py.call(x -> { info.setText("📋 " + x.optString("msg")); }, "vpn_tap_daily", o.toString());
         });
         LinearLayout btns4 = Ui.row(c);
         btns4.setPadding(0, p / 2, 0, 0);

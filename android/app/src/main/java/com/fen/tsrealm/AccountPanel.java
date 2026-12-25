@@ -1859,7 +1859,7 @@ class AccountPanel extends LinearLayout {
     private final java.util.ArrayDeque<String> bossLines = new java.util.ArrayDeque<>();
 
     // ---------- 📋 Daily TS Legend (realm/daily_api.py): PB đơn → PB đội → Ải → Boss → Boss TG, rồi nhận quà ----------
-    private static final String[][] DAILY_STEPS = {{"pb_solo", "🏰 Phó bản đơn"}, {"pb_team", "🏰 Phó bản đội"}, {"pb_khan", "🏯 Bình Định Khăn Vàng"}, {"guild", "🏯 Phó bản Bang Hội (Boss quân đoàn)"},
+    static final String[][] DAILY_STEPS = {{"pb_solo", "🏰 Phó bản đơn"}, {"pb_team", "🏰 Phó bản đội"}, {"pb_khan", "🏯 Bình Định Khăn Vàng"}, {"guild", "🏯 Phó bản Bang Hội (Boss quân đoàn)"},
             {"legend", "🏯 Ải truyền thuyết"}, {"boss", "👹 Boss"}, {"world", "🌍 Boss thế giới"}, {"bossdb", "💀 Boss đặc biệt"}, {"escort", "🐎 Vận tiêu (phái khiển)"}};
     private final CheckBox[] dailyPick = new CheckBox[DAILY_STEPS.length];
     private final TextView[] dailyHead = new TextView[DAILY_STEPS.length];
@@ -1883,6 +1883,8 @@ class AccountPanel extends LinearLayout {
         card.addView(Ui.text(c, "Bấm ▶ là bot làm lần lượt từ trên xuống: Phó bản đơn → Phó bản đội → Bình Định Khăn Vàng → Phó bản Bang Hội (Boss quân đoàn, 3 lượt) → Ải truyền thuyết → Boss → "
                 + "Boss thế giới → Boss đặc biệt (1 trận) → Vận tiêu (nhận chuyến xong + phái tiếp), xong hết thì báo DONE và nhận quà nhiệm vụ "
                 + "hằng ngày. Việc nào xong thì có dấu ✓; chạm vào từng dòng để xổ ra xem chi tiết.", 12, Ui.DIM));
+        if ("VPN".equals(tab)) card.addView(Ui.text(c, "📱 Game thật (VPN): bot bấm ngay trên màn hình game bằng Trợ năng, nên bấm ▶ là bot mở game lên "
+                + "rồi tự làm. Đừng chạm màn hình lúc bot chạy; muốn ngưng thì bấm 📋 trên bảng nổi.", 12, Ui.WARN));
         card.addView(Ui.text(c, "🏰 Phó bản đơn + đội: quét trước (chưa quét được thì vào đánh), hết lượt thì mua thêm lượt tới khi "
                 + "hết lượt mua (mua tối đa), thiếu vàng thì dừng. Boss / Ải dùng AUTO thông minh và số lần thua bên "
                 + "🎪 Hoạt động; chạm dòng 🌍 Boss thế giới để cài mốc dame, tướng, skill.", 12, 0xFF8FC1FF));
@@ -2010,7 +2012,7 @@ class AccountPanel extends LinearLayout {
     private void onDailyStart(String[] only) {
         String u = lkUser.getText().toString().trim();
         String pw = lkPass.getText().toString();
-        if (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw)) { toast("Đăng nhập TS Legend trước"); return; }
+        if (!"VPN".equals(tab) && (TextUtils.isEmpty(u) || TextUtils.isEmpty(pw))) { toast("Đăng nhập TS Legend trước"); return; }
         if (lkRunning) { toast("Đang lật ô — dừng Lật ô trước"); return; }
         if (hnRunning || hnLoading) { toast("Đang ghép / tải hồn — dừng bên Hồn trước"); return; }
         if (pbRunning) { toast("Đang chạy phó bản — dừng phó bản (📋 Daily) trước"); return; }
@@ -2018,6 +2020,7 @@ class AccountPanel extends LinearLayout {
         if (partyRunning) { toast("Tab này đang ở 👥 Tổ đội — dừng bên đó trước"); return; }
         if (weekRunning) { toast("Đang đi PB tuần — dừng bên 📅 PB tuần trước"); return; }
         if (bossRunning) { toast("Đang đánh Boss / Ải — dừng bên 🎪 Hoạt động trước"); return; }
+        boolean vpn = "VPN".equals(tab);
         JSONObject o = new JSONObject();
         try {
             JSONArray st = new JSONArray();
@@ -2026,7 +2029,8 @@ class AccountPanel extends LinearLayout {
             if (st.length() == 0) { toast("Chọn ít nhất 1 việc"); return; }
             prefs.edit().putBoolean("daily_claim", dailyAutoClaim.isChecked()).apply();
             o.put("steps", st).put("claim", dailyAutoClaim.isChecked())
-                    .put("pb_mode", "sweep").put("pb_buy", true).put("max_gold", "").put("max_buys", "")
+                    .put("pb_mode", "sweep").put("pb_buy", !vpn || prefs.getBoolean("pb_buy", true))
+                    .put("max_gold", vpn ? prefs.getString("pb_gold", "0") : "").put("max_buys", vpn ? prefs.getString("pb_max_buys", "0") : "")
                     .put("smart", prefs.getBoolean("boss_smart", true)).put("max_losses", prefs.getString("boss_max_loss", "3"))
                     .put("pet", prefs.getInt("wb_pet", 0)).put("wb_rules", wbRules())
                     .put("wb_goal", goalText());
@@ -2036,8 +2040,14 @@ class AccountPanel extends LinearLayout {
         dailyNext = 0;
         dailyRunning = true;
         refreshDaily();
-        Py.call(x -> { if (!x.optBoolean("ok")) { dailyRunning = false; toast(x.optString("error")); refreshDaily(); } pollDaily(); },
-                "daily_start", tab, u, pw, o.toString());
+        Py.call(x -> {
+            if (!x.optBoolean("ok")) { dailyRunning = false; toast(x.optString("error")); refreshDaily(); }
+            if (x.optBoolean("open_game")) {                 // game 2.7: bot bấm ngay trên màn hình game nên phải đưa game lên trước
+                Intent g = getContext().getPackageManager().getLaunchIntentForPackage(GameVpn.pkg(getContext()));
+                if (g != null) getContext().startActivity(g);
+            }
+            pollDaily();
+        }, "daily_start", tab, u, pw, o.toString());
     }
 
     private void pollDaily() {
