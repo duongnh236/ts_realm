@@ -43,6 +43,8 @@ public class TapService extends AccessibilityService {
         if (p.equals("com.android.systemui")) return;
         // bảng nổi của bot nằm trên game: chỉ tính khi mở hẳn app bot
         if (p.equals(getPackageName()) && !String.valueOf(e.getClassName()).endsWith("Activity")) return;
+        // bàn phím, thông báo nổi, thanh công cụ của máy ảo: lớp khung của Android, không phải màn hình của app
+        if (String.valueOf(e.getClassName()).startsWith("android.")) return;
         front = p;
     }
 
@@ -51,7 +53,30 @@ public class TapService extends AccessibilityService {
     /** App đang mở phía trước là game (để bot không chạm nhầm vào app khác). */
     public static boolean gameFront() {
         TapService s = self;
-        return s != null && (front.equals(GameVpn.GAME_PKG) || front.equals(GameVpn.pkg(s)));
+        if (s == null) return false;
+        String p = frontPkg();
+        return p.equals(GameVpn.GAME_PKG) || p.equals(GameVpn.pkg(s));
+    }
+
+    /**
+     * Tên gói app đang ở phía trước, "" = chưa biết. Hỏi thẳng Android cửa sổ đang hoạt động (chỉ đọc tên gói). Sự kiện đổi
+     * cửa sổ chỉ là dự phòng: bàn phím, thanh công cụ nổi của máy ảo cũng báo sự kiện, còn lúc chúng đóng thì game không
+     * báo lại, nên trước đây bot tưởng game không ở phía trước (máy ảo cloud 25/12).
+     */
+    public static String frontPkg() {
+        TapService s = self;
+        if (s == null) return "";
+        try {
+            android.view.accessibility.AccessibilityNodeInfo n = s.getRootInActiveWindow();
+            String p = n == null || n.getPackageName() == null ? "" : n.getPackageName().toString();
+            if (!p.isEmpty() && !p.equals("com.android.systemui") && !p.equals(s.getPackageName())) return p;
+        } catch (Exception ignored) {}
+        return front;
+    }
+
+    /** Android 11 trở lên mới cho Trợ năng chụp màn hình (📋 Daily cần nhìn màu nút). */
+    public static boolean canShot() {
+        return android.os.Build.VERSION.SDK_INT >= 30;
     }
 
     @Override

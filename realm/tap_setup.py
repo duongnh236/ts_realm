@@ -142,7 +142,8 @@ class Setup:
         elif not self.t.c.alive:
             why = "game mất kết nối"
         elif not self.front():
-            why = "game không ở phía trước màn hình"
+            from .tap_fight import front_name
+            why = "game không ở phía trước màn hình (đang thấy: %s)" % front_name()
         elif self.t.fighter is not None and self.t.fighter.battle:
             why = "đang vào trận"
         elif any(at > self.began for at, _p in list(self.t.c.walk_log)[-3:]):

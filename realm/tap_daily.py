@@ -505,6 +505,14 @@ class Daily(Setup):
 _RUN = None
 
 
+def _can_shot():
+    from . import tap_fight as TF
+    try:
+        return bool(TF._java("canShot"))
+    except Exception:
+        return True
+
+
 def running():
     return _RUN is not None and _RUN.running
 
@@ -521,6 +529,8 @@ def toggle(tap):
         return False, "chưa thấy game nối server (bật VPN trước khi đăng nhập game)"
     if not TF.ready():
         return False, "bật Trợ năng cho TS Realm trước"
+    if not _can_shot():
+        return False, "máy này dưới Android 11 nên bot không nhìn được màn hình: Daily chưa chạy được, đánh trận vẫn được"
     if tap.fighter is not None and tap.fighter.battle:
         return False, "đang trong trận, đánh xong hãy bấm"
     if TS.running():

@@ -70,6 +70,14 @@ def game_front():
         return False
 
 
+def front_name():
+    """Tên gói app Android báo đang ở phía trước (để xem nhật ký biết vì sao bot không chạm)."""
+    try:
+        return str(_java("frontPkg")) or "chưa rõ"
+    except Exception:
+        return "chưa rõ"
+
+
 def ready():
     from .legend_walk import tap_ready
     return tap_ready()
@@ -244,7 +252,7 @@ class TapTurn:
         if not orders:
             return False
         if not self.front():
-            self._say("👆 game không ở phía trước màn hình: bot không chạm")
+            self._say("👆 game không ở phía trước màn hình (đang thấy: %s): bot không chạm" % front_name())
             return False
         self.lay = self.lay or screen_layout()
         units = self.t.fighter.units
