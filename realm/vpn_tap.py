@@ -758,7 +758,7 @@ def vpn_tap_daily(opts="{}"):
         o = json.loads(opts or "{}")
     except ValueError:
         o = {}
-    ok, msg = tap_daily.toggle(_TAP, tap_daily.options(o))
+    ok, msg = tap_daily.toggle(_TAP, tap_daily.options(o), wait=True)
     return json.dumps({"ok": ok, "msg": msg}, ensure_ascii=False)
 
 

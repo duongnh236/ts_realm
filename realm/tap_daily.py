@@ -1323,8 +1323,22 @@ def start_for(r, o, steps, fight=False):
     return {"ok": True, "open_game": True}
 
 
-def toggle(tap, opts=None):
-    """Bấm 📋 Daily: chạy; đang chạy thì dừng. -> (ok, câu báo)."""
+def _when_seen(tap, opts):
+    """Android 8-10: người dùng vừa được hỏi quyền nhìn màn hình; cho phép và về lại game thì tự chạy, khỏi bấm lần 2."""
+    from . import tap_fight as TF
+    end = time.time() + 60
+    while time.time() < end and not running():
+        if _can_shot() and TF.game_front():
+            time.sleep(1.0)
+            ok, msg = toggle(tap, opts)
+            tap._line("📋 " + msg)
+            return
+        time.sleep(0.5)
+
+
+def toggle(tap, opts=None, wait=False):
+    """Bấm 📋 Daily: chạy; đang chạy thì dừng. ``wait``: phải xin quyền nhìn màn hình thì được cho là tự chạy.
+    -> (ok, câu báo)."""
     global _RUN
     from . import tap_fight as TF
     from . import tap_setup as TS
@@ -1340,6 +1354,9 @@ def toggle(tap, opts=None):
             asked = bool(TF._java("askShot"))
         except Exception:
             asked = False
+        if asked and wait:
+            threading.Thread(target=_when_seen, args=(tap, opts), daemon=True, name="tap-ask").start()
+            return True, "Android dưới 11: bấm Bắt đầu ngay ở hộp vừa hiện, bot tự chạy tiếp"
         return False, ("Android dưới 11 phải cho bot nhìn màn hình: bấm Bắt đầu ngay ở hộp vừa hiện, về game rồi bấm lại"
                        if asked else "chưa xin được quyền nhìn màn hình: tắt rồi bật lại Trợ năng cho TS Realm")
     if tap.fighter is not None and tap.fighter.battle:
