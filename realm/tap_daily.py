@@ -456,6 +456,11 @@ class Daily(Setup):
     # ---- Boss, Ải truyền thuyết
     def panel_open(self, tab, name):
         """Mở bảng Phó bản (nếu chưa mở) ở tab ``name``."""
+        if self.pb_open:                                    # bảng khác che hoặc đã bị đóng: màu tab không còn tin được
+            got = self.see("pb")
+            if got is None:
+                return False
+            self.pb_open = got["pb"]
         if not self.pb_open:
             if not self.open(PB_BTN, "pb", 0x2F, 0x01):
                 return False
