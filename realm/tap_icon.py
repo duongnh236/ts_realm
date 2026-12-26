@@ -4,7 +4,7 @@ Chụp màn hình 1 lần, đọc màu từng ô nhỏ (4 đơn vị giao diện
 (tap_icons.json, sinh bằng scripts/gen_tap_icons.py). Điểm giống = tương quan màu, không phụ thuộc sáng tối của màn hình.
 Không đủ giống, hoặc 2 chỗ giống ngang nhau, thì coi như không thấy: bot không bấm đoán.
 
-Lưới nút (UI_MainFunction của client): 6 cột từ mép phải, 5 hàng từ đáy, mỗi ô 70 đơn vị; icon 64 đơn vị, cao hơn tâm ô 3."""
+Lưới nút (UI_MainFunction của client): 6 cột từ mép phải, tối đa 6 hàng từ đáy, mỗi ô 70 đơn vị; icon 64 đơn vị, cao hơn tâm ô 3."""
 from __future__ import annotations
 
 import json
@@ -14,7 +14,7 @@ import os
 from . import tap_place as PL
 
 UNIT = 1.8155                               # px của 1 đơn vị giao diện trên máy đo 2400x1080
-COLS, ROWS = 6, 5
+COLS, ROWS = 6, 6
 WIDE, TALL, CELL = 16, 10, 4                # icon chia 16 x 10 ô (bỏ phần dưới, có tên nút đè lên)
 PAD = 1                                     # xê dịch thử mỗi phía, tính bằng ô
 SURE, APART = 0.6, 0.15                     # điểm thấp nhất để tin, và phải hơn chỗ giống nhì chừng này
