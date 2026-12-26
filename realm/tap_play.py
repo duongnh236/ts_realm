@@ -24,6 +24,7 @@ FLIP_X, FLIP_Y, FLIP_D = 1200, 554, 145.2                       # tâm bảng 5x
 FLIP_NEW, FLIP_COIN = (576, 945), (1794, 849)
 SPIN_NEW, SPIN_COIN = (701, 880), (1853, 516)              # nút "Đổi 1 lần"; kế bên (518, 880) là "Tự đổi", ở giữa là khe trống
 SPIN = {"x1": (1750, 702), "x2": (1750, 811), "x3": (1750, 920)}
+RESET_PRICE = 3                                                 # vàng 1 lần đổi bảng Xổ Quà (file VPN 26/12)
 SPIN_SECS = 4.5                                                 # quay + úp bảng xong mới bấm tiếp được
 YES, NO = (1924, 944), (724, 944)
 MAX_X, INPUT_UP = 1409, {"bag": 102, "gold": 193}               # nút Max: cột x, cao hơn nút đồng ý bao nhiêu px
@@ -273,12 +274,17 @@ class Wheel(W.Wheel):
     def __init__(self, d, c, log=print):
         super().__init__(c, log)
         self.b = Board(d, "vongquay", (0x48, W.OPEN))
+        self.free = False                                       # vừa quay xong: lần làm mới tới miễn phí
 
     def open(self, timeout=6.0):
         self._clear("board")
         return self.take("board", timeout) if self.b.show() else None
 
     def reset(self, max_price=None):
+        # "Lần sau không nhắc nữa" đang bật thì bấm là trả luôn: hết mức vàng thì đừng bấm, trừ lượt miễn phí ngay sau khi quay
+        if max_price is not None and max_price < RESET_PRICE and not self.free:
+            raise RuntimeError("hết mức vàng làm mới")
+        self.free = False
         self._clear("us1", "us2", "board")
         t0 = time.time()
         b = self.b.press(SPIN_NEW, 0x54, 0x01, 10.0)
@@ -298,6 +304,7 @@ class Wheel(W.Wheel):
         self.b.ready = time.time() + SPIN_SECS
         if hit is None:
             return None
+        self.free = True
         self.take("board", 3)
         cells = {e["pos"]: e for e in before}
         return [cells.get(p, {"pos": p, "item": 0, "qty": 0, "tier": 0}) for p in hit]
