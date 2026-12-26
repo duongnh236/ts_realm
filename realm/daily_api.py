@@ -213,7 +213,7 @@ def _do_step(r, key, user, pw, o):
         # tới khi server báo đã mua tối đa; thiếu vàng thì legend_pb dừng cả lượt chạy.
         opts = {"kind": PB_KIND[key], "mode": o.get("pb_mode", "sweep"),
                 "buy": key != "pb_khan" and bool(o.get("pb_buy", True)), "smart": smart,
-                "max_gold": o.get("max_gold", ""), "max_buys": o.get("max_buys", "")}
+                "max_gold": o.get("max_gold", ""), "max_buys": o.get("max_buys", ""), "khan_runs": o.get("khan_runs", 1)}
         res = json.loads(pb_api.pb_start(r.tab, user, pw, json.dumps(opts)))
         sub, is_boss = pb_api, False
     else:
@@ -570,7 +570,7 @@ def _server_view(r, c):
         if key == "pb_khan":
             step["items"] = [dict(it, done=(P.runs_done(c, i) or 0) > 0, state="đã đi %d lượt hôm nay" % (P.runs_done(c, i) or 0))
                              for it, i in zip(step["items"], used)]
-            step["note"] = "Đi tới khi server báo hết lượt (tối đa 3), không mua thêm"
+            step["note"] = "Đi đúng số lượt đã nhập ở dòng Khăn Vàng"
             continue
         step["note"] = "Theo server lúc đăng nhập%s: đã đi %d/%d PB — bấm ▶ thì bot chỉ đi PB chưa đi, PB đã đi thì " \
                        "chỉ mua thêm lượt" % ((" (nhân vật cấp %d)" % lv) if lv else "", n, len(used))

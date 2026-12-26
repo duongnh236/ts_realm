@@ -106,13 +106,13 @@ def pb_start(tab, user, pw, opts_json="{}"):
             r.add("Bắt đầu phó bản %s: %s, %s, vàng tối đa %s%s" % (
                 {"solo": "đơn", "team": "đội", "chain": "Bình Định Khăn Vàng"}.get(kind, "đơn + đội"),
                 "quét (chưa quét được thì đánh)" if mode == "sweep" and kind != "chain" else "luôn vào đánh",
-                "đi tới khi server báo hết lượt" if kind == "chain" else "mua thêm lượt tới khi hết lượt mua" if buy else "không mua thêm lượt",
+                "tối đa %d lượt hôm nay" % (_int(o.get("khan_runs")) or 1) if kind == "chain" else "mua thêm lượt tới khi hết lượt mua" if buy else "không mua thêm lượt",
                 max_gold or "∞", (", mua tối đa %d lượt/PB" % max_buys) if max_buys else "")
                   + " · " + fight_label(c, smart))
             from .vpn_tap import guard
             with guard(c, [0x0D04], r.add, "chặn lệnh rời phó bản của game trong lúc bot chạy (bảng kết quả cứ đóng)"):
                 P.run(c, ids=ids, mode=mode, buy=buy, max_gold=max_gold, max_buys=max_buys, log=r.add,
-                      should_stop=r.stop.is_set, state=r.st, smart=smart)
+                      should_stop=r.stop.is_set, state=r.st, smart=smart, chain_runs=_int(o.get("khan_runs")) or 1)
         except Exception as e:
             r.error = str(e)
             r.add("Lỗi: %s" % e)

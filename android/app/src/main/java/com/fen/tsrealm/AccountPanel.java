@@ -136,6 +136,8 @@ class AccountPanel extends LinearLayout {
         build(c);
         restore();
         refreshButtons();
+        // app mở lại là Python quên rule: gửi ngay, đừng đợi mở trang ⚔ (26/12 bot đánh kiểu Tự động cả buổi)
+        if (legend) Py.call(x -> {}, "lg_rules_set", tab, rules().toString());
     }
 
     // ---------- giao diện ----------
@@ -1877,6 +1879,7 @@ class AccountPanel extends LinearLayout {
     private TextView dailyState, dailyLog, missionsHead;
     private LinearLayout missionsBody;
     private Button dailyGo, dailyStop, dailyClaim;
+    private EditText khanRuns;
     private CheckBox dailyAutoClaim, giftAuto;
     private TextView giftState;
     private Button giftNow;
@@ -1938,6 +1941,16 @@ class AccountPanel extends LinearLayout {
                 if (wbBox.getParent() != null) ((android.view.ViewGroup) wbBox.getParent()).removeView(wbBox);
                 wbBox.setVisibility(VISIBLE);
                 dailyBody[i].addView(wbBox);
+            }
+            if ("pb_khan".equals(DAILY_STEPS[i][0])) {           // số lượt nằm ngay dưới dòng, khỏi xổ ra
+                khanRuns = Ui.number(c, "1", prefs.getString("khan_runs", "1"));
+                onEdit(khanRuns, v -> prefs.edit().putString("khan_runs", v).apply());
+                LinearLayout kr = Ui.row(c);
+                kr.setPadding(Ui.dp(c, 28), Ui.dp(c, 2), Ui.dp(c, 4), 0);
+                kr.addView(Ui.text(c, "Số lượt Khăn Vàng mỗi ngày (lượt đầu miễn phí, từ lượt 2 mua bằng vàng)", 12, Ui.DIM),
+                        new LinearLayout.LayoutParams(0, -2, 1f));
+                kr.addView(khanRuns, new LinearLayout.LayoutParams(Ui.dp(c, 64), -2));
+                card.addView(kr);
             }
             card.addView(dailyBody[i]);
         }
@@ -2039,7 +2052,7 @@ class AccountPanel extends LinearLayout {
                     .put("pb_mode", "sweep").put("pb_buy", !vpn || prefs.getBoolean("pb_buy", true))
                     .put("max_gold", vpn ? prefs.getString("pb_gold", "0") : "").put("max_buys", vpn ? prefs.getString("pb_max_buys", "0") : "")
                     .put("smart", prefs.getBoolean("boss_smart", true)).put("max_losses", prefs.getString("boss_max_loss", "3"))
-                    .put("pet", prefs.getInt("wb_pet", 0)).put("wb_rules", wbRules())
+                    .put("khan_runs", khanRuns.getText().toString().trim()).put("pet", prefs.getInt("wb_pet", 0)).put("wb_rules", wbRules())
                     .put("wb_goal", goalText());
         } catch (Exception ignored) {}
         pushRules();
@@ -3314,7 +3327,6 @@ class AccountPanel extends LinearLayout {
     private boolean rulePolling, ruleDeploying;
     private long ruleTouchedAt;
     private int ruleTick;
-    private boolean rulesPushed;
     private String ruleShown = "";                      // chỉ vẽ lại thẻ khi đội hình / chọn đổi                         // vừa bấm ra trận / nghỉ: chưa lấy lại theo server
     private final Runnable ruleDeployNow = this::onRuleDeploy;
 
@@ -3465,7 +3477,6 @@ class AccountPanel extends LinearLayout {
                     + (fight ? "⚔ Đang trong trận: cho nghỉ sẽ làm sau trận. " : "")
                     + (x.optBoolean("pending") ? "⏳ Còn việc đổi đội hình đợi hết trận. " : "")
                     + "Bấm ô rule để đổi, chip skill (rule 🎯) để chọn / bỏ, giữ lâu chip xem hiệu ứng.");
-            if (!rulesPushed) { rulesPushed = true; pushRules(); }   // app mở lại: Python chưa có rule đã lưu
             ruleRoster = x;
             renderWb();
             String sel0 = ruleDeploySel.toString();

@@ -406,7 +406,7 @@ final class GameOverlay {
                 JSONArray st = new JSONArray();
                 for (String[] d : AccountPanel.DAILY_STEPS) if (sp.getBoolean("daily_" + d[0], true)) st.put(d[0]);
                 o.put("steps", st).put("pb_buy", sp.getBoolean("pb_buy", true)).put("max_gold", sp.getString("pb_gold", "0"))
-                        .put("max_buys", sp.getString("pb_max_buys", "0")).put("max_losses", sp.getString("boss_max_loss", "3"))
+                        .put("max_buys", sp.getString("pb_max_buys", "0")).put("khan_runs", sp.getString("khan_runs", "1")).put("max_losses", sp.getString("boss_max_loss", "3"))
                         .put("pet", sp.getInt("wb_pet", 0)).put("wb_goal", sp.getString("lg_wb_goal", "100000"))
                         .put("wb_rules", new JSONObject(sp.getString("wb_rules", "{}")));
             } catch (Exception ignored) {}

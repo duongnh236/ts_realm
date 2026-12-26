@@ -417,6 +417,8 @@ class Daily(TE.Events, Setup):
     # ---- mua thêm lượt bằng vàng (theo mục 🏰 Phó bản của app: có mua không, tối đa mấy lượt, mấy vàng)
     def buying(self, k, kind):
         o = self.opts
+        if kind == "event":                                     # Khăn Vàng: ô số lượt riêng ở dòng của nó trong Daily, tính cả lượt đã đi hôm nay
+            return bool(o.get("buy")) and not self.poor and TC.runs(self.t.c, EVENT) < o.get("khan_runs", 1)
         n = self.bought.get((kind, k), 0)
         return bool(o.get("buy")) and not self.poor and n < (o.get("max_buys") or 99)
 
@@ -721,7 +723,8 @@ class Daily(TE.Events, Setup):
                     n, most, "{:,}".format(res.get(1, 0)), "{:,}".format(total), " / mốc {:,}".format(goal) if goal else ""))
             return True
         finally:
-            c.rules = old
+            from .legend_rules import rules_for
+            c.rules = rules_for("VPN") or old                   # fen có thể vừa đổi rule trong lúc đánh boss
             w.detach()
 
     def meet_boss(self, near):
@@ -1237,8 +1240,10 @@ class Daily(TE.Events, Setup):
         return True
 
     def khan(self):
-        n = P.runs_done(self.t.c, EVENT)
-        if not n or self.buying(0, "event"):
+        n, most = TC.runs(self.t.c, EVENT), self.opts.get("khan_runs", 1)
+        if n >= most:
+            self.say("Khăn Vàng hôm nay đã đi %d/%d lượt, bỏ qua" % (n, most))
+        elif not n or self.buying(0, "event"):
             self.walks[("event", 0)] = EVENT, not n
         return True
 
@@ -1276,6 +1281,7 @@ class Daily(TE.Events, Setup):
         if round(self.ratio * self.high) != PL.W or self.high != H:
             self.shift = (0, -2, 2, -4, 4)
         c = self.t.c
+        c.khan_runs = self.opts.get("khan_runs", 1)             # tap_count hiện "đã đi / số lượt đã nhập"
         c.listeners.append(self._listen)
         try:
             self.say("bắt đầu, đừng chạm màn hình (%dx%d)" % (round(self.ratio * self.high), self.high))
@@ -1324,7 +1330,7 @@ def options(o):
         return int(x) if str(x).strip().isdigit() else 0
 
     return {"steps": [str(k) for k in o["steps"]] if "steps" in o else None, "buy": str(o.get("pb_buy", True)).lower() == "true",
-            "max_gold": num(o.get("max_gold", 0)), "max_buys": num(o.get("max_buys", 0)), "max_losses": num(o.get("max_losses", 3)),
+            "max_gold": num(o.get("max_gold", 0)), "max_buys": num(o.get("max_buys", 0)), "max_losses": num(o.get("max_losses", 3)), "khan_runs": num(o.get("khan_runs", 1)) or 1,
             "wb_goal": num(o.get("wb_goal", 0)), "to_floor": num(o.get("to_floor", 0)), "path": str(o.get("path") or ""), "wb_pet": num(o.get("pet", 0)), "wb_rules": o.get("wb_rules") or {}}
 
 

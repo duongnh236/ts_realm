@@ -17,7 +17,7 @@ import time
 
 from . import tap_layout
 from . import tap_place as PL
-from .legend_smartai import ATTACK, npc_info, skill, skill_name
+from .legend_smartai import ATTACK, PEOPLE, controllable, npc_info, pet_skills, skill, skill_name
 
 PACE = (0.2, 0.3, 0.45, 0.6)    # giây giữa 2 cú chạm, từ nhanh tới chậm. Đo 25/12: 0,2 ăn hết, 0,17 cũng ăn (1 lần thử)
 START = 0                       # bắt đầu ở mức này; chạm hụt / ra sai skill thì chậm lại 1 mức, trơn tru thì nhanh lên 1 mức
@@ -29,6 +29,7 @@ MAX_WRONG = 3                   # 1 đơn vị ra sai skill liền từng này l
 REST = 3                        # game từ chối skill lần đầu: nghỉ skill đó từng này lượt (có thể đang hồi); lần 2 thì tới hết trận;
                                 # trận khác lại bị nữa thì bỏ tới khi bật lại AUTO (Bạch Hổ của Trụ Vương 25/12: 14 lần không lần nào được)
 SWAPS = 3                       # 1 lượt đổi skill tối đa từng này lần cho 1 đơn vị, sau đó đánh thường
+LEFT_WAIT = 2.0                 # ra lệnh hết rồi mà từng này giây server chưa đánh, lại có con bị bỏ qua: xem _leftover
 NPC_KEYS = 10                   # số phím 1 hàng (game 2.7: võ tướng cũng 10 phím, ảnh 25/12)
 
 # Gọi thêm võ tướng giữa trận (Boss quân đoàn), đo 25/12: nút Võ Tướng -> bảng -> nút "Nghỉ" ở hàng của ô túi, không hỏi lại.
@@ -118,6 +119,7 @@ class TapTurn:
         self.paused = False             # đang mở 📍 setup nút: không chạm
         self.summon = None              # (ô nhân vật, mã võ tướng, ô túi) cần gọi lượt này
         self.look = None                # hàm đọc màu màn hình (tap_daily._colors)
+        self.no_key = {}                # đơn vị -> các skill chọn đã báo là chưa có phím
         self.no_pick = set()            # đơn vị đã báo skill chọn không có trên phím
         self.out = []                   # (giờ, op, sub, thân) các gói game vừa gửi
         self.edits = []                 # các lần game đổi phím tắt: (loại, trang, phím, mã) (tap_setup đợi ở đây)
@@ -213,7 +215,7 @@ class TapTurn:
             return "attack"
         if isinstance(sid, tuple):
             return self._hot("it", sid[1])
-        if self._resting(u, sid):
+        if self._resting(u, sid) or not self.t.fighter.can_summon(u, sid):
             return None
         if u.main:
             return self._hot("hk", sid)
@@ -269,6 +271,13 @@ class TapTurn:
         """Rule "Skill chọn" mà không skill nào đã chọn nằm trên phím (vd chỉ chọn đặc kỹ): đánh kiểu Tự động bằng các
         skill bấm được, thay vì đánh thường cả trận."""
         ks = (rule or {}).get("skills") or []
+        if (rule or {}).get("mode") == "pick" and ks:
+            lost = [k for k in ks if k in self._learned(u) and not self._key(u, k) and not self._resting(u, k)
+                    and self.t.fighter.can_summon(u, k)]
+            if lost and self.no_key.get(u.npc) != lost:
+                self.no_key[u.npc] = lost
+                self._say("👆 %s đã chọn %s mà chưa có trên phím tắt nên không bấm được%s" % (
+                    self.t.fighter._who(u), ", ".join(skill_name(k) for k in lost), ": bấm ⚙ Tự cài phím" if u.main else ""))
         if (rule or {}).get("mode") != "pick" or not ks or any(self._key(u, k) for k in ks):
             return rule
         if u.npc not in self.no_pick:
@@ -276,6 +285,11 @@ class TapTurn:
             self._say("👆 %s: %s không có trên phím tắt, tạm đánh kiểu Tự động" % (
                 self.t.fighter._who(u), ", ".join(skill_name(k) for k in ks)))
         return dict(rule, mode="smart")
+
+    def _learned(self, u):
+        """Skill đơn vị đang có, kể cả skill chưa nằm trên phím."""
+        f = self.t.fighter
+        return f.my_skills if u.main else pet_skills(u.npc, f.pets.get(u.npc)) + list(f.extras_of(u))
 
     def has_item(self, iid):
         self.lay = self.lay or screen_layout()
@@ -311,17 +325,20 @@ class TapTurn:
         if self.smooth >= SMOOTH and i and self.failed.get(PACE[i - 1], 0) < MAX_SLOW:
             self.gap, self.smooth = PACE[i - 1], 0
 
-    def _press_all(self, tid, pos, names):
-        """Chạm lần lượt ``names`` rồi đợi game gửi lệnh của ô ``pos``. Lệnh tới muộn của lần bấm trước cũng tính."""
+    def _press_all(self, tid, pos, names, before=()):
+        """Chạm lần lượt ``names`` rồi đợi game gửi lệnh của ô ``pos``. Lệnh tới muộn của lần bấm trước cũng tính.
+        Ô khác ngoài ``before`` có lệnh = game đang hỏi con khác: thôi bấm, trả False."""
+        came = lambda: bool(self.t.acted - set(before))
         for name in names:
-            if pos in self.t.acted:
-                return True
+            if came():
+                return pos in self.t.acted
             if not self._ok(tid) or not self.press(*self.lay[name]):
                 return False
             self.pressed = time.time()
-            if name != names[-1] and self._wait(tid, self.gap, lambda: pos in self.t.acted):
-                return True
-        return bool(self._wait(tid, 1.2 if self.gap < GAP else 2.0, lambda: pos in self.t.acted))
+            if name != names[-1] and self._wait(tid, self.gap, came):
+                return pos in self.t.acted
+        self._wait(tid, 1.2 if self.gap < GAP else 2.0, came)
+        return pos in self.t.acted
 
     def call_pet(self, pos, npc, slot):
         self.summon = (tuple(pos), npc, slot)
@@ -404,8 +421,10 @@ class TapTurn:
         """Chạm hết lệnh của lượt ``tid``. False = dừng giữa chừng."""
         orders, self.orders = self.orders, {}
         summon, self.summon = self.summon, None
-        if self.paused or not orders and not summon:
+        if self.paused:
             return False
+        if not orders and not summon:
+            return self._leftover(tid)
         if not self.front():
             self._say("👆 game không ở phía trước màn hình (đang thấy: %s): bot không chạm" % front_name())
             return False
@@ -419,7 +438,7 @@ class TapTurn:
                 foe = next((v.pos for v in list(units.values()) if not v.ally and v.alive), None)
                 if foe is not None:
                     orders[summon[0]] = (foe, ATTACK)
-        for pos in sorted(orders, key=lambda p: (not (units.get(p) and units[p].main), p[0] * 5 + p[1])):
+        for pos in sorted(orders, key=self._turn_of):
             u, (tpos, sid) = units.get(pos), orders[pos]
             if u is None or pos in self.t.acted:
                 continue
@@ -427,11 +446,33 @@ class TapTurn:
             if not got:
                 return False
             self._wait(tid, self.gap - time.time() + self.pressed)  # game chuyển sang đơn vị kế, đổi hàng phím skill
+        return self._leftover(tid)
+
+    def _turn_of(self, p):
+        """Thứ tự game hỏi lệnh: nhân vật trước, rồi theo ô."""
+        u = self.t.fighter.units.get(p)
+        return not (u and u.main), p[0] * 5 + p[1]
+
+    def _leftover(self, tid):
+        """Con bot tưởng đang bị khống chế mà thật ra đã hết thì game vẫn đợi lệnh (tới 30 giây): bấm Đánh cho nó 1 lần."""
+        f = self.t.fighter
+        units = list(f.units.values())
+        left = [u.pos for u in units if u.mine and u.alive and not controllable(u) and u.pos not in self.t.acted]
+        foe = next((u.pos for u in units if not u.ally and u.alive), None)
+        if not left or foe is None or any(u.kind in PEOPLE and u.ally and not u.main for u in units):
+            return True                                             # đi chung người khác thì lượt còn mở là đang đợi họ
+        if self._wait(tid, LEFT_WAIT) is False:
+            return True
+        self.lay = self.lay or screen_layout()
+        if self.front():
+            self._press_all(tid, min(left, key=self._turn_of), ["attack", "u%d_%d" % foe], set(self.t.acted))
         return True
 
     def _command(self, tid, u, tpos, sid):
-        """Ra lệnh cho 1 đơn vị; game từ chối skill thì đổi skill khác. False = dừng lượt này."""
+        """Ra lệnh cho 1 đơn vị; game từ chối skill thì đổi skill khác. False = dừng lượt này. Game gửi lệnh của con đứng sau =
+        nó không hỏi con này (đang bị khống chế mà bot chưa biết, 26/12: 102 lệnh sai skill): bỏ qua, không tính là từ chối."""
         pos, units, who = u.pos, self.t.fighter.units, 0 if u.main else u.npc
+        before = set(self.t.acted)
         for swap in range(SWAPS + 1):
             foe = next((v.pos for v in list(units.values()) if not v.ally and v.alive), None)
             key = self._key(u, sid)
@@ -463,7 +504,17 @@ class TapTurn:
                             names = [tgt]
                     self._slow()
                     self._say("👆 game chưa nhận lệnh ô %s: bấm lại lần %d" % (pos, i - opening))
-                done = self._press_all(tid, pos, names)
+                for _s in units.keys() | {pos}:
+                    done = self._press_all(tid, pos, names, before)
+                    stray = self.t.acted - before - {pos}
+                    if done or not stray:
+                        break
+                    if any(self._turn_of(p) > self._turn_of(pos) for p in stray):
+                        self._say("👆 game không hỏi lệnh %s lượt này: bỏ qua" % self.t.fighter._who(u))
+                        return True
+                    before |= stray                                 # game vừa hỏi con đứng trước (bot tưởng nó bị khống chế): giờ mới tới con này
+                    names = [key, tgt]
+                    self._wait(tid, self.gap)
                 if done or not self._ok(tid):
                     break
             if done:

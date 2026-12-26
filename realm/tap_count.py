@@ -88,8 +88,9 @@ def view(c):
                 n = None
             rows.append((P.DUNGEONS[i]["name"], n, 1 + BUYS, "miễn phí 1, mua %d/%d" % (bought, BUYS)))
         out[key] = rows
-    out["pb_khan"] = [(P.DUNGEONS[KHAN]["name"], runs(c, KHAN) or (None if P.runs_done(c, KHAN) is None else 0), 1 + BUYS,
-                       "miễn phí 1, mua %d/%d" % (Q.runs_today(c, "b%d:" % KHAN), BUYS))]
+    n = runs(c, KHAN)                                           # server bán không giới hạn (26/12: 9 lượt, lượt nào cũng 100 vàng)
+    out["pb_khan"] = [(P.DUNGEONS[KHAN]["name"], n or (None if P.runs_done(c, KHAN) is None else 0),
+                       max(n, getattr(c, "khan_runs", 1)), "miễn phí 1, đã mua %d" % Q.runs_today(c, "b%d:" % KHAN))]
     out["guild"] = [("Boss quân đoàn", got(""), Q.MAX_RUNS, "")]
     for key in ("legend", "boss"):
         out[key] = [(B.stage_name(key, i), got("p%d:" % i), 1, "") for i in B.MODES[key]["ids"]]

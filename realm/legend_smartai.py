@@ -94,6 +94,10 @@ UNTARGETABLE = {1, 2}             # đóng băng / bị thổi bay
 SOFT_BAD = {173, 174, 185}        # hỗn loạn, phản bội, khiêu khích
 REFLECT = {103, 110, 112, 118}
 BARRIER = {101, 117}
+# Skill triệu hồi -> đồ phải đeo ở ô Đặc thù; không đeo thì game báo "Không thể sử dụng kỹ năng này" và không gửi lệnh
+# (client Lua FightField.SetConSkill, Item.CheckSummonEquip). Bạch Hổ của Trụ Vương 25-26/12: 18 lần không lần nào được
+SUMMON = {10016: (23086, 23135), 11016: (23087, 23136), 12016: (23088, 23137), 13015: (23089, 23138),
+          22011: (23361, 23367), 23011: (23362, 23368)}
 BEATS = {1: 2, 2: 3, 3: 4, 4: 1, 7: 8, 8: 7}     # Địa > Thủy > Hỏa > Phong > Địa; Quang <-> Ám
 
 CONFIG = {
@@ -526,6 +530,24 @@ def weapon_skill(nid, info):
         if on and mn and _base_name(on) != _base_name(mn):
             return None                                  # vũ khí của võ tướng khác: không có skill
     return sid
+
+
+def controllable(u):
+    """Game có hỏi lệnh đơn vị này không (FightField.CheckCanAct): bị khoá cứng (ô 221 mã 1-100) hay hỗn loạn / phản bội /
+    khiêu khích thì game nhảy thẳng sang con kế."""
+    return u.alive and not 1 <= u.seal <= 100 and u.faint not in SOFT_BAD
+
+
+def has_summon(sid, info=None, worn=None):
+    """Đang đeo đồ cần cho skill triệu hồi ``sid``? ``info``: võ tướng (S:0f-08); ``worn``: đồ nhân vật {vị trí: món}. Chưa
+    biết đồ thì coi như có."""
+    need = SUMMON.get(sid)
+    if not need:
+        return True
+    if info is not None:
+        b = info.get("equip_raw") or b""
+        return not b or any(struct.unpack_from("<HI", b, i) in ((n, 1) for n in need) for i in range(len(b) - 5))
+    return not worn or any(it.get("id") in need for it in worn.values())
 
 
 def soul_skills(nid, souls):
@@ -1108,6 +1130,9 @@ class SmartAI:
         return None
 
     def _decide(self, me, sks, units, rule, mode, auto):
+        only = mode == "pick" and bool(rule.get("skills"))      # 🎯 Skill chọn: lo đội cũng chỉ bằng skill đã tick (Dương 26/12)
+        if only:
+            sks = [x for x in sks if x in rule["skills"]]
         if auto or mode == "smart":
             got = self.team_care(me, sks, units, rule=rule)
             if got:
@@ -1409,6 +1434,7 @@ class Fighter:
         self.banned = set()
         self.errors = 0
         self.lines = []                 # nhật ký quyết định gần nhất (cho app)
+        self._no_summon = set()         # (võ tướng, skill triệu hồi) đã báo thiếu đồ
         self._listed = {}               # võ tướng -> dòng danh sách skill đã ghi
         for key in ((0x08, 0x0D), (0x0F, 0x08)):    # skill nhân vật + võ tướng gửi lúc đăng nhập (trước khi gắn)
             pkt = (getattr(client, "last_pkts", None) or {}).get(key)
@@ -1779,7 +1805,17 @@ class Fighter:
         if u.mine and getattr(self.c, "signed", False) and self.c.taps is not None:
             sks = self.c.taps.reach(u, sks)      # game 2.7: chỉ bấm được skill trên phím tắt (tap_fight)
         key = "nv" if u.main else u.npc
-        return [s for s in sks if (key, s) not in self.banned and (key, s) not in self.refused_now]
+        return [s for s in sks if self.can_summon(u, s) and (key, s) not in self.banned and (key, s) not in self.refused_now]
+
+    def can_summon(self, u, sid):
+        if sid not in SUMMON:
+            return True
+        ok = has_summon(sid, None if u.main else self.pets.get(u.npc) or {},
+                        ((getattr(self.c, "inv", None) or {}).get("char") if u.main else None))
+        if not ok and (u.npc, sid) not in self._no_summon:
+            self._no_summon.add((u.npc, sid))
+            self._say("⚠️ %s không đeo đồ triệu hồi nên game không cho dùng %s: bot bỏ qua skill này" % (self._who(u), skill_name(sid)))
+        return ok
 
     def _tag(self, u, sid):
         t = self.extras_of(u).get(sid) if u is not None else None
@@ -1816,8 +1852,8 @@ class Fighter:
     def _call_pet(self, skip):
         """Gọi 1 võ tướng đang mang mà chưa có trên sân (C:13-01 thay lệnh nhân vật lượt này). Con đã ra sân rồi chết thì
         không gọi lại; gọi 3 lần không ra thì thôi. -> ô nhân vật nếu đã gọi, None nếu không."""
-        me = next((u for u in self.units.values() if u.main and u.alive), None)
-        if me is None or me.pos in skip or me.seal in HARD:
+        me = next((u for u in self.units.values() if u.main and controllable(u)), None)
+        if me is None or me.pos in skip:
             return None
         here = {u.rid for u in self.units.values() if u.mine and not u.main}
         for n in here:
@@ -1871,7 +1907,10 @@ class Fighter:
                 if self.turns - t > 7:
                     setattr(u, STATUS_ATTR[k], 0)
                     del u.st_at[k]
-        mine = sorted((u for u in units if u.mine and u.alive and u.seal not in HARD and u.pos not in skip),
+        for u in units:
+            if u.mine and u.alive and u.faint in SOFT_BAD and u.pos not in skip:
+                self._say("[L%d] 😵 %s đang bị hỗn loạn: lượt này game không cho ra lệnh, bỏ qua" % (self.turns, self._who(u)))
+        mine = sorted((u for u in units if u.mine and controllable(u) and u.pos not in skip),
                       key=lambda u: not u.main)
         foes = [u for u in units if not u.ally and u.alive]
         if not mine or not foes:
@@ -1883,6 +1922,8 @@ class Fighter:
         self.ai.can = {"hp": False, "sp": False}
         for u in mine:                      # đội có ai dùng được skill hồi máu / hồi SP lượt này (không thì dùng thuốc)
             ks, ru = self.skills_of(u), self.rule_of(u)
+            if (ru or {}).get("mode") == "pick" and ru.get("skills"):
+                ks = [k for k in ks if k in ru["skills"]]
             for kind in ("hp", "sp"):
                 for k in care_pool(ks, ru, kind):
                     sd = skill(k) or {}

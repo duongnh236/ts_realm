@@ -151,6 +151,7 @@ public class GameVpn extends VpnService {
             tap = Python.getInstance().getModule("realm.vpn_tap");
             java.io.File dir = getExternalFilesDir("captures");
             if (dir == null) dir = new java.io.File(getFilesDir(), "captures");
+            Py.callNow("lg_rules_set", "VPN", getSharedPreferences("tab_VPN", MODE_PRIVATE).getString("lg_rules", "{}"));   // rule ⚔ phải có trước trận đầu
             tap.callAttr("start", dir.getAbsolutePath(), host, serverPort);
             Builder b = new Builder()
                     .setSession("TS Realm · Game thật")

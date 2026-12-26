@@ -388,7 +388,7 @@ class Dungeon:
 
 # ---------------------------------------------------------------- vòng chạy
 def run(client, ids=None, mode="sweep", buy=True, max_gold=None, max_buys=None, log=print,
-        should_stop=lambda: False, state=None, sleep=time.sleep, smart=False):
+        should_stop=lambda: False, state=None, sleep=time.sleep, smart=False, chain_runs=1):
     """Với mỗi PB đơn trong ``ids`` (mặc định tất cả): dùng hết lượt (quét; chưa có dấu quét thì đánh) rồi mua
     thêm lượt và dùng tiếp tới khi server báo đã mua tối đa / hết ngân sách ``max_gold``.
     ``mode``: "sweep" (quét, không quét được thì đánh) hoặc "fight" (luôn vào đánh).
@@ -443,7 +443,7 @@ def run(client, ids=None, mode="sweep", buy=True, max_gold=None, max_buys=None, 
                 fill_lineup(client, log=lambda m: log("  " + m), stop=should_stop)
             while not should_stop():
                 if chain:
-                    n, cap = runs_done(client, did), daily_max(did)
+                    n, cap = runs_done(client, did), min(chain_runs, daily_max(did))
                     if tries >= cap or (n is not None and n >= cap and not _in_team_pb(d, did)):
                         row["note"] = row["note"] or "đủ %d lượt hôm nay" % cap
                         log("  ⏹ %s: đủ %d lượt hôm nay" % (dname(did), cap))
