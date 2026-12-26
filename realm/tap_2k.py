@@ -1,7 +1,8 @@
-"""🗼 2K bằng Trợ năng (game 2.7): leo tiếp từ tầng nhân vật đang đứng, theo đúng tuyến đường và thứ tự trận của
-tower2k.Climb.
+"""🗼 2K bằng Trợ năng (game 2.7): vào tháp rồi leo theo đúng tuyến đường và thứ tự trận của tower2k.Climb; đang đứng trong
+tháp thì leo tiếp từ đó.
 
-Phần tập trung (bay tới tháp, qua sảnh, mời đội) chưa biết đường bấm: fen vào tháp và lập đội tay, rồi bot leo.
+Vào tháp: S.Kiện -> dòng Nhị Kiều (tap_event.find_blank: dòng duy nhất không có icon quà, thứ 4 và Chủ nhật 08:00-23:00) -> Vào
+(C:4d-03 ``01 00``) -> sảnh 12921 -> cổng -> điểm tập trung 12922. Mời đội chưa biết đường bấm: bot chờ người chơi mời tay.
 Đi bộ = kéo cần gạt (tap_old.TapClient.tap_walk); bước vào vùng quái / cổng thì game tự báo server. Trang thoại thường: chạm
 khung thoại 1 lần, game tự gửi C:14-06 (client Lua UICheck, chạm chỗ nào cũng qua trang). Mấy tầng lên bằng cách nói chuyện với
 NPC (12934, 12939, 12949, 12954) và boss tầng cuối: bot dừng chờ người chơi chạm NPC."""
@@ -14,16 +15,10 @@ from . import tower2k as tk
 from .legend_tower2k import LegendTower
 from .tap_old import TapClient, TapError
 
+ACTIVITY = b"\x01\x00"          # mã hoạt động Nhị Kiều trong C:4d-03
 TALK = (1300, 1000)             # khung thoại ở đáy màn hình; chỉ chạm khi server vừa gửi trang thoại
 TALK_PAGE = 1                   # kiểu trang S:14-01..06: 1 = nói, chạm để qua; 3 vào trận, 5 chờ cả đội, 6 hỏi
 NPC_WAIT = 600                  # giây chờ người chơi chạm NPC
-
-
-def ready(c):
-    """"" = leo được ngay, không thì lý do."""
-    if c.scene in [f["scene"] for f in tk.climb_floors()]:
-        return ""
-    return "Game 2.7: fen vào tháp 2K và lập đội bằng tay trước (fen làm đội trưởng), đứng trong tháp rồi bấm lại, bot leo tiếp"
 
 
 def way(steps, path, pos):
@@ -141,19 +136,72 @@ class TapTower(LegendTower):
         return True
 
 
+def enter(t, daily, stop):
+    """Đưa nhân vật tới điểm tập trung 12922; đang ở tầng nào của tháp thì ở nguyên. -> True, None = hôm nay chưa mở, False."""
+    if t.current_map in [f["scene"] for f in tk.climb_floors()]:
+        return True
+    if t.current_map != tk.ENTRY_MAP:
+        row = daily.find_blank()
+        if row is None:
+            if daily.row_missing and daily._ok():
+                daily.shut((2002, 66), "hoatdong")
+                return None
+            return False
+        b = daily.press_send(row, "hoatdong", 0x4D, 0x03)
+        if b is None or bytes(b[:2]) != ACTIVITY:
+            daily.why = daily.why if b is None else "bấm nhầm dòng trong bảng Hoạt động"
+            return False
+        if not t._wait(lambda: t.current_map == tk.ENTRY_MAP, 25.0):
+            daily.why = daily.why or "server không đưa tới sảnh 2K"
+            return False
+        daily.sleep(2.5)                        # đợi game vẽ map
+    gate = tk.route()[0]["steps"][0]
+    for _i in range(2):
+        t.tap_walk(gate["path"], stop)
+        if t.current_map != tk.ENTRY_MAP or t._gate(*gate["path"][-1], gate["idx"], tk.START_MAP, 60.0):
+            break
+    if t.current_map == tk.START_MAP:
+        return True
+    daily.why = daily.why or "không qua được cổng vào tháp 2K"
+    return False
+
+
+def gather(t, daily, stop):
+    """Bấm Tập trung (có tên người cần mời): chờ người chơi mời tay đủ đội hoặc bấm Chạy luôn."""
+    o = daily.opts
+    want, go, st = o.get("want") or 0, o.get("go"), o["status"]
+    if not want or go is None or t.current_map != tk.START_MAP:
+        return
+    daily.say("👉 Tới điểm tập trung 2K: fen mời %d người vào đội bằng tay, đủ đội là bot leo, hoặc bấm Chạy luôn" % want)
+    st.update(phase="gather", state="Chờ fen mời đội")
+    while not stop.is_set() and not go.is_set() and not (o.get("auto") and len(t.party_members) > want):
+        st["party_size"] = len(t.party_members) or 1
+        daily.sleep(0.5)
+
+
 def climb(daily):
     """Mục "2k" của Daily.plan. -> True = xong, False = ``daily.why``."""
     import threading
     o, stop = daily.opts, threading.Event()
     st = o.get("status") if o.get("status") is not None else {}
-    daily.why = ready(daily.t.c)
-    if daily.why:
-        return False
+    o["status"], daily.why = st, ""
     daily.inside, t = True, TapTower(daily)
     watch = threading.Thread(target=lambda: _watch(daily, stop), daemon=True, name="tap-2k")
     watch.start()
     try:
-        st.update(phase="run", state="Bắt đầu leo", resume=True)
+        st.update(phase="run", state="Vào tháp")
+        inside = t.current_map not in (tk.START_MAP, tk.ENTRY_MAP) and t.current_map in tk.tower_scenes()
+        got = enter(t, daily, stop)
+        if not got:
+            if got is None:
+                daily.why = ""
+                st.update(phase="stopped", state="2K hôm nay chưa mở")
+                daily.skip.append("2K chưa mở (thứ 4 và Chủ nhật, 08:00 tới 23:00)")
+            else:
+                st.update(phase="stopped", state="Không vào được tháp 2K: " + daily.why)
+            return got is None
+        gather(t, daily, stop)
+        st.update(phase="run", state="Bắt đầu leo", resume=inside)
         done, why = tk.Climb(t, stop, max_fails=o.get("max_fails") or tk.MAX_FAILS, status=st, say=daily.say).run()
     except TapError as e:
         done, why = False, str(e)

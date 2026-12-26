@@ -52,6 +52,8 @@ for _side, _ys, _x, _dy, _top, _c in ((LEFT, LEFT_Y, LEFT_X, 0, 22, (184, 219, 2
         for _n, _icons in _side.items():
             SEE["%s_%d" % (_n, _k)] = [(x, _y + _dy, 36, 36, c) for x, c in _icons]
             ROWS.setdefault(_n, []).append(("%s_%d" % (_n, _k), "vao%d_%d" % (_x, _k), (_x, _y)))
+for _k, _y in enumerate(LEFT_Y):                     # dòng không có icon quà (Nhị Kiều)
+    SEE["trong_%d" % _k] = [(x, _y, 36, 36, (236, 241, 248)) for x in (1172, 1226, 1280, 1334)]
 LD_MASTER, LD_SAY = (1770, 335), (2158, 822)         # Chủ Đài Chiến lúc vừa được đưa tới, nút Nói (hàng 2 nút)
 LD_WIN = re.compile("(?:ชนะชั้นที่|[Tt]hắng tầng|[Qq]ua tầng)\\s*(\\d+)")   # server đang dịch dần chữ Thái sang tiếng Việt
 EVENTS, MENU = (2190, 630), (2330, 1010)
@@ -117,6 +119,25 @@ class Events:
                     return xy if got[lit] else "tắt"
             self.sleep(1.0)                                     # icon có lúc tải chậm hơn bảng
         self.why, self.row_missing = "không thấy dòng cần bấm trong bảng Hoạt động", True
+        return None
+
+    def find_blank(self):
+        """Dòng Nhị Kiều: dòng duy nhất của cột trái không có icon quà mà nút Vào sáng (ảnh cả 7 ngày). Icon tải chậm thì dòng
+        khác cũng trông trống, nên phải thấy đúng 1 dòng như vậy ở 2 lần nhìn cách nhau 2 giây. -> tâm nút hoặc None."""
+        self.row_missing = False
+        if not self.menu() or not self.tap_see(self.icon("sukien", EVENTS), "hoatdong", 0.25, PL.CORNER):
+            return None
+        last = None
+        for _i in range(4):
+            self.sleep(2.0)
+            got = self.see(*["%s%d" % (n, k) for k in range(len(LEFT_Y)) for n in ("trong_", "vao%d_" % LEFT_X)])
+            if got is None:
+                return None
+            rows = [k for k in range(len(LEFT_Y)) if got["trong_%d" % k] and got["vao%d_%d" % (LEFT_X, k)]]
+            if len(rows) == 1 and rows == last:
+                return LEFT_X, LEFT_Y[rows[0]]
+            last = rows
+        self.why, self.row_missing = "không thấy dòng Nhị Kiều đang mở trong bảng Hoạt động", True
         return None
 
     def old(self, mode):

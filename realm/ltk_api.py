@@ -113,15 +113,15 @@ def ltk_tabs():
 
 
 def _tap_start(tab, opts):
-    from . import tap_2k, tap_daily
-    c = sess.alive(tab)
-    why = tap_2k.ready(c) if c is not None else "chưa thấy game nối server"
-    if why:
-        return {"ok": False, "error": why}
+    from . import tap_daily
+    if sess.alive(tab) is None:
+        return {"ok": False, "error": "chưa thấy game nối server"}
     r = _Run(tab, "leader")
     r.st.update(phase="run", state="Bắt đầu leo")
     fails = str(opts.get("max_fails") or "").strip()
-    out = tap_daily.start_for(r, {}, ["2k"], status=r.st, max_fails=int(fails) if fails.isdigit() else 0)
+    out = tap_daily.start_for(r, {}, ["2k"], status=r.st, max_fails=int(fails) if fails.isdigit() else 0,
+                              go=r.go, want=len([n for n in opts.get("names") or [] if str(n or "").strip()]),
+                              auto=opts.get("auto_start", True) is not False)
     if out["ok"]:
         _RUNS[tab] = r
     return out
