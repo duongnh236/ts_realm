@@ -1,0 +1,181 @@
+"""🗼 2K bằng Trợ năng (game 2.7): leo tiếp từ tầng nhân vật đang đứng, theo đúng tuyến đường và thứ tự trận của
+tower2k.Climb.
+
+Phần tập trung (bay tới tháp, qua sảnh, mời đội) chưa biết đường bấm: fen vào tháp và lập đội tay, rồi bot leo.
+Đi bộ = kéo cần gạt (tap_old.TapClient.tap_walk); bước vào vùng quái / cổng thì game tự báo server. Trang thoại thường: chạm
+khung thoại 1 lần, game tự gửi C:14-06 (client Lua UICheck, chạm chỗ nào cũng qua trang). Mấy tầng lên bằng cách nói chuyện với
+NPC (12934, 12939, 12949, 12954) và boss tầng cuối: bot dừng chờ người chơi chạm NPC."""
+from __future__ import annotations
+
+import math
+import time
+
+from . import tower2k as tk
+from .legend_tower2k import LegendTower
+from .tap_old import TapClient, TapError
+
+TALK = (1300, 1000)             # khung thoại ở đáy màn hình; chỉ chạm khi server vừa gửi trang thoại
+TALK_PAGE = 1                   # kiểu trang S:14-01..06: 1 = nói, chạm để qua; 3 vào trận, 5 chờ cả đội, 6 hỏi
+NPC_WAIT = 600                  # giây chờ người chơi chạm NPC
+
+
+def ready(c):
+    """"" = leo được ngay, không thì lý do."""
+    if c.scene in [f["scene"] for f in tk.climb_floors()]:
+        return ""
+    return "Game 2.7: fen vào tháp 2K và lập đội bằng tay trước (fen làm đội trưởng), đứng trong tháp rồi bấm lại, bot leo tiếp"
+
+
+def way(steps, path, pos):
+    """Đường đi thật tới cuối ``path``: các điểm của tầng nối lại từ điểm gần chỗ đang đứng nhất, tới hoặc lùi. Đánh lại từ đầu
+    tầng thì đi ngược đường cũ, không cắt ngang tường."""
+    pts, end = [], None
+    for s in steps:
+        p = [tuple(q) for q in s.get("path") or ()]
+        pts += p
+        if end is None and p and p[-len(path):] == path:
+            end = len(pts) - 1
+    if end is None or not pos:
+        return path
+    at = min(range(len(pts)), key=lambda i: (math.dist(pts[i], pos), abs(end - i)))
+    return pts[at:end + 1] if at <= end else pts[end:at + 1][::-1]
+
+
+class TapTower(LegendTower):
+    """LegendTower mà mọi lệnh là cú bấm trên màn hình."""
+
+    def __init__(self, daily):
+        self.run = daily
+        super().__init__(TapClient(daily), label=getattr(daily.t.c, "char_name", None) or "VPN", log=daily.say)
+        self._n0 = self.fighter.battles
+        self._pressed = 0.0
+
+    @property
+    def pos(self):
+        return self.lc.pos
+
+    @pos.setter
+    def pos(self, _v):                          # chỗ đứng thật do game báo (C:06-01)
+        pass
+
+    def _met(self):
+        return self.fighter.battle or self.fighter.battles > self._n0
+
+    def _talk(self):
+        """Đang có trang thoại chờ chạm thì chạm qua, mỗi trang 1 lần; 5 giây còn nguyên trang đó thì chạm lại."""
+        if self._tk_dialog_open and self._tk_page_type == TALK_PAGE and not self.fighter.battle \
+                and time.time() - self._tk_page_at > 0.8 and (self._pressed < self._tk_page_at or time.time() - self._pressed > 5):
+            self._pressed = time.time()
+            self.run._tap(*TALK, wait=0.2)
+
+    def _wait(self, cond, secs):
+        end = time.time() + secs
+        while time.time() < end and not cond():
+            if not self.run._ok():
+                return False
+            self._talk()
+            self.run.sleep(0.1)
+        return bool(cond())
+
+    def _wait_combat_clear(self, idle=3.0, cap=300.0):
+        """Đợi hết trận rồi hết thoại sau trận."""
+        f = self.fighter
+        self._wait(lambda: not f.battle and time.time() - (f.ended_at or 0) >= min(idle, 1.5) and not self._tk_dialog_open, cap)
+        return not f.battle
+
+    def _adv_dialog_until_idle(self, min_n=3, gap=0.4, idle=1.5, max_wait=25.0):
+        self._wait(lambda: not self._tk_dialog_open, max_wait)
+        return 0
+
+    def tap_walk(self, path, stop):
+        path = [tuple(p) for p in path]
+        self._wait_combat_clear()
+        self._n0, self._from = self.fighter.battles, self.current_map
+        if not path:
+            return True
+        steps = next((f["steps"] for f in tk.climb_floors() if f["scene"] == self.current_map), ())
+        ok = self.lc.tap_walk(way(steps, path, self.pos), lambda: self._met() or self._tk_dialog_open, stop.is_set)
+        if not ok and self.run.why and self.run._ok():
+            self.log("2K: " + self.run.why)
+            self.run.why = ""
+        return ok
+
+    def _touch(self, idx, cond):
+        """Bước vào vùng rồi mà chưa thấy gì: lùi ra bước vào lại."""
+        if self._wait(lambda: cond() or self._tk_dialog_open, 1.0):
+            return
+        self.lc.send(0x14, 0x08, int(idx).to_bytes(2, "little"))
+
+    def fight_one(self, idx, stop, heal=None, lost_check=None):
+        f = self.fighter
+        self._touch(idx, self._met)
+        if not self._wait(self._met, 20.0 if self._tk_dialog_open else 4.0):
+            return None
+        self._wait_combat_clear(cap=900.0)
+        if not self.running or stop.is_set() or f.battle:
+            return None
+        res = f.result or "won"
+        if lost_check is not None and lost_check():
+            res = "lost"
+        self.log("2K: trận idx %d %s" % (idx, "thắng" if res == "won" else "THUA"))
+        return res
+
+    def _gate(self, x, y, idx, expected_map, timeout, presses_gap=0.7):
+        gone = lambda: self.current_map != self._from
+        self._touch(idx, gone)
+        return self._wait(gone, timeout) and expected_map in (None, self.current_map)
+
+    def tap_npc(self, to, stop):
+        """Chưa đo được chỗ đứng của NPC: đợi người chơi chạm NPC và chọn lên tầng."""
+        self.log("👉 Fen chạm NPC trong game và chọn lên tầng giúp, qua tầng là bot leo tiếp")
+        here = self.current_map
+        end = time.time() + NPC_WAIT
+        while time.time() < end and self.running and not stop.is_set():     # người chơi đang bấm: bot không chạm gì
+            if self.current_map != here:
+                return self.current_map == to
+            time.sleep(0.3)
+        return False
+
+    def finish_last_floor(self, steps, beaten):
+        self.log("👉 Xong boss tầng cuối: fen chạm boss trong game để gọi Nam / Bắc Đẩu Tinh Quân nhận quà")
+        return True
+
+
+def climb(daily):
+    """Mục "2k" của Daily.plan. -> True = xong, False = ``daily.why``."""
+    import threading
+    o, stop = daily.opts, threading.Event()
+    st = o.get("status") if o.get("status") is not None else {}
+    daily.why = ready(daily.t.c)
+    if daily.why:
+        return False
+    daily.inside, t = True, TapTower(daily)
+    watch = threading.Thread(target=lambda: _watch(daily, stop), daemon=True, name="tap-2k")
+    watch.start()
+    try:
+        st.update(phase="run", state="Bắt đầu leo", resume=True)
+        done, why = tk.Climb(t, stop, max_fails=o.get("max_fails") or tk.MAX_FAILS, status=st, say=daily.say).run()
+    except TapError as e:
+        done, why = False, str(e)
+    finally:
+        stop.set()
+        t.detach()
+        daily.inside, daily.began = False, time.time()
+    if done:
+        daily.done.append("leo xong 2K")
+        return True
+    why = daily.why or why
+    st.update(phase="stopped", state="Dừng: " + why)
+    if daily.stop or not daily._ok():
+        daily.why = why
+        return False
+    daily.skip.append("2K: " + why)             # thua đủ số lần, kẹt: đứng tại chỗ, đừng tự leo lại
+    return True
+
+
+def _watch(daily, stop):
+    """Bấm Dừng hoặc rớt mạng thì dừng Climb."""
+    while not stop.is_set():
+        if daily.stop or not daily.t.c.alive:
+            stop.set()
+        time.sleep(0.2)

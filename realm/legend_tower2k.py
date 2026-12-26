@@ -77,7 +77,9 @@ class LegendTower:
         self._label = label or getattr(lc, "user", "") or "?"
         self.log = log or (lambda m: None)
         self.member = bool(member)
-        self.fighter = AI.Fighter(lc, smart=smart, log=lambda m: self.log("  🧠 " + m) if smart else None)
+        own = getattr(lc, "tap_fighter", None)              # game 2.7 (tap_2k): dùng bộ đánh của 📡, đừng gắn thêm bộ thứ 2
+        self._shared = own is not None
+        self.fighter = own if own is not None else AI.Fighter(lc, smart=smart, log=lambda m: self.log("  🧠 " + m) if smart else None)
         self.state = _State(self)
         self.current_map = getattr(lc, "scene", None)
         self.pos = getattr(lc, "pos", None)
@@ -117,7 +119,8 @@ class LegendTower:
             self.lc.listeners.remove(self.on_packet)
         except ValueError:
             pass
-        self.fighter.detach()
+        if not self._shared:
+            self.fighter.detach()
 
     # ---- thuộc tính kiểu GameClient
     @property

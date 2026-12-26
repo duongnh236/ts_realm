@@ -530,6 +530,9 @@ def resample(start, path, step=STEP_LEN):
 def walk(client, path, stop):
     """Đi lại đường người chơi đã đi: điểm cách đều ~``STEP_LEN``, chờ đúng thời gian nhân vật
     đi hết đoạn (tốc độ đo từ capture ~330 đơn vị/giây) rồi gửi điểm kế -> đi liền, không khựng."""
+    go = getattr(client, "tap_walk", None)      # TS Legend 2.7 (realm/tap_2k.py): đi bằng cần gạt trong game
+    if go is not None:
+        return go(path, stop)
     cur = getattr(client, "pos", None)
     m0 = getattr(client, "current_map", None)
     for px, py in resample(cur, path):
@@ -552,6 +555,9 @@ def walk(client, path, stop):
 
 def talk_npc(client, npc, code, to, stop, timeout=45.0):
     """Nói chuyện NPC chuyển tầng: 032-002 + 020-001 [npc] -> bấm thoại -> 020-009 [code] -> đổi map."""
+    go = getattr(client, "tap_npc", None)       # TS Legend 2.7 (realm/tap_2k.py)
+    if go is not None:
+        return go(to, stop)
     start = client.current_map
     if getattr(client.state, "in_battle", False) or client.in_combat(idle_secs=1.5):
         client._wait_combat_clear(idle=3.0, cap=300.0)

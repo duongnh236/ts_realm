@@ -4230,7 +4230,7 @@ class AccountPanel extends LinearLayout {
         ltkLeader = true;
         refreshLtk();
         toast("2K: bay tới tháp và leo luôn");
-        Py.call(x -> { if (!x.optBoolean("ok")) { ltkRunning = false; toast(x.optString("error")); refreshLtk(); } pollLtk(); },
+        Py.call(x -> { if (!x.optBoolean("ok")) { ltkRunning = false; toast(x.optString("error")); refreshLtk(); } else openGame(x); pollLtk(); },
                 "ltk_start", tab, u, pw, "[]", o.toString());
     }
 
@@ -4290,7 +4290,7 @@ class AccountPanel extends LinearLayout {
         ltkLeader = true;
         refreshLtk();
         toast(mem.length() == 0 && ltkNameList().isEmpty() ? "2K: đi một mình" : "2K: đang vào tháp và mời đội…");
-        Py.call(x -> { if (!x.optBoolean("ok")) { ltkRunning = false; toast(x.optString("error")); refreshLtk(); } pollLtk(); },
+        Py.call(x -> { if (!x.optBoolean("ok")) { ltkRunning = false; toast(x.optString("error")); refreshLtk(); } else openGame(x); pollLtk(); },
                 "ltk_start", tab, u, pw, mem.toString(), o.toString());
     }
 

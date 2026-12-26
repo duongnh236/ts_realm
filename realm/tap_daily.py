@@ -24,6 +24,7 @@ from . import legend_boss as B
 from . import legend_guild as Q
 from . import legend_pb as P
 from . import legend_worldboss as WB
+from . import tap_2k as T2
 from . import tap_count as TC
 from . import tap_event as TE
 from . import tap_old as TO
@@ -1215,9 +1216,10 @@ class Daily(TE.Events, Setup):
                  "escort": ("Vận tiêu", self.escort), "loidai": ("40 NPC", self.loidai),
                  "vucsau": ("Vực Sâu", self.tower, "vucsau"), "tower": ("Luân Hồi", self.tower, "tower"),
                  "tamgioi": ("Tam Giới", self.old, "tamgioi"), "dianguc": ("18 tầng Địa Ngục", self.old, "dianguc"),
-                 "thienduong": ("18 tầng Thiên Đường", self.old, "thienduong"), "thiengioi": ("40 ải", self.old, "thiengioi")}
+                 "thienduong": ("18 tầng Thiên Đường", self.old, "thienduong"), "thiengioi": ("40 ải", self.old, "thiengioi"),
+                 "2k": ("2K", T2.climb, self)}
         keys = [k for k, _t in STEPS if self.want(k)]
-        keys += [k for k in dict.fromkeys(self.opts.get("steps") or ()) if k in TE.KEYS]
+        keys += [k for k in dict.fromkeys(self.opts.get("steps") or ()) if k in TE.KEYS + ("2k",)]
         return [(k,) + table[k] for k in keys]
 
     def item(self, key, name, fn, *args):
@@ -1338,7 +1340,7 @@ def options(o):
             "wb_goal": num(o.get("wb_goal", 0)), "to_floor": num(o.get("to_floor", 0)), "path": str(o.get("path") or ""), "wb_pet": num(o.get("pet", 0)), "wb_rules": o.get("wb_rules") or {}}
 
 
-def start_for(r, o, steps, fight=False):
+def start_for(r, o, steps, fight=False, **more):
     """Nút chạy riêng ở 🏰 Phó bản / 🎪 Hoạt động (``r``: _Run của trang đó): chạy ``steps`` của Daily, dòng nhật ký ghi vào
     ``r``, xong thì tắt ``r``. -> dict trả cho app."""
     from . import vpn_tap
@@ -1353,7 +1355,7 @@ def start_for(r, o, steps, fight=False):
         r.running = False
         r.st["state"] = run.state
 
-    ok, msg = toggle(vpn_tap._TAP, dict(options(dict(o, steps=steps)), log=r.add, fight=fight))
+    ok, msg = toggle(vpn_tap._TAP, dict(options(dict(o, steps=steps)), log=r.add, fight=fight, **more))
     if not ok:
         return {"ok": False, "error": msg}
     r.running = True

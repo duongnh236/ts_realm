@@ -112,14 +112,29 @@ def ltk_tabs():
     return _j({"tabs": out})
 
 
+def _tap_start(tab, opts):
+    from . import tap_2k, tap_daily
+    c = sess.alive(tab)
+    why = tap_2k.ready(c) if c is not None else "chưa thấy game nối server"
+    if why:
+        return {"ok": False, "error": why}
+    r = _Run(tab, "leader")
+    r.st.update(phase="run", state="Bắt đầu leo")
+    fails = str(opts.get("max_fails") or "").strip()
+    out = tap_daily.start_for(r, {}, ["2k"], status=r.st, max_fails=int(fails) if fails.isdigit() else 0)
+    if out["ok"]:
+        _RUNS[tab] = r
+    return out
+
+
 def ltk_start(leader_tab, user="", pw="", member_tabs_json="[]", opts_json="{}"):
     leader_tab = str(leader_tab)
-    if sess.locked(leader_tab):
-        return _j({"ok": False, "error": sess.LOCKED})
     try:
         opts = json.loads(opts_json or "{}")
     except ValueError:
         opts = {}
+    if sess.locked(leader_tab):                                 # game 2.7: bot bấm trong game
+        return _j(_tap_start(leader_tab, opts))
     try:
         mem_tabs = [str(t) for t in json.loads(member_tabs_json or "[]") if str(t) != leader_tab]
     except ValueError:
