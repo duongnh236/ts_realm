@@ -590,6 +590,9 @@ class LegendClient:
                 self.gold = g
             f = parse_flip(pkt)
             if f is not None:
+                for e in self.board or [] if f[0] else []:      # ô vừa lật, kể cả người chơi tự lật trong game (VPN)
+                    if e["idx"] == f[1]:
+                        e["pos"] = f[2]
                 self.events.append(("flip", f))
             for sub in (1, 2):
                 s = parse_sell(pkt, sub)
@@ -887,6 +890,8 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
             try:
                 price = c.super_refresh(max_price)
             except RuntimeError as e:
+                if halted():
+                    return "bấm dừng"
                 return "hết vàng / làm mới lỗi: %s" % e
             st["refresh"] += 1
             st["gold_spent"] += int(price or 0)
@@ -964,7 +969,7 @@ def run(account, password, want=(TICKET,), max_refresh=None, max_flips=None, max
                             st["xu_added"] += topup(cost + 2) or 0
                             sync_xu()
                             continue
-                        return stop("lật ô %d không được: %s" % (tile, why))
+                        return stop("lật ô %d không được: %s" % (tile, idx if isinstance(idx, str) else why))
                     retried_xu = False
                     opened.add(pos or tile)
                     n += 1

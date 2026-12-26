@@ -30,6 +30,7 @@ from . import tap_event as TE
 from . import tap_icon as TI
 from . import tap_old as TO
 from . import tap_place as PL
+from . import tap_play as TB
 from .legend_team import Scene, blk, scene_of
 from .tap_place import H
 from .tap_setup import FROZEN, Setup
@@ -1237,9 +1238,9 @@ class Daily(TE.Events, Setup):
                  "vucsau": ("Vực Sâu", self.tower, "vucsau"), "tower": ("Luân Hồi", self.tower, "tower"),
                  "tamgioi": ("Tam Giới", self.old, "tamgioi"), "dianguc": ("18 tầng Địa Ngục", self.old, "dianguc"),
                  "thienduong": ("18 tầng Thiên Đường", self.old, "thienduong"), "thiengioi": ("40 ải", self.old, "thiengioi"),
-                 "2k": ("2K", T2.climb, self)}
+                 "2k": ("2K", T2.climb, self), "play": (self.opts.get("title") or "Bảng", TB.play, self)}
         keys = [k for k, _t in STEPS if self.want(k)]
-        keys += [k for k in dict.fromkeys(self.opts.get("steps") or ()) if k in TE.KEYS + ("2k",)]
+        keys += [k for k in dict.fromkeys(self.opts.get("steps") or ()) if k in TE.KEYS + ("2k", "play")]
         return [(k,) + table[k] for k in keys]
 
     def item(self, key, name, fn, *args):
@@ -1312,9 +1313,11 @@ class Daily(TE.Events, Setup):
         c.listeners.append(self._listen)
         try:
             self.say("bắt đầu, đừng chạm màn hình (%dx%d)" % (round(self.ratio * self.high), self.high))
-            self.say(self.missions())
-            self.say("hôm nay đã đi: " + TC.summary(c))
-            if not V.AUTO["on"]:
+            daily = "play" not in (self.opts.get("steps") or ())    # Lật ô / Vòng Quay: khỏi in các dòng của Daily
+            if daily:
+                self.say(self.missions())
+                self.say("hôm nay đã đi: " + TC.summary(c))
+            if daily and not V.AUTO["on"]:
                 self.say("🧠 AUTO đang tắt: bot chỉ đi và vào trận, fen hoặc auto của game đánh")
             ok, here = self.calm(), next((d for d in RUN + (EVENT,) if scene_of(d) == c.scene), None)
             if ok and here:                                         # đang đứng trong phó bản (lần trước Dừng): đi nốt
@@ -1330,8 +1333,9 @@ class Daily(TE.Events, Setup):
             self.done.append("mua %d lượt hết %d vàng" % (sum(self.bought.values()), self.gold))
         for m in dict.fromkeys(self.skip + self.missed + ([] if ok else self.failed)):
             self.say("· " + m)
-        self.say(self.missions())
-        self.say("hôm nay đã đi: " + TC.summary(c))
+        if daily:
+            self.say(self.missions())
+            self.say("hôm nay đã đi: " + TC.summary(c))
         self.say(("✅ " if ok else "⏹ ngưng: %s. " % (self.why or "không rõ")) + ("đã " + ", ".join(
             m if self.done.count(m) == 1 else "%s x%d" % (m, self.done.count(m)) for m in dict.fromkeys(self.done)) if self.done else "không có gì để làm"))
 
@@ -1373,8 +1377,9 @@ def start_for(r, o, steps, fight=False, **more):
             if r.stop.is_set():
                 run.stop = True
             time.sleep(0.5)
+        if r.st is not None:
+            r.st["state"] = run.state
         r.running = False
-        r.st["state"] = run.state
 
     ok, msg = toggle(vpn_tap._TAP, dict(options(dict(o, steps=steps)), log=r.add, fight=fight, **more))
     if not ok:

@@ -239,7 +239,7 @@ def run(c, want=(), mode="x3", target=1, max_gold=None, max_spins=None, auto_buy
                "coins_spent": 0, "bought": 0, "got": {}})
     want = set(want or ())
     w = wheel or Wheel(c, log=log)
-    cost = MODES[mode][1]
+    cost, floor = MODES[mode][1], getattr(w, "floor", 0)
     label = MODES[mode][2]
 
     def good(board):
@@ -273,7 +273,8 @@ def run(c, want=(), mode="x3", target=1, max_gold=None, max_spins=None, auto_buy
                 return stop("mất kết nối")
             if target and len(st["wins"]) >= target:
                 return stop("đã trúng siêu cấp %d lần" % len(st["wins"]))
-            if not good(w.board):
+            ok = good(w.board)
+            if not ok and (w.coins or 0) >= floor:
                 left = None if max_gold is None else max_gold - st["gold_spent"]
                 if left is not None and left <= 0:
                     return stop("hết ngân sách vàng làm mới (%d vàng)" % max_gold)
@@ -293,12 +294,12 @@ def run(c, want=(), mode="x3", target=1, max_gold=None, max_spins=None, auto_buy
                     quiet = 0
                 time.sleep(_human(0.6, 1.3))
                 continue
-            if max_spins is not None and st["spins"] >= max_spins:
+            if ok and max_spins is not None and st["spins"] >= max_spins:
                 return stop("đủ %d lần quay" % max_spins)
-            if (w.coins or 0) < cost:
+            if (w.coins or 0) < (cost if ok else floor):
                 if not auto_buy:
                     return stop("hết xu quay (còn %s, cần %d để %s)" % (w.coins, cost, label))
-                need = cost - (w.coins or 0)
+                need = max(1, cost - (w.coins or 0))
                 if w.bag_coins() > 0:
                     res = w.buy(w.bag_coins(), "bag")
                 else:
@@ -318,7 +319,10 @@ def run(c, want=(), mode="x3", target=1, max_gold=None, max_spins=None, auto_buy
                 continue
             t = top_cell(w.board)
             c0 = w.coins
-            hits = w.spin(mode)
+            try:
+                hits = w.spin(mode)
+            except RuntimeError as e:                           # bấm trên màn hình (tap_play)
+                return stop(str(e))
             if hits is None:
                 return stop("server không trả kết quả quay (hết xu?)")
             st["spins"] += 1

@@ -777,7 +777,7 @@ class AccountPanel extends LinearLayout {
         lkLog.setText("");
         lkRunning = true;
         refreshLohk();
-        Py.call(x -> { if (!x.optBoolean("ok")) { lkRunning = false; toast(x.optString("error")); } pollLohk(); },
+        Py.call(x -> { if (!x.optBoolean("ok")) { lkRunning = false; toast(x.optString("error")); } openGame(x); pollLohk(); },
                 "lohk_start", tab, u, pw, o.toString());
     }
 
@@ -1024,6 +1024,7 @@ class AccountPanel extends LinearLayout {
         Py.call(x -> {
             if (!x.optBoolean("ok")) { lkTopupBusy = false; toast(x.optString("error")); }
             else toast("Đang nạp " + x.optInt("count", n) + " xu đỏ…");
+            openGame(x);
             refreshLohk();
             pollLohk();
         }, "lohk_topup", tab, String.valueOf(n), source, maxPrice);
@@ -2209,7 +2210,7 @@ class AccountPanel extends LinearLayout {
         spBuy = Ui.button(c, "🪙  Mua xu", Ui.WARN);
         spBuy.setOnClickListener(v -> {
             String n = spBuyN.getText().toString().trim();
-            Py.call(x -> { if (!x.optBoolean("ok")) toast(x.optString("error")); pollSpin(); }, "spin_buy", tab, n, "auto");
+            Py.call(x -> { if (!x.optBoolean("ok")) toast(x.optString("error")); openGame(x); pollSpin(); }, "spin_buy", tab, n, "auto");
         });
         br.addView(spBuy);
         card.addView(br);
@@ -2260,7 +2261,7 @@ class AccountPanel extends LinearLayout {
         spOpen = Ui.button(c, "🔄  Xem bảng", Ui.ACCENT);
         spGo.setOnClickListener(v -> onSpinStart());
         spStop.setOnClickListener(v -> Py.call(x -> pollSpin(), "spin_stop", tab));
-        spOpen.setOnClickListener(v -> Py.call(x -> { if (!x.optBoolean("ok")) toast(x.optString("error")); pollSpin(); }, "spin_open", tab));
+        spOpen.setOnClickListener(v -> Py.call(x -> { if (!x.optBoolean("ok")) toast(x.optString("error")); openGame(x); pollSpin(); }, "spin_open", tab));
         r.addView(spGo);
         r.addView(spStop);
         r.addView(spOpen);
@@ -2350,7 +2351,7 @@ class AccountPanel extends LinearLayout {
         } catch (Exception ignored) {}
         spRunning = true;
         refreshSpin();
-        Py.call(x -> { if (!x.optBoolean("ok")) { spRunning = false; toast(x.optString("error")); refreshSpin(); } pollSpin(); },
+        Py.call(x -> { if (!x.optBoolean("ok")) { spRunning = false; toast(x.optString("error")); refreshSpin(); } openGame(x); pollSpin(); },
                 "spin_start", tab, u, pw, o.toString());
     }
 

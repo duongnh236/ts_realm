@@ -23,7 +23,7 @@ def alive(tab):
     return c if c is not None and c.alive else None
 
 
-LOCKED = "🔒 game bản 2.7 không cho bot gửi lệnh nên mục này chưa chạy được ở chế độ VPN (mới có 🧠 AUTO đánh trận; ⚙ Tự cài phím và 📋 Daily)"
+LOCKED = "🔒 game bản 2.7 không cho bot gửi lệnh nên mục này chưa chạy được ở chế độ VPN (mới có 🧠 AUTO đánh trận; ⚙ Tự cài phím, 📋 Daily, 🎰 Lật ô, 🎡 Vòng Quay)"
 
 
 def locked(tab):

@@ -156,6 +156,8 @@ def lohk_start(tab, user, pw, opts_json="{}"):
     buy_budget = _int(o.get("topup_gold")) or 0
     spent = {"gold": 0}
 
+    tap = sess.locked(tab)                          # game 2.7: bot bấm trong bảng Lật Ô (tap_play)
+
     def auto_topup(cost):
         """Hết xu đỏ giữa chừng: nạp Xu Đỏ trong túi trước, rồi mua bằng vàng trong ngân sách."""
         c = r.client
@@ -170,18 +172,25 @@ def lohk_start(tab, user, pw, opts_json="{}"):
                 r.add("Hết xu đỏ, không còn Xu Đỏ trong túi và hết ngân sách mua (%d/%d vàng)"
                       % (spent["gold"], buy_budget))
                 return 0
-            res = c.topup(n, "gold", max_price=left)
+            res = c.topup(min(n, cost - (c.counter or 0)) if tap else n, "gold", max_price=left)
             spent["gold"] += res.get("price", 0) if res["ok"] else 0
         if not res["ok"]:
             r.add("Tự nạp xu đỏ không được: %s" % res["error"])
             return 0
+        if res["error"]:                           # bấm từng xu, dở chừng thì dừng
+            r.add("Tự nạp xu đỏ dừng giữa chừng: %s" % res["error"])
         r.add("🪙 Tự nạp %d xu đỏ (%s) -> lò có %s xu"
               % (res["added"], "từ túi" if res["source"] == "bag" else "mua %s vàng" % res["price"], c.counter))
         return res["added"]
 
-    def work():
+    def work(d=None):
         try:
             c = sess.alive(tab)
+            if d is not None:
+                from . import tap_play
+                c = tap_play.Furnace(d, c)
+                if not c.b.show():
+                    raise RuntimeError(d.why or "không mở được bảng Lật Ô")
             if c is None:                          # chưa đăng nhập (hoặc rớt): đăng nhập lại, dùng chung với tab Hồn
                 c = sess.connect(tab, user, pw, log=r.add)
             r.client = c
@@ -200,10 +209,19 @@ def lohk_start(tab, user, pw, opts_json="{}"):
             r.error = str(e)
             r.add("Lỗi: %s" % e)
         finally:
-            r.running = False
+            r.running = d is not None              # chạy trong Daily: đóng bảng xong start_for mới tắt
 
+    if tap:
+        return _j(_tap(r, work, "Lật ô"))
     threading.Thread(target=work, name="lohk-%s" % tab, daemon=True).start()
     return _j({"ok": True})
+
+
+def _tap(r, job, title):
+    """Chạy ``job(d)`` trong Daily (bấm trên màn hình game)."""
+    from . import tap_daily
+    r.running = False
+    return tap_daily.start_for(r, {}, ["play"], job=job, title=title)
 
 
 def lohk_stop(tab):
@@ -211,7 +229,7 @@ def lohk_stop(tab):
     if r:
         r.stop.set()
         c = r.client
-        if c is not None:                          # đang chờ server thì cắt luôn
+        if c is not None and not sess.locked(tab):     # đang chờ server thì cắt luôn
             threading.Timer(3.0, lambda: r.running and c.close()).start()
     return _j({"ok": True})
 
@@ -255,8 +273,14 @@ def lohk_topup(tab, count, source="auto", max_price=""):
         r = _RUNS[tab] = _Run()
     _TOPUP[tab] = True
 
-    def work():
+    def work(d=None):
         try:
+            c = sess.alive(tab)
+            if d is not None:
+                from . import tap_play
+                c = tap_play.Furnace(d, c)
+                if not c.b.show():
+                    raise RuntimeError(d.why or "không mở được bảng Lật Ô")
             res = c.topup(n, str(source or "auto"), max_price=mp)
             if res["ok"]:
                 r.add("🪙 Đã nạp %d xu đỏ %s -> lò có %s xu, vàng còn %s, Xu Đỏ trong túi %d"
@@ -269,6 +293,10 @@ def lohk_topup(tab, count, source="auto", max_price=""):
         finally:
             _TOPUP[tab] = False
 
+    if sess.locked(tab):
+        out = _tap(r, work, "Nạp xu đỏ")
+        _TOPUP[tab] = False                        # bận hay không đã có r.running
+        return _j(dict(out, count=n))
     threading.Thread(target=work, name="topup-%s" % tab, daemon=True).start()
     return _j({"ok": True, "count": n})
 

@@ -125,14 +125,33 @@ def spin_prizes():
     return _j({"list": sorted(rows.values(), key=lambda r: r["name"])})
 
 
+def _tap(tab, r, title, fn):
+    """Game 2.7: chạy ``fn(bánh xe)`` trong Daily, bấm trên màn hình game (tap_play)."""
+    from . import tap_daily, tap_play
+
+    def job(d):
+        c = sess.alive(tab)
+        old = _WHEELS.get(tab)
+        if old is not None:
+            old.detach()
+        w = _WHEELS[tab] = tap_play.Wheel(d, c)
+        if old is not None and old.c is c:
+            w.board, w.coins = old.board, old.coins
+        fn(w)
+
+    return tap_daily.start_for(r, {}, ["play"], job=job, title=title)
+
+
 def _bg(tab, r, what, fn):
     if r.running or r.busy:
         return _j({"ok": False, "error": "đang %s" % (r.busy or "chạy")})
+    if sess.locked(tab):
+        return _j(_tap(tab, r, what, fn))
     r.busy = what
 
     def work():
         try:
-            fn()
+            fn(_wheel(tab))
         except Exception as e:
             r.add("❌ %s lỗi: %s" % (what, e))
         finally:
@@ -149,7 +168,7 @@ def spin_open(tab):
     if w is None:
         return _j({"ok": False, "error": "chưa kết nối TS Legend — đăng nhập trước"})
 
-    def fn():
+    def fn(w):
         b = w.open()
         if b is None:
             r.add("❌ Không mở được bảng Vòng Quay")
@@ -174,8 +193,8 @@ def spin_buy(tab, count, source="auto"):
     if not n:
         return _j({"ok": False, "error": "nhập số xu muốn mua"})
 
-    def fn():
-        if w.coins is None:
+    def fn(w):
+        if w.coins is None or hasattr(w, "b"):      # bấm trên màn hình: bảng phải đang mở
             w.open()
         res = w.buy(n, src)
         if res["ok"]:
@@ -210,10 +229,11 @@ def spin_start(tab, user, pw, opts_json="{}"):
     r.running = True
     r.st = {}
 
-    def work():
+    def work(w=None):
+        tap = w is not None
         try:
             c = sess.alive(tab) or sess.connect(tab, user, pw, log=r.add)
-            w = _wheel(tab)
+            w = w or _wheel(tab)
             names = ", ".join(L.item_name(i) for i in sorted(want)) if want else "bất kỳ"
             r.add("▶ Bắt đầu: siêu cấp cần = %s · %s · dừng khi trúng %s lần · vàng làm mới tối đa %s%s"
                   % (names, W.MODES[mode][2], _int(o.get("target")) or "∞", _int(o.get("max_gold")) or "∞",
@@ -230,8 +250,11 @@ def spin_start(tab, user, pw, opts_json="{}"):
         except Exception as e:
             r.add("❌ Lỗi: %s" % e)
         finally:
-            r.running = False
+            r.running = tap                         # chạy trong Daily: đóng bảng xong start_for mới tắt
 
+    if sess.locked(tab):
+        r.running = False
+        return _j(_tap(tab, r, "Vòng Quay", work))
     threading.Thread(target=work, name="spin-%s" % tab, daemon=True).start()
     return _j({"ok": True})
 
