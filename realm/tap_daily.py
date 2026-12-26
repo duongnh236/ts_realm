@@ -1373,6 +1373,13 @@ def start_for(r, o, steps, fight=False, **more):
         return {"ok": False, "error": "📋 Daily đang chạy, dừng trước"}
 
     def wait(run):
+        if run is None:                                         # Android 8-10: đang hỏi quyền nhìn màn hình
+            msg = _when_seen(vpn_tap._TAP, opts, r.stop.is_set)
+            if msg:
+                r.add("❌ " + msg)
+                r.running = False
+                return
+            run = _RUN
         while run.running:
             if r.stop.is_set():
                 run.stop = True
@@ -1381,25 +1388,33 @@ def start_for(r, o, steps, fight=False, **more):
             r.st["state"] = run.state
         r.running = False
 
-    ok, msg = toggle(vpn_tap._TAP, dict(options(dict(o, steps=steps)), log=r.add, fight=fight, **more))
+    opts = dict(options(dict(o, steps=steps)), log=r.add, fight=fight, **more)
+    ok, msg = toggle(vpn_tap._TAP, opts, wait=lambda: None)
     if not ok:
         return {"ok": False, "error": msg}
+    asking = not running() and not _can_shot()
+    if asking:
+        r.add(msg)
     r.running = True
-    threading.Thread(target=wait, args=(_RUN,), daemon=True, name="tap-wait").start()
-    return {"ok": True, "open_game": True}
+    threading.Thread(target=wait, args=(None if asking else _RUN,), daemon=True, name="tap-wait").start()
+    return {"ok": True, "open_game": not asking}                # đang hỏi quyền thì đừng mở game đè lên hộp hỏi
 
 
-def _when_seen(tap, opts):
-    """Android 8-10: người dùng vừa được hỏi quyền nhìn màn hình; cho phép và về lại game thì tự chạy, khỏi bấm lần 2."""
+def _when_seen(tap, opts, halted=lambda: False):
+    """Android 8-10: người dùng vừa được hỏi quyền nhìn màn hình; cho phép xong (ShotActivity mở lại game) thì tự chạy, khỏi bấm
+    lần 2. -> "" = đã chạy, không thì lý do."""
     from . import tap_fight as TF
     end = time.time() + 60
     while time.time() < end and not running():
+        if halted():
+            return "đã dừng"
         if _can_shot() and TF.game_front():
             time.sleep(1.0)
             ok, msg = toggle(tap, opts)
             tap._line("📋 " + msg)
-            return
+            return "" if ok else msg
         time.sleep(0.5)
+    return "" if running() else "chưa cho phép nhìn màn hình, hoặc chưa về lại game"
 
 
 def toggle(tap, opts=None, wait=False):
@@ -1420,6 +1435,8 @@ def toggle(tap, opts=None, wait=False):
             asked = bool(TF._java("askShot"))
         except Exception:
             asked = False
+        if asked and callable(wait):                            # start_for tự đợi
+            return True, "Android dưới 11: bấm Bắt đầu ngay ở hộp vừa hiện, bot tự chạy tiếp"
         if asked and wait:
             threading.Thread(target=_when_seen, args=(tap, opts), daemon=True, name="tap-ask").start()
             return True, "Android dưới 11: bấm Bắt đầu ngay ở hộp vừa hiện, bot tự chạy tiếp"

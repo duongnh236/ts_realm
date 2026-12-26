@@ -251,8 +251,9 @@ def _tap_start(opts_json):
         o = {}
     if tap_daily.running():
         return _j({"ok": False, "error": "Daily đang chạy rồi"})
-    ok, msg = tap_daily.toggle(vpn_tap._TAP, tap_daily.options(o))
-    return _j({"ok": ok, "error": "" if ok else msg, "open_game": ok})
+    ok, msg = tap_daily.toggle(vpn_tap._TAP, tap_daily.options(o), wait=True)
+    # Android 8-10 đang hỏi quyền nhìn màn hình thì đừng mở game đè lên hộp hỏi: ShotActivity mở sau khi cho phép
+    return _j({"ok": ok, "error": "" if ok else msg, "open_game": ok and tap_daily.running()})
 
 
 def daily_start(tab, user, pw, opts_json="{}"):
