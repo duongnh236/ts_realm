@@ -1141,9 +1141,14 @@ class AccountPanel extends LinearLayout {
         refreshPb();
     }
 
-    /** Game 2.7: bot bấm ngay trên màn hình game nên vừa chạy là đưa game lên trước. */
+    /** Game 2.7: bot bấm ngay trên màn hình game nên vừa chạy là đưa game lên trước. Bảng nổi 📋 giữ focus bàn phím: mở lại
+     *  game lúc nó còn hiện thì game không nhận lại được focus và đứng hình (26/12 15:48, 3 lần), nên cất bảng trước, và
+     *  game đang ở trước rồi thì thôi, đừng mở lại. */
     private void openGame(JSONObject x) {
         if (!x.optBoolean("open_game")) return;
+        boolean over = GameOverlay.panelOut();
+        GameOverlay.returnPanel();
+        if (over && TapService.gameFront()) return;
         Intent g = getContext().getPackageManager().getLaunchIntentForPackage(GameVpn.pkg(getContext()));
         if (g != null) getContext().startActivity(g);
     }

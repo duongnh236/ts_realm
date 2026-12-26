@@ -3,7 +3,7 @@
 Logic cũ gọi ``client.send(...)``; game 2.7 không nhận gói của bot, nên ``TapClient`` đổi từng lệnh thành thao tác trên màn
 hình và để game tự gửi gói:
   C:4d-03 (chọn hoạt động) -> bấm Vào ở đúng dòng bảng Hoạt động · C:02-02 (lệnh chat) -> bấm nút có lệnh đó trong hộp thoại
-  đang mở · đi bộ -> chạm đất từng đoạn theo đường đã ghi · C:14-08 (chạm vùng), C:0c-01, C:07-01 -> game tự gửi khi nhân
+  đang mở · đi bộ -> kéo cần gạt từng đoạn theo đường đã ghi · C:14-08 (chạm vùng), C:0c-01, C:07-01 -> game tự gửi khi nhân
   vật bước vào vùng / sang map, bot không làm gì.
 Lệnh nào chưa biết bấm thế nào thì dừng (``TapError``), không bấm đại.
 """
@@ -19,7 +19,12 @@ from .legend_luanhoi import chat_cmd
 ROW_OF = {b"\x07\x01": "dianguc", b"\x08\x01": "thienduong", b"\x09\x01": "tamgioi", b"\x0a\x01": "thiengioi"}
 SELF = {(0x14, 0x08), (0x14, 0x06), (0x0C, 0x01), (0x07, 0x01), (0x20, 0x02), (0x06, 0x01)}     # game tự gửi
 UNIT = 1.8                                  # px màn hình cho 1 đơn vị map, đo trên ảnh lúc zoom thường 25/12
-CLOSE_TO = 30                               # tới gần điểm cần tới chừng này (đơn vị map) là đủ
+CLOSE_TO = 25                               # tới gần điểm cần tới chừng này (đơn vị map) là đủ
+STICK, REACH = (1480, 500), 320             # chỗ nhấn cần gạt (đất trống, ngoài khung chat) và quãng kéo, px trên máy đo
+DEAD = 30 * 1.815 / REACH                   # phần đầu quãng kéo game chưa tính là gạt (minTouchMoveValue = 30 đơn vị giao diện)
+SPEED = 223.0                               # đơn vị map / giây, trung vị đo từ các file VPN 25-26/12
+LEG = 2.0                                   # giây đi nhiều nhất một lần kéo, rồi xem lại vị trí thật
+DODGE = (0, 0, 40, -40, 80, -80)            # vướng tường thì lần sau gạt lệch bấy nhiêu độ
 
 
 def free(x, y, ratio):
@@ -35,9 +40,7 @@ class TapClient:
     """Kết nối thật + ``send`` bằng chạm. Đọc gì khác thì lấy thẳng từ kết nối thật."""
 
     def __init__(self, run):
-        # _edge: tâm camera x nhỏ nhất, lớn nhất, y nhỏ nhất, lớn nhất của từng map (học dần); _wide = chưa biết gì về map
-        self.__dict__.update(_run=run, _c=run.t.c, _path=[], _edge={}, _wide=(300 * run.ratio, 99999, 300, 99999),
-                             tap_fighter=run.t.fighter)
+        self.__dict__.update(_run=run, _c=run.t.c, _path=[], tap_fighter=run.t.fighter)
 
     def __getattr__(self, k):
         return getattr(self.__dict__["_c"], k)
@@ -92,95 +95,68 @@ class TapClient:
             self.tap_walk([end], over, keep=False)
 
     def tap_walk(self, pts, warped=None, stop=None, keep=True):
-        """Đi theo đường ``pts`` tới điểm cuối bằng cách chạm đất. -> False = bị dừng hoặc nhân vật không chịu đi."""
+        """Đi theo đường ``pts`` tới điểm cuối bằng cần gạt. -> False = bị dừng hoặc nhân vật không chịu đi.
+
+        Cần gạt: nhấn giữ một chỗ đất trống rồi kéo thì nhân vật đi thẳng theo hướng kéo tới khi nhả (client Lua
+        UIJoystick), nên không cần chỗ muốn tới có nằm dưới khung chat hay không, cũng không cần biết camera đang ở đâu.
+        Lúc kéo, C:06-01 báo đúng chỗ đang đứng (chạm đất thì báo trước ~1 giây)."""
         r, c = self._run, self._c
         pts = [tuple(p) for p in pts]
         if keep:
             self.__dict__["_path"] = pts
-        scene, over = c.scene, lambda: bool(warped and warped())
+        scene, over = c.scene, lambda: c.scene != scene or bool(warped and warped())
         here = c.pos or pts[0]
         i = min(range(len(pts)), key=lambda j: math.dist(here, pts[j]))
         still = 0
         while i < len(pts):
-            if over() or c.scene != scene:
+            if over():
                 return True
             if not r._ok() or stop and stop():
                 return False
-            here = c.pos or here
-            if math.dist(here, pts[i]) <= CLOSE_TO:
+            far = math.dist(here, pts[i])
+            if far <= CLOSE_TO:
                 i += 1
                 continue
-            t0 = time.time()
-            at = self.spot(here, pts[i])
-            if at is None:
-                if i + 1 < len(pts):                # thử điểm sau của đường
-                    i += 1
-                    continue
-                r.why = "chỗ cần chạm nằm dưới khung chat của game, từ %s tới %s" % (tuple(map(int, here)), pts[i])
+            secs = min(far / SPEED, LEG)
+            t0, turn = time.time(), DODGE[still % len(DODGE)]
+            way = math.atan2(pts[i][1] - here[1], pts[i][0] - here[0]) + math.radians(turn)
+            if not self.push(way, secs):
+                r.why = r.why or "không kéo được cần gạt"
                 return False
-            cam = self.camera(here)
-            if not r._tap(*at[0], 0.15, PL.GROUND):
-                return False
-            moved = False
-            while time.time() - t0 < 8:                 # đi tới khi game thôi gửi bước đi
-                if over() or c.scene != scene:
+            up = t0 + secs / (1 - DEAD)                     # lúc nhả
+            end = up + 0.6                                  # nhả rồi game gửi thêm 1 bước cuối ở nhịp 0,4 giây kế tiếp
+            while time.time() < end:
+                if over():
                     return True
                 if not r._ok() or stop and stop():
                     return False
-                log = c.walk_log
-                if log and log[-1][0] > t0:
-                    moved = True
-                    if time.time() - log[-1][0] > 0.7 or math.dist(c.pos, pts[i]) <= CLOSE_TO:
-                        break
-                elif time.time() - t0 > 1.5:            # game không nhận cú chạm
+                at = c.walk_log[-1][0] if c.walk_log else 0
+                if at > up:
                     break
                 r.sleep(0.05)
-            if moved and math.dist(c.pos, pts[i]) < math.dist(here, pts[i]) - 8:
+            now, at = c.pos or here, c.walk_log[-1][0] if c.walk_log else 0
+            if t0 < at < up:                                # không có bước cuối: tính nốt đoạn từ bước gần nhất tới lúc nhả
+                more = SPEED * min(up - at, 0.42)
+                now = (now[0] + math.cos(way) * more, now[1] + math.sin(way) * more)
+            here = now
+            if far - math.dist(now, pts[i]) >= 8:
                 still = 0
-                if time.time() - log[-1][0] > 0.6:  # đã dừng hẳn: so chỗ dừng với chỗ định tới
-                    self.learn(cam, at[1], c.pos)
-            else:
-                if still == 2:
-                    self._edge.pop(scene, None)
-                still += 1
-                if still >= 5:
-                    r.why = "nhân vật đứng yên ở %s, không đi tới %s được" % (tuple(c.pos or ()), pts[i])
-                    return False
+                continue
+            still += 1
+            if still > len(DODGE):
+                r.why = "nhân vật đứng yên ở %s, không đi tới %s được" % (tuple(map(int, now)), pts[i])
+                return False
         end = time.time() + 1.2                         # bước vào vùng rồi: đợi trận / hộp thoại
         while time.time() < end and not over():
             r.sleep(0.05)
         return True
 
-    def camera(self, pos):
-        """Tâm camera (toạ độ map) khi nhân vật đứng ở ``pos``: đi theo nhân vật, bị chặn ở mép map. Mép phải / dưới tuỳ cỡ
-        map, bot không biết trước nên học từ chỗ nhân vật dừng (``learn``)."""
-        lo_x, hi_x, lo_y, hi_y = self._edge.get(self._c.scene, self._wide)
-        return max(lo_x, min(hi_x, pos[0])), max(lo_y, min(hi_y, pos[1] - 35))
-
-    def learn(self, cam, want, got):
-        """Chạm để tới ``want`` mà dừng ở ``got``: camera thật lệch đúng chừng đó so với ``cam`` đã tính."""
-        e = [got[0] - want[0], got[1] - want[1]]
-        if max(map(abs, e)) > 260:                  # xa quá: vướng tường hay bị chặn, không phải do mép map
-            return
-        edge = list(self._edge.get(self._c.scene, self._wide))
-        for k in (0, 1):
-            if abs(e[k]) > 20:
-                edge[2 * k + (e[k] < 0)] = cam[k] + e[k]
-        self._edge[self._c.scene] = edge
-
-    def spot(self, here, to):
-        """-> (điểm chạm trên màn 2400x1080, chỗ sẽ tới trên map): điểm bấm được gần ``to`` nhất; None = không có điểm nào
-        đưa nhân vật lại gần hơn (đích nằm sau khung chat)."""
-        cx, cy = self.camera(here)
-        ok = lambda a, b: free(a, b, self._run.ratio)
-        x, y = 1200 + (to[0] - cx) * UNIT, 540 + (to[1] - cy) * UNIT
-        if ok(x, y):
-            return (x, y), to
-        best = min(((math.dist((cx + (a - 1200) / UNIT, cy + (b - 540) / UNIT), to), a, b)
-                    for a in range(420, 1931, 30) for b in range(210, 871, 30) if ok(a, b)))
-        if best[0] > math.dist(here, to) - 15:
-            return None
-        return best[1:], (cx + (best[1] - 1200) / UNIT, cy + (best[2] - 540) / UNIT)
+    def push(self, angle, secs):
+        """Kéo cần gạt theo ``angle`` (radian, y hướng xuống) sao cho nhân vật đi chừng ``secs`` giây."""
+        ratio = self._run.ratio
+        x, y = PL.place(*STICK, ratio)
+        far = REACH * PL.grow(ratio) / PL.H
+        return self._run.drag(x, y, x + math.cos(angle) * far / ratio, y + math.sin(angle) * far, int(1000 * secs / (1 - DEAD)))
 
 
 def run(daily, mode, path=""):

@@ -82,6 +82,8 @@ class VpnClient(SoulClient):
         self.sent_frames = 0
         self.walk_log = []               # [(giờ, (x, y))] các bước C:06-01 game vừa gửi
         self.door_at = 0.0               # giờ game gửi C:14-08 gần nhất (chạm cửa / vùng)
+        self.beat = 0.0                  # giờ game gửi gói gần nhất: đứng không game cũng gửi nhịp C:0a-00 mỗi 5 giây
+        self.moved = 0.0                 # giờ sang map gần nhất: lúc tải map game im tới 27 giây là thường
 
     def connect(self, *a, **k):
         raise RuntimeError("chế độ Game thật: đăng nhập trong app game, không đăng nhập lại từ bot")
@@ -418,6 +420,10 @@ class Tap:
             nm = NAMES.get((op, sub), "")
             self._line("%s %02x-%02x %4d%s" % ("🤖" if bot else "⬆" if d == "C" else "⬇", op, sub, len(pkt),
                                                "  " + nm if nm else ""))
+        if d == "C" and not bot:
+            self.c.beat = time.time()
+        elif d == "S" and LL.parse_self_scene(pkt, self.c.player_id):
+            self.c.moved = time.time()
         if d == "C" and not bot and (op, sub) == (0x06, 0x01) and len(pkt) >= 14:
             try:
                 self.c.pos = struct.unpack_from("<HH", pkt, 10)   # game tự đi: giữ vị trí cho bot (Boss thế giới)

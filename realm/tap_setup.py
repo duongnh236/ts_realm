@@ -106,6 +106,10 @@ def wanted(learned, keys, rule):
     return out
 
 
+SILENT, LOADING = 12, 30                    # giây game không gửi gói nào thì coi là đứng hình: lúc thường, lúc vừa sang map
+FROZEN = "game đang đứng hình, chạm vào màn hình game 1 cái cho nó chạy lại"
+
+
 class Setup:
     """1 lần chạy ⚙. ``tap`` = vpn_tap.Tap."""
 
@@ -135,6 +139,8 @@ class Setup:
             why = "đã dừng"
         elif not self.t.c.alive:
             why = "game mất kết nối"
+        elif self.frozen():
+            why = FROZEN
         elif not self.front():
             from .tap_fight import front_name
             why = "game không ở phía trước màn hình (đang thấy: %s)" % front_name()
@@ -145,6 +151,15 @@ class Setup:
         if why:
             self.why = why
         return not why
+
+    def drag(self, x1, y1, x2, y2, ms):
+        """Nhấn giữ rồi kéo thẳng trong ``ms`` mili giây (tỉ lệ màn hình), không đợi kéo xong."""
+        return self._ok() and _drag(x1, y1, x2, y2, ms)
+
+    def frozen(self):
+        """Game còn mở mà đứng hình (Android tạm dừng nó): im cả nhịp C:0a-00 thường gửi mỗi 5 giây. Chạm lúc này không ăn."""
+        beat, moved, now = getattr(self.t.c, "beat", 0), getattr(self.t.c, "moved", 0), time.time()
+        return bool(beat) and now - beat > (LOADING if now - moved < 2 * LOADING else SILENT)
 
     def _w(self, k):
         return WAIT[k][self.slow]
@@ -280,6 +295,14 @@ def _swipe(x1, y1, x2, y2):
     try:
         from java import jclass
         return bool(jclass("com.fen.tsrealm.TapService").swipe(float(x1), float(y1), float(x2), float(y2)))
+    except Exception:
+        return False
+
+
+def _drag(x1, y1, x2, y2, ms):
+    try:
+        from java import jclass
+        return bool(jclass("com.fen.tsrealm.TapService").drag(float(x1), float(y1), float(x2), float(y2), int(ms)))
     except Exception:
         return False
 

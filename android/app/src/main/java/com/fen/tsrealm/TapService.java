@@ -175,6 +175,21 @@ public class TapService extends AccessibilityService {
         return stroke(s, p, 350);
     }
 
+    /** Giữ ngón tay từ điểm đầu kéo thẳng tới điểm cuối trong ``ms`` mili giây: cần gạt đi bộ của game (realm/tap_old). */
+    public static boolean drag(float x1, float y1, float x2, float y2, int ms) {
+        TapService s = self;
+        if (s == null) return false;
+        android.graphics.Point m = screen(s);
+        Path p = new Path();
+        p.moveTo(m.x * x1, m.y * y1);
+        p.lineTo(m.x * x2, m.y * y2);
+        if (GameOverlay.clearFor(m.x * x1, m.y * y1)) {
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> stroke(s, p, ms), 150);
+            return true;
+        }
+        return stroke(s, p, ms);
+    }
+
     private static long shotAt = 0;                  // lần chụp trước: Android từ chối nếu chụp dày hơn 1/3 giây
 
     /**

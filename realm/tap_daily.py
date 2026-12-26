@@ -30,7 +30,7 @@ from . import tap_old as TO
 from . import tap_place as PL
 from .legend_team import Scene, blk, scene_of
 from .tap_place import H
-from .tap_setup import Setup
+from .tap_setup import FROZEN, Setup
 
 RUN = (16, 17)                              # quét nhanh khoá theo cấp VIP (3, 5): nút Quét sáng thì quét, không thì vào đánh ngay
 IN_PANEL = ("pb_solo", "pb_team", "pb_khan", "legend", "boss")      # mục làm trong bảng Phó bản, khỏi đóng rồi mở lại
@@ -149,7 +149,7 @@ class Daily(TE.Events, Setup):
     def _ok(self):
         if not self.inside:
             return super()._ok()
-        why = "đã dừng" if self.stop else "game mất kết nối" if not self.t.c.alive else \
+        why = "đã dừng" if self.stop else "game mất kết nối" if not self.t.c.alive else FROZEN if self.frozen() else \
             "game không ở phía trước màn hình" if not self.front() else ""
         self.why = why or self.why
         return not why
@@ -898,7 +898,7 @@ class Daily(TE.Events, Setup):
         pos, cell = self.t.c.pos, 20
         if not pos or ground is None:
             return True
-        half = 300 * self.ratio                                 # nửa bề ngang camera; tâm camera, xem tap_old.TapClient.camera
+        half = 300 * self.ratio                                 # nửa bề ngang camera; camera đi theo nhân vật, chặn ở mép map
         cx = max(half, min(ground.w * cell - half - 10, pos[0]))
         cy = max(300, min(ground.h * cell - 307, pos[1] - 35))
         spots = []
@@ -1114,7 +1114,11 @@ class Daily(TE.Events, Setup):
                 self._ok()
                 return False
             front, f = self.front(), self.t.fighter
-            if front and not (f is not None and f.battle):
+            if self.frozen():
+                if not told:
+                    told = True
+                    self.say(FROZEN)
+            elif front and not (f is not None and f.battle):
                 self.sleep(1.0)
                 self.began = time.time()
                 if self._ok():
@@ -1268,7 +1272,7 @@ class Daily(TE.Events, Setup):
         self.began, self.why, self.slow = time.time(), "", 0
         self.got, self.done, self.skip = [], [], []
         self.failed, self.missed = [], []                       # lỗi của mục đang làm; lỗi còn lại sau 3 lần của các mục đã qua
-        self.pb_open = self.full = False
+        self.pb_open = self.full = self.row_missing = False
         self.swept, self.walks, self.over, self.inside, self.scene_in = 0, {}, set(), False, None
         self.ghost = self.opened = 0.0                          # lần cuối thấy trận chồng còn đánh (0 = không có); giờ vào trận
         self.twin = False                                       # phó bản này server đã mở 2 trận chồng nhau
