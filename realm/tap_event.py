@@ -20,6 +20,7 @@ import struct
 import time
 
 from . import legend_events as E
+from . import tap_place as PL
 from .legend_luanhoi import SCENE as LH_SCENE
 from .legend_luanhoi import chat_cmd, floor_done
 
@@ -104,7 +105,7 @@ class Events:
 
     def find_row(self, name):
         """Mở bảng Hoạt động, tìm dòng ``name``. -> tâm nút Vào, "tắt" = dòng không bấm được (hết lượt, chưa mở), None = lỗi."""
-        if not self.menu() or not self.tap_see(EVENTS, "hoatdong"):
+        if not self.menu() or not self.tap_see(self.icon("sukien", EVENTS), "hoatdong", 0.25, PL.CORNER):
             return None
         rows, self.row_missing = ROWS[name], False
         for _i in range(2):

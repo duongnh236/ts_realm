@@ -27,6 +27,7 @@ from . import legend_worldboss as WB
 from . import tap_2k as T2
 from . import tap_count as TC
 from . import tap_event as TE
+from . import tap_icon as TI
 from . import tap_old as TO
 from . import tap_place as PL
 from .legend_team import Scene, blk, scene_of
@@ -202,10 +203,10 @@ class Daily(TE.Events, Setup):
                 return False
             self.sleep(0.1)
 
-    def tap_see(self, xy, name, wait=0.25):
+    def tap_see(self, xy, name, wait=0.25, where=None):
         """Bấm nút vô hại (mở menu, đổi tab, chọn thẻ…) rồi đợi thấy ``name``; không thấy thì bấm lại 1 lần."""
         for secs in (3.0, 5.0):
-            if not self._tap(*xy, wait=wait):
+            if not self._tap(*xy, wait=wait, where=where):
                 return False
             if self.wait_see(name, secs):
                 return True
@@ -266,10 +267,29 @@ class Daily(TE.Events, Setup):
             return False
         return got["menu"] or self.tap_see(MENU, "menu", 0.4)
 
+    def icon(self, name, known=None):
+        """Chỗ nút có icon ``name`` trong menu đang mở (dò theo hình, nhớ cho cả lượt chạy). Dò không chắc thì trả ``known``
+        (chỗ đã đo trên máy của Dương), None = không biết ở đâu."""
+        if name not in self.icons:
+            slots, boxes = TI.boxes(self.ratio, self.high)
+            v = self.look(boxes)
+            if not v or len(v) != len(boxes) // 4 * 3:
+                return known
+            at, top, second = TI.find(name, slots, v)
+            self.say("🔎 icon %s: %s (giống %.2f, nhì %.2f)" % (name, "%d,%d" % at if at else "không chắc", top, second))
+            if at is None:
+                return known
+            self.icons[name] = at
+        return self.icons[name]
+
     def open(self, btn, name, op, sub):
         for secs in (3.0, 5.0):                             # hụt chạm thì bấm lại 1 lần
             t0 = time.time()
-            if not self.menu() or not self._tap(*btn, wait=0.1):
+            if not self.menu():
+                return False
+            xy = self.icon({PB_BTN: "phoban", ESC_BTN: "vantieu"}[btn], btn)
+            t0 = time.time()
+            if not self._tap(*xy, wait=0.1, where=PL.CORNER):
                 return False
             if self.sent(op, sub, t0, secs) is not None:
                 return self.wait_see(name)
@@ -791,7 +811,7 @@ class Daily(TE.Events, Setup):
         """Boss quân đoàn (Boss Tổ Đội) tạo phòng 1 mình tới hết 3 lượt."""
         n = Q.runs_today(self.t.c)
         while n < Q.MAX_RUNS:
-            if not self.menu() or not self.tap_see(GUILD, "doan", 0.6):
+            if not self.menu() or not self.tap_see(self.icon("doan", GUILD), "doan", 0.6, PL.CORNER):
                 return False
             got = self.see("todoi", "mucdoan")
             if got is None:
@@ -1274,6 +1294,7 @@ class Daily(TE.Events, Setup):
         self.began, self.why, self.slow = time.time(), "", 0
         self.got, self.done, self.skip = [], [], []
         self.failed, self.missed = [], []                       # lỗi của mục đang làm; lỗi còn lại sau 3 lần của các mục đã qua
+        self.icons = {}                                         # icon menu -> chỗ đã dò thấy
         self.pb_open = self.full = self.row_missing = False
         self.swept, self.walks, self.over, self.inside, self.scene_in = 0, {}, set(), False, None
         self.ghost = self.opened = 0.0                          # lần cuối thấy trận chồng còn đánh (0 = không có); giờ vào trận
