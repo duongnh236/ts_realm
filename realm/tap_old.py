@@ -21,6 +21,7 @@ SELF = {(0x14, 0x08), (0x14, 0x06), (0x0C, 0x01), (0x07, 0x01), (0x20, 0x02), (0
 UNIT = 1.8                                  # px màn hình cho 1 đơn vị map, đo trên ảnh lúc zoom thường 25/12
 # (map, thân C:14-01) -> NPC phải chạm trúng mới vào trận. Tầng 18 Địa Ngục ải 2: 2 lần đi tay đứng ở (699, 369), (658, 383) rồi bấm
 NPC_NEAR = {(60928, b"\x02\x00"): (678, 345)}
+AIM, AIMS = (2333, 889), 6                  # nút ngắm ở mép phải (đổi mục tiêu), số lần bấm thử
 CLOSE_TO = 25                               # tới gần điểm cần tới chừng này (đơn vị map) là đủ
 STICK, REACH = (1480, 500), 320             # chỗ nhấn cần gạt (đất trống, ngoài khung chat) và quãng kéo, px trên máy đo
 DEAD = 30 * 1.815 / REACH                   # phần đầu quãng kéo game chưa tính là gạt (minTouchMoveValue = 30 đơn vị giao diện)
@@ -80,14 +81,46 @@ class TapClient:
                         raise TapError(r.why)
                     return
             raise TapError("không có hộp thoại nào mang nút cần bấm")
-        if (op, sub) == (0x14, 0x01) and (self._c.scene, body) in NPC_NEAR:
-            return self.seek(NPC_NEAR[(self._c.scene, body)])
-        if (op, sub) == (0x14, 0x01) and self.tap_fighter.result == "lost" and self._path:
-            return self.again()                     # vừa thua ở đây: bước vào vùng lại là đánh lại, khỏi chạm NPC
         if (op, sub) == (0x14, 0x01):
-            r.say("chưa biết chỗ chạm NPC này, đợi xem game có tự mở hộp thoại không")
+            near = NPC_NEAR.get((self._c.scene, body))
+            if near is None and self.tap_fighter.result == "lost" and self._path:
+                return self.again()                 # vừa thua ở đây: bước vào vùng lại là đánh lại, khỏi chạm NPC
+            if not self.talk(body) and near is not None:
+                self.seek(near)
             return
         raise TapError("chưa biết bấm lệnh %02x-%02x" % (op, sub))
+
+    def talk(self, npc):
+        """Nói chuyện NPC đang đứng cạnh mà không cần biết NPC ở đâu trên màn hình: nút ngắm của game chọn lần lượt người / NPC
+        trong tầm, NPC trước (client Lua TargetManager.ChangeTarget), hàng nút hiện ra thì bấm Nói. ``npc``: thân C:14-01 mong
+        đợi. -> True = game đã gửi đúng NPC đó."""
+        r, f, n0 = self._run, self.tap_fighter, self.tap_fighter.battles
+        for _i in range(AIMS):
+            if not r._ok() or f.battle or f.battles > n0:
+                return f.battle or f.battles > n0
+            if not r._tap(*AIM, 0.4, PL.CORNER):
+                return False
+            got = self.say_it()
+            if got is not None:
+                if got[:2] == npc[:2]:
+                    return True
+                r.say("nói nhầm NPC khác")
+                return False
+        r.say("bấm nút ngắm mà không thấy nút Nói")
+        return False
+
+    def say_it(self):
+        """Hàng nút của NPC đang hiện thì bấm Nói. -> thân C:14-01 game gửi, None = không có nút Nói."""
+        from .tap_daily import SAY
+        from .tap_event import LD_SAY
+        r = self._run
+        got = r.see("noi_ld", "noi_npc", "noi_nguoi") or {}
+        xy = LD_SAY if got.get("noi_ld") else SAY if got.get("noi_npc") and not got.get("noi_nguoi") else None
+        t0 = time.time()
+        if xy is None or not r._tap(*xy, 0.1):
+            return None
+        b = r.sent(0x14, 0x01, t0, 2.5)
+        return bytes(b) if b is not None else None
 
     def seek(self, near):
         """NPC chỉ biết đứng quanh ``near``: chạm dần từ đó ra tới khi trúng (vào trận). Chạm hụt thì nhân vật bước tới chỗ
@@ -108,6 +141,11 @@ class TapClient:
                 return
             end = time.time() + 1.5
             while time.time() < end and not f.battle and f.battles == n0:
+                if self.say_it() is not None:               # trúng NPC thì mới hiện hàng nút, bấm Nói mới vào trận
+                    end = time.time() + 4.0
+                    while time.time() < end and not f.battle and f.battles == n0:
+                        r.sleep(0.05)
+                    break
                 r.sleep(0.05)
 
     def again(self):

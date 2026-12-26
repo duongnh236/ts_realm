@@ -5,7 +5,7 @@ Vào tháp: S.Kiện -> dòng Nhị Kiều (tap_event.find_blank: dòng duy nh�
 (C:4d-03 ``01 00``) -> sảnh 12921 -> cổng -> điểm tập trung 12922. Mời đội chưa biết đường bấm: bot chờ người chơi mời tay.
 Đi bộ = kéo cần gạt (tap_old.TapClient.tap_walk); bước vào vùng quái / cổng thì game tự báo server. Trang thoại thường: chạm
 khung thoại 1 lần, game tự gửi C:14-06 (client Lua UICheck, chạm chỗ nào cũng qua trang). Mấy tầng lên bằng cách nói chuyện với
-NPC (12934, 12939, 12949, 12954) và boss tầng cuối: bot dừng chờ người chơi chạm NPC."""
+NPC (12934, 12939, 12949, 12954): bấm nút ngắm rồi nút Nói (TapClient.talk); không được thì chờ người chơi làm."""
 from __future__ import annotations
 
 import math
@@ -18,6 +18,7 @@ from .tap_old import TapClient, TapError
 ACTIVITY = b"\x01\x00"          # mã hoạt động Nhị Kiều trong C:4d-03
 TALK = (1300, 1000)             # khung thoại ở đáy màn hình; chỉ chạm khi server vừa gửi trang thoại
 TALK_PAGE = 1                   # kiểu trang S:14-01..06: 1 = nói, chạm để qua; 3 vào trận, 5 chờ cả đội, 6 hỏi
+CHOOSE, UP = (974, 936), b"\x1e"   # dòng đầu khi bảng có 2 lựa chọn; mã 30 của C:14-09 = dòng đầu = lên tầng
 NPC_WAIT = 600                  # giây chờ người chơi chạm NPC
 
 
@@ -44,6 +45,7 @@ class TapTower(LegendTower):
         super().__init__(TapClient(daily), label=getattr(daily.t.c, "char_name", None) or "VPN", log=daily.say)
         self._n0 = self.fighter.battles
         self._pressed = 0.0
+        self._asked = set()                     # tầng đã thử NPC mà chưa lên được
 
     @property
     def pos(self):
@@ -120,8 +122,33 @@ class TapTower(LegendTower):
         self._touch(idx, gone)
         return self._wait(gone, timeout) and expected_map in (None, self.current_map)
 
-    def tap_npc(self, to, stop):
-        """Chưa đo được chỗ đứng của NPC: đợi người chơi chạm NPC và chọn lên tầng."""
+    def ask(self, npc, secs=25.0):
+        """Nói chuyện NPC đang đứng cạnh, bấm qua các trang tới bảng lựa chọn hoặc sang map. -> False = không mở được thoại."""
+        here = self.current_map
+        self._wait_combat_clear()
+        self._gate_choice_pending = False
+        return self.lc.talk(int(npc).to_bytes(2, "little")) and \
+            self._wait(lambda: self._gate_choice_pending or self.current_map != here, secs)
+
+    def tap_npc(self, npc, to, stop):
+        """NPC lên tầng: bot tự nói chuyện và chọn dòng đầu (mã 30) khi bảng có đúng 2 lựa chọn (hình "chon"); không được thì đợi
+        người chơi làm."""
+        here = self.current_map
+        if self.ask(npc) and self.current_map == here:
+            self.run.sleep(1.0)
+            if (self.run.see("chon") or {}).get("chon"):
+                b = self.run.press_send(CHOOSE, "chon", 0x14, 0x09)
+                if b is not None and b[:1] != UP:
+                    self.log("2K: chọn dòng đầu mà game gửi mã %d" % b[0])
+                self._wait(lambda: self.current_map != here, 25.0)
+        self.run.why = ""
+        if self.current_map != here:
+            return self.current_map == to
+        if stop.is_set() or not self.running:
+            return False
+        if here not in self._asked:                 # có thể còn sót trận nên NPC chưa cho lên: Climb đi lại tầng 1 vòng đã
+            self._asked.add(here)
+            return False
         self.log("👉 Fen chạm NPC trong game và chọn lên tầng giúp, qua tầng là bot leo tiếp")
         here = self.current_map
         end = time.time() + NPC_WAIT
@@ -132,7 +159,14 @@ class TapTower(LegendTower):
         return False
 
     def finish_last_floor(self, steps, beaten):
-        self.log("👉 Xong boss tầng cuối: fen chạm boss trong game để gọi Nam / Bắc Đẩu Tinh Quân nhận quà")
+        npc = next((s for s in steps if s["act"] == "npc"), None)
+        opened = False
+        if npc is not None:
+            self.tap_walk(npc["path"], self._stop_ev())
+            opened = self.ask(npc["npc"])
+            self.run.why = ""
+        self.log("👉 Xong boss tầng cuối: " + ("bảng lựa chọn đang mở, fen chọn dòng gọi Nam / Bắc Đẩu Tinh Quân nhận quà" if opened
+                 else "fen chạm boss trong game để gọi Nam / Bắc Đẩu Tinh Quân nhận quà"))
         return True
 
 

@@ -557,7 +557,7 @@ def talk_npc(client, npc, code, to, stop, timeout=45.0):
     """Nói chuyện NPC chuyển tầng: 032-002 + 020-001 [npc] -> bấm thoại -> 020-009 [code] -> đổi map."""
     go = getattr(client, "tap_npc", None)       # TS Legend 2.7 (realm/tap_2k.py)
     if go is not None:
-        return go(to, stop)
+        return go(npc, to, stop)
     start = client.current_map
     if getattr(client.state, "in_battle", False) or client.in_combat(idle_secs=1.5):
         client._wait_combat_clear(idle=3.0, cap=300.0)
