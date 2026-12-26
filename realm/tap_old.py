@@ -19,6 +19,8 @@ from .legend_luanhoi import chat_cmd
 ROW_OF = {b"\x07\x01": "dianguc", b"\x08\x01": "thienduong", b"\x09\x01": "tamgioi", b"\x0a\x01": "thiengioi"}
 SELF = {(0x14, 0x08), (0x14, 0x06), (0x0C, 0x01), (0x07, 0x01), (0x20, 0x02), (0x06, 0x01)}     # game tự gửi
 UNIT = 1.8                                  # px màn hình cho 1 đơn vị map, đo trên ảnh lúc zoom thường 25/12
+# (map, thân C:14-01) -> NPC phải chạm trúng mới vào trận. Tầng 18 Địa Ngục ải 2: 2 lần đi tay đứng ở (699, 369), (658, 383) rồi bấm
+NPC_NEAR = {(60928, b"\x02\x00"): (678, 345)}
 CLOSE_TO = 25                               # tới gần điểm cần tới chừng này (đơn vị map) là đủ
 STICK, REACH = (1480, 500), 320             # chỗ nhấn cần gạt (đất trống, ngoài khung chat) và quãng kéo, px trên máy đo
 DEAD = 30 * 1.815 / REACH                   # phần đầu quãng kéo game chưa tính là gạt (minTouchMoveValue = 30 đơn vị giao diện)
@@ -78,12 +80,35 @@ class TapClient:
                         raise TapError(r.why)
                     return
             raise TapError("không có hộp thoại nào mang nút cần bấm")
+        if (op, sub) == (0x14, 0x01) and (self._c.scene, body) in NPC_NEAR:
+            return self.seek(NPC_NEAR[(self._c.scene, body)])
         if (op, sub) == (0x14, 0x01) and self.tap_fighter.result == "lost" and self._path:
             return self.again()                     # vừa thua ở đây: bước vào vùng lại là đánh lại, khỏi chạm NPC
         if (op, sub) == (0x14, 0x01):
             r.say("chưa biết chỗ chạm NPC này, đợi xem game có tự mở hộp thoại không")
             return
         raise TapError("chưa biết bấm lệnh %02x-%02x" % (op, sub))
+
+    def seek(self, near):
+        """NPC chỉ biết đứng quanh ``near``: chạm dần từ đó ra tới khi trúng (vào trận). Chạm hụt thì nhân vật bước tới chỗ
+        vừa chạm nên mỗi lần tính lại theo chỗ đang đứng."""
+        r, c, f, n0 = self._run, self._c, self.tap_fighter, self.tap_fighter.battles
+        spots = sorted(((near[0] + 40 * i, near[1] + 35 * j) for i in range(-2, 3) for j in range(-2, 3)),
+                       key=lambda p: math.dist(p, near))
+        r.say("tìm chỗ chạm NPC")
+        for sx, sy in spots:
+            if not r._ok() or f.battle or f.battles > n0:
+                return
+            here = c.pos or near
+            x = 1200 + (sx - max(300 * r.ratio, here[0])) * UNIT        # camera đi theo nhân vật, chặn ở mép trái / trên của map
+            y = 540 + (sy - max(300, here[1] - 35)) * UNIT
+            if not free(x, y, r.ratio):
+                continue
+            if not r._tap(x, y, 0.3, PL.GROUND):
+                return
+            end = time.time() + 1.5
+            while time.time() < end and not f.battle and f.battles == n0:
+                r.sleep(0.05)
 
     def again(self):
         """Đứng trong vùng rồi mà game không báo chạm (vừa thua xong, hoặc dừng hụt): lùi ra rồi bước vào lại."""
