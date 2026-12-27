@@ -77,12 +77,33 @@ def _label(c, tab):
     return getattr(c, "char_name", None) or getattr(c, "user", "") or str(tab)
 
 
+def _tap_start(tab, opts):
+    """Game 2.7: mời bằng cách bấm trong bảng Đội, ngay chỗ đội trưởng đang đứng (realm/tap_party.py)."""
+    from . import tap_daily
+    names = [str(n).strip() for n in opts.get("names") or [] if str(n or "").strip()]
+    if sess.alive(tab) is None:
+        return {"ok": False, "error": "chưa thấy game nối server"}
+    if not names:
+        return {"ok": False, "error": "nhập tên người cần mời (game 2.7 không mời tab bot được)"}
+    if len(names) > 4:
+        return {"ok": False, "error": "tổ đội tối đa 5 người"}
+    if busy(tab):
+        return {"ok": False, "error": "đang lập tổ đội rồi, Dừng trước"}
+    r = _Run(tab, "leader")
+    out = tap_daily.start_for(r, {}, ["party"], status=r.st, go=r.go, names=names)
+    if out["ok"]:
+        _RUNS[tab] = r
+    return out
+
+
 def party_start(leader_tab, user="", pw="", member_tabs_json="[]", opts_json="{}"):
     leader_tab = str(leader_tab)
     try:
         opts = json.loads(opts_json or "{}")
     except ValueError:
         opts = {}
+    if sess.locked(leader_tab):                                 # game 2.7: bot bấm trong game
+        return _j(_tap_start(leader_tab, opts))
     try:
         mem_tabs = [str(t) for t in json.loads(member_tabs_json or "[]") if str(t) != leader_tab]
     except ValueError:

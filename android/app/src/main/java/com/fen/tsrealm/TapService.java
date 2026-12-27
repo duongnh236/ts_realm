@@ -17,6 +17,8 @@ import java.util.Random;
  */
 public class TapService extends AccessibilityService {
     private static volatile TapService self;
+
+    static android.content.Context app() { return self; }
     private final Random rnd = new Random();
 
     @Override

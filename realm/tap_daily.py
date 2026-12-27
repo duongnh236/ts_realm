@@ -30,6 +30,7 @@ from . import tap_event as TE
 from . import tap_fit as TM
 from . import tap_icon as TI
 from . import tap_old as TO
+from . import tap_party as TA
 from . import tap_place as PL
 from . import tap_play as TB
 from .legend_team import Scene, blk, scene_of
@@ -113,6 +114,7 @@ TABS = {"tab_" + n: [(x + dx, y, 10, 8, None) for y in (148, 196) for dx in rang
         for n, x in (("team", 720), ("solo", 952), ("event", 1420), ("boss", 1650), ("legend", 1882))}
 SEE.update(TABS)
 SEE.update(TE.SEE)
+SEE.update(TA.SEE)
 for _k in range(6):                         # thẻ thứ k đang chọn (nền vàng)
     SEE["the%d" % _k] = [((952, 1660)[_k % 2] + 208, 300 + 180 * (_k // 2), 60, 24, (255, 244, 214))]
 
@@ -1285,9 +1287,9 @@ class Daily(TE.Events, Setup):
                  "vucsau": ("Vực Sâu", self.tower, "vucsau"), "tower": ("Luân Hồi", self.tower, "tower"),
                  "tamgioi": ("Tam Giới", self.old, "tamgioi"), "dianguc": ("18 tầng Địa Ngục", self.old, "dianguc"),
                  "thienduong": ("18 tầng Thiên Đường", self.old, "thienduong"), "thiengioi": ("40 ải", self.old, "thiengioi"),
-                 "2k": ("2K", T2.climb, self), "play": (self.opts.get("title") or "Bảng", TB.play, self)}
+                 "2k": ("2K", T2.climb, self), "party": ("Tổ đội", TA.party, self), "play": (self.opts.get("title") or "Bảng", TB.play, self)}
         keys = [k for k, _t in STEPS if self.want(k)]
-        keys += [k for k in dict.fromkeys(self.opts.get("steps") or ()) if k in TE.KEYS + ("2k", "play")]
+        keys += [k for k in dict.fromkeys(self.opts.get("steps") or ()) if k in TE.KEYS + ("2k", "party", "play")]
         return [(k,) + table[k] for k in keys]
 
     def item(self, key, name, fn, *args):
@@ -1360,7 +1362,7 @@ class Daily(TE.Events, Setup):
         c.listeners.append(self._listen)
         try:
             self.say("bắt đầu, đừng chạm màn hình (%dx%d)" % (round(self.ratio * self.high), self.high))
-            daily = "play" not in (self.opts.get("steps") or ())    # Lật ô / Vòng Quay: khỏi in các dòng của Daily
+            daily = not {"play", "party"} & set(self.opts.get("steps") or ())    # Lật ô / Vòng Quay / Tổ đội: khỏi in các dòng của Daily
             if daily:
                 self.say(self.missions())
                 self.say("hôm nay đã đi: " + TC.summary(c))

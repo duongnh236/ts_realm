@@ -2,7 +2,7 @@
 Đang đứng trong tháp thì leo tiếp từ đó.
 
 Vào tháp: S.Kiện -> dòng Nhị Kiều (tap_event.find_blank: dòng duy nhất không có icon quà, thứ 4 và Chủ nhật 08:00-23:00) -> Vào
-(C:4d-03 ``01 00``) -> sảnh 12921 -> cổng -> điểm tập trung 12922. Mời đội chưa biết đường bấm: bot chờ người chơi mời tay.
+(C:4d-03 ``01 00``) -> sảnh 12921 -> cổng -> điểm tập trung 12922. Mời đội: tap_party.
 
 Leo: đi bộ = kéo cần gạt (tap_old.TapClient.tap_walk). Bước vào vùng quái / cổng thì game tự gửi C:14-08 ``u16 vùng``; mọi thứ
 tính theo số vùng đó chứ không theo chỗ bot định tới, nên lỡ chạm vùng khác giữa đường cũng không đếm lệch. Vùng đã đánh rồi chỉ
@@ -409,16 +409,14 @@ def enter(t, daily, stop):
 
 
 def gather(t, daily, stop):
-    """Bấm Tập trung (có tên người cần mời): chờ người chơi mời tay đủ đội hoặc bấm Chạy luôn."""
+    """Bấm Tập trung (có tên người cần mời): mời đủ đội rồi leo, hoặc bấm Chạy luôn. -> False = ``daily.why``."""
+    from . import tap_party as TP
     o = daily.opts
-    want, go, st = o.get("want") or 0, o.get("go"), o["status"]
-    if not want or go is None or t.current_map != tk.START_MAP:
-        return
-    daily.say("👉 Tới điểm tập trung 2K: fen mời %d người vào đội bằng tay, đủ đội là bot leo, hoặc bấm Chạy luôn" % want)
-    st.update(phase="gather", state="Chờ fen mời đội")
-    while not stop.is_set() and not go.is_set() and not (o.get("auto") and len(t.party_members) > want):
-        st["party_size"] = len(t.party_members) or 1
-        daily.sleep(0.5)
+    names, go = o.get("names") or [], o.get("go")
+    if not names or go is None or t.current_map != tk.START_MAP:
+        return True
+    full = TP.gather(daily, t, names, go, stop, o["status"], auto=bool(o.get("auto")))
+    return full or go.is_set()
 
 
 def climb(daily):
@@ -441,9 +439,11 @@ def climb(daily):
             else:
                 st.update(phase="stopped", state="Không vào được tháp 2K: " + daily.why)
             return got is None
-        gather(t, daily, stop)
-        st.update(phase="run", state="Bắt đầu leo")
-        done, why = Climb(t, daily, stop, st, o.get("max_fails") or tk.MAX_FAILS).start()
+        if gather(t, daily, stop):
+            st.update(phase="run", state="Bắt đầu leo")
+            done, why = Climb(t, daily, stop, st, o.get("max_fails") or tk.MAX_FAILS).start()
+        else:
+            done, why = False, daily.why or "đã dừng"
     except TapError as e:
         done, why = False, str(e)
     finally:

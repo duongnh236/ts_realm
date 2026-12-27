@@ -1486,8 +1486,8 @@ class AccountPanel extends LinearLayout {
         partyRunning = true;
         partyLeader = true;
         refreshParty();
-        toast("👥 Đang tới điểm tập trung và mời đội…");
-        Py.call(x -> { if (!x.optBoolean("ok")) { partyRunning = false; toast(x.optString("error")); refreshParty(); } pollParty(); },
+        toast("👥 Đang mời đội…");
+        Py.call(x -> { if (!x.optBoolean("ok")) { partyRunning = false; toast(x.optString("error")); refreshParty(); } else openGame(x); pollParty(); },
                 "party_start", tab, u, pw, mem.toString(), o.toString());
     }
 

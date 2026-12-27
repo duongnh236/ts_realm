@@ -221,7 +221,7 @@ class LegendTower:
         rid = struct.unpack_from("<q", b)[0]
         scene, x, y = struct.unpack_from("<HHH", b, 19)
         n = b[44]
-        name = bytes(b[45:45 + n]).decode("utf-8", "replace").strip()
+        name = bytes(b[45:45 + n]).decode("utf-8", "replace").replace("\ufeff", "").strip()
         ent = struct.pack("<q", rid)
         if name:
             self.entity_names.setdefault(ent, set()).add(name)

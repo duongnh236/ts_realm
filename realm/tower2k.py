@@ -351,7 +351,7 @@ def install(client_module):
 
 # ---------------------------------------------------------------- tập trung đội
 def norm(name):
-    return unicodedata.normalize("NFC", str(name or "")).strip().casefold()
+    return unicodedata.normalize("NFC", str(name or "").replace("\ufeff", "")).strip().casefold()
 
 
 def find_entity(client, name):
