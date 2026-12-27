@@ -41,6 +41,8 @@ SEE["hop350"] = [(300, 470, 60, 8, (178, 215, 248)), (300, 350, 40, 8, (234, 240
 AD_X = (354, 330)                                    # nút Mở khóa ở x 0-384, y 464-566: bot không bấm gì trong vùng đó
 START, FIGHT, TOWER_X, LH_NPC = (920, 896), (1434, 886), (1852, 114), (1450, 510)
 LH_HOME, FIGHT_NO = (760, 226), (964, 886)
+# hộp "Tầng n" cao thấp theo chữ và quà bên trong nên hàng nút xê dịch dọc (tầng 20 không có thưởng, 27/12: cao hơn 48 px)
+BOX_MOVES = sorted(range(-140, 101, 2), key=abs)
 TOWERS = {"vucsau": ("Vực Sâu", b"\x0c\x01"), "tower": ("Luân Hồi", b"\x0d\x01")}
 TOP = 100
 KEYS = ("loidai", "vucsau", "tower", "tamgioi", "dianguc", "thienduong", "thiengioi")
@@ -303,10 +305,7 @@ class Events:
             if b is None:
                 return False
             fl = struct.unpack_from("<I", b)[0] if len(b) >= 4 else fl      # tầng game thật sự mở
-            if not self.wait_see("hoptang", 6.0):
-                return False
-            self.sleep(0.3)
-            if self.press_send(FIGHT, "hoptang", 0x02, 0x02) is None:
+            if not self.fight_box("%s tầng %d" % (title, fl)):
                 return False
             r = self.reply(0x30, 0x01, n0, 8.0)
             if r is None or r[:1] != b"\0":
@@ -339,6 +338,50 @@ class Events:
                 if not self._ok() or not self.open_tower(name):
                     return False
             self.sleep(0.5)
+
+    def box_shift(self):
+        """Hộp "Tầng n" đang mở: hàng nút Hủy / Chiến đấu lệch dọc mấy px so với chỗ đo. None = không thấy hộp."""
+        cells, k = SEE["hoptang"], self.high / PL.H * PL.grow(self.ratio)
+        boxes = []
+        for dy in BOX_MOVES:
+            for x, y, w, h, _c in cells:
+                fx, fy = PL.place(x, y + dy, self.ratio, PL.seen("hoptang"))
+                boxes += [int(fx * self.ratio * self.high), int(fy * self.high), max(2, int(w * k)), max(2, int(h * k))]
+        v = self.look(boxes)
+        if not v or len(v) != 9 * len(BOX_MOVES):
+            return None
+        far = [max(abs(p - q) for i, c in enumerate(cells) for p, q in zip(v[j + 3 * i:j + 3 * i + 3], c[4])) for j in range(0, len(v), 9)]
+        best = min(far)
+        return BOX_MOVES[far.index(best)] if best <= 20 else None
+
+    def fight_box(self, title, secs=6.0):
+        """Đợi hộp "Tầng n" rồi bấm Chiến đấu tới khi game gửi lệnh."""
+        end = time.time() + secs
+        while True:
+            dy = self.box_shift()
+            if dy is not None:
+                self.sleep(0.3)
+                dy = self.box_shift()                           # hộp vừa bung ra còn nhích
+            if dy is not None:
+                break
+            if not self._ok():
+                return False
+            if time.time() > end:
+                self.see("hoptang")
+                self.why = "%s: không thấy hộp Chiến đấu %s" % (title, self.rgb.get("hoptang"))
+                return False
+            self.sleep(0.1)
+        for _k in range(3):
+            t0 = time.time()
+            if not self._tap(FIGHT[0], FIGHT[1] + dy, wait=0.1):
+                return False
+            if self.sent(0x02, 0x02, t0, 3.0) is not None:
+                return True
+            dy = self.box_shift()
+            if dy is None:
+                break
+        self.why = self.why or "%s: bấm Chiến đấu mà game không gửi lệnh" % title
+        return False
 
     def open_tower(self, name):
         title, act = TOWERS[name]

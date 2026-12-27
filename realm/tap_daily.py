@@ -1281,15 +1281,16 @@ class Daily(TE.Events, Setup):
         self.scene_in, self.pb_open = None, False
         for _i in range(2):
             self.leave_room()
-            got = self.see("ketqua", "hoi", "taophong", "choncap", "pb", "doan", "vantieu", "hopboss", "hoptang")
+            got = self.see("ketqua", "hoi", "taophong", "choncap", "pb", "doan", "vantieu", "hopboss")
             if got is None:
                 return False
             if got["ketqua"]:
                 self._tap(*CLOSE, wait=0.5)
             if got["hoi"]:
                 self._tap(*NO, wait=0.5)
-            if got["hoptang"]:
-                self._tap(*TE.FIGHT_NO, wait=0.5)
+            dy = self.box_shift()                               # hộp "Tầng n" của tháp còn mở
+            if dy is not None:
+                self._tap(TE.FIGHT_NO[0], TE.FIGHT_NO[1] + dy, wait=0.5)
             for xy, panel in ((SPECIAL_X, "choncap"), ((2030, 702), "hopboss"), (TE.TOWER_X, "bangthap"), ((2002, 66), "pb"), (GUILD_X, "doan"),
                               ((1955, 146), "vantieu")):
                 got = self.see(panel)
