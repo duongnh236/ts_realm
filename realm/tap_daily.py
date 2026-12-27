@@ -41,6 +41,7 @@ RUN = (16, 17)                              # quét nhanh khoá theo cấp VIP (
 IN_PANEL = ("pb_solo", "pb_team", "pb_khan", "legend", "boss")      # mục làm trong bảng Phó bản, khỏi đóng rồi mở lại
 EVENT, EVENT_TAB, FIGHT = 60, (1420, 172), (974, 936)       # Bình Định Khăn Vàng (thẻ 1 tab Sự Kiện), nút Quyết Chiến ở hộp Trương Giác
 ROOM, OK_BTN, START = (1876, 940), (1200, 664), (1612, 892)     # Tạo phòng, Đồng Ý (không mật mã), Bắt đầu
+LEAVE = (1852, 892)                         # Rời khỏi, cạnh Bắt đầu; bấm xong game về bảng Phó bản
 GO, CLOSE = (2350, 290), (1440, 764)        # nút Đến ở dòng nhiệm vụ phó bản, Xác định ở bảng kết quả
 FEET, UNIT = (1245, 645), 2.9               # chân nhân vật trên màn (camera đi theo), px cho 1 đơn vị toạ độ map; trục cùng chiều
 # các chỗ thử đứng khi NPC chê xa: phần đường tới NPC, rồi lệch quanh chân NPC (chạm trúng người NPC thì không đi)
@@ -73,6 +74,9 @@ WORLD_NPC, SAY, DARE = (1500, 396), (2196, 822), (974, 846)
 SLOT_X = (620, 1006, 1392)                  # 3 chỗ vận tiêu miễn phí; chỗ 4 phải mua, không đụng
 
 TOL = 14                                    # lệch cho phép mỗi kênh màu; nền bảng gần như không đổi giữa các ảnh
+# ô nằm đè lên chữ của nút: màn khác cỡ thì chữ rơi lệch, màu trung bình đổi (máy 1280x720 27/12: nút Mua thêm lượt không
+# nhận ra). Chỉ nới ở máy khác cỡ máy đo; nút Vào / Tạo phòng cùng chỗ khác tới 100 nên không lẫn
+WIDE = {"muathem": 34, "muathem2": 34, "phong": 30}
 # tên -> [(x, y, rộng, cao, (R, G, B) lúc ĐÚNG)], mọi vùng phải đúng. Đo trên ~100 ảnh màn hình thật ngày 25/12.
 SEE = {
     "menu": [(1712, 1016, 24, 24, (254, 252, 226)), (1808, 338, 24, 24, (232, 224, 187))],
@@ -186,7 +190,8 @@ class Daily(TE.Events, Setup):
             elif len(self.shift) > 1:
                 c = tuple(v[3 * i * len(self.shift):3 * i * len(self.shift) + 3])
             self.rgb.setdefault(n, []).append(c)
-            if a[4] and any(abs(p - q) > TOL for p, q in zip(c, a[4])):
+            tol = WIDE.get(n, TOL) if len(self.shift) > 1 else TOL
+            if a[4] and any(abs(p - q) > tol for p, q in zip(c, a[4])):
                 out[n] = False
         for n in set(names) & set(TABS):
             blue = sorted((c[2] - c[0] for c in self.rgb[n]), reverse=True)[TAB_NTH - 1]
@@ -343,8 +348,24 @@ class Daily(TE.Events, Setup):
                 return False
             if self.sent(op, sub, t0, secs) is not None:
                 return self.wait_see(name)
+            if not self.leave_room():
+                return False
         self.why = "bảng %s không mở" % name
         return False
+
+    def leave_room(self):
+        """Phòng tạo rồi mà chưa vào trận thì che bảng Phó bản, bấm Ph.Bản chỉ hiện lại phòng (27/12): thấy thì Rời khỏi.
+        -> False = không nhìn được / phải ngưng."""
+        got = self.see("phong")
+        if got is None:
+            return False
+        if got["phong"]:
+            self.say("còn phòng cũ chưa vào trận, bấm Rời khỏi")
+            if not self._tap(*LEAVE, wait=0.5) or not self.wait_see("phong", 3.0, want=False):
+                return False
+            if (self.see("pb") or {}).get("pb"):
+                return self.shut((2002, 66), "pb")
+        return True
 
     # ---- quét phó bản
     def sweep(self, kind):
@@ -686,8 +707,22 @@ class Daily(TE.Events, Setup):
 
     def start_room(self, btn, name):
         """Bấm Tạo (phòng 1 mình, không mật mã) rồi Bắt đầu. ``self.code`` = mã server trả khi tạo phòng."""
-        self.code = None
-        if not self.tap_see(btn, "taophong"):
+        self.code, t0 = None, time.time()
+        for secs in (3.0, 5.0):
+            if not self._tap(*btn, wait=0.25):
+                return False
+            if self.wait_see("taophong", secs):
+                break
+            if not self._ok():
+                return False
+            if self.sent(0x54, 0x01, t0, 0) is not None:
+                # game hỏi giá: nút thật ra là Mua thêm lượt. KHÔNG bấm lại: nút Có của hộp mua nằm đúng chỗ này
+                self.code, self.why = 4, "%s: hết lượt, nút đang là Mua thêm" % name
+                got = self.see("hoi")
+                if got and got["hoi"]:
+                    self._tap(*NO, wait=0.5)
+                return False
+        else:
             return False
         if self.press_send(OK_BTN, "taophong", 0x2F, 0x02) is None:
             return False
@@ -874,6 +909,7 @@ class Daily(TE.Events, Setup):
             if not self.start_room(GUILD_ROOM, "Boss quân đoàn"):
                 if self.code != 4:
                     return False
+                self.why = ""
                 Q._remember(self.t.c, Q.MAX_RUNS)
                 self.skip.append("Boss quân đoàn hết lượt hôm nay")
                 return self.shut(GUILD_X, "doan")
@@ -927,7 +963,11 @@ class Daily(TE.Events, Setup):
                 self.why = self.why or P.RESULT.get(r[0], "lỗi %d" % r[0]) if r else "bấm Vào mà game không gửi lệnh"
                 return False
         elif not self.start_room(ROOM, name):
-            return False
+            if self.code != 4:
+                return False
+            self.skip.append(self.why or "%s hết lượt" % name)  # hết lượt: làm lại cũng vậy
+            self.why, self.won = "", False
+            return True
         self.inside, self.pb_open, self.twin = True, False, False
         try:
             if not self._until(lambda: self.t.c.scene != town, 20):
@@ -1240,6 +1280,7 @@ class Daily(TE.Events, Setup):
                 self.over.add(self.now)
         self.scene_in, self.pb_open = None, False
         for _i in range(2):
+            self.leave_room()
             got = self.see("ketqua", "hoi", "taophong", "choncap", "pb", "doan", "vantieu", "hopboss", "hoptang")
             if got is None:
                 return False

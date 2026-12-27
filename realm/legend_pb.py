@@ -109,13 +109,18 @@ def daily_max(did):
     return DUNGEONS.get(did, {}).get("runs", 1)
 
 
+def day(at=None):
+    """Ngày của server (giờ Việt Nam). Không dùng giờ máy: máy ảo UTC+8 sang ngày sớm 1 tiếng, bot tưởng lượt đã làm mới (27/12)."""
+    return time.strftime("%Y%m%d", time.gmtime((time.time() if at is None else at) + 7 * 3600))
+
+
 def runs_done(client, did):
     """Số lượt hôm nay đã đi theo cờ ngày của server, None khi chưa có dữ liệu / dữ liệu của ngày trước."""
     marks, at = getattr(client, "marks", None), getattr(client, "marks_at", None)
     flag = DAILY_FLAG.get(did)
     if marks is None or flag is None:
         return None
-    if at and time.strftime("%Y%m%d", time.localtime(at)) != time.strftime("%Y%m%d"):
+    if at and day(at) != day():
         return None
     return marks.get(flag, 0)
 
@@ -126,7 +131,7 @@ def daily_used(client, ids=None, one_per_flag=False):
     ``one_per_flag``: mỗi cờ chỉ 1 PB (khung cấp thấp nhất hợp) — để hiện, khỏi lặp PB cùng tên khác khung cấp."""
     marks = getattr(client, "marks", None)
     at = getattr(client, "marks_at", None)
-    if marks is None or (at and time.strftime("%Y%m%d", time.localtime(at)) != time.strftime("%Y%m%d")):
+    if marks is None or (at and day(at) != day()):
         return None                       # chưa có / đăng nhập từ hôm qua (qua ngày server làm mới lượt)
     out, seen = {}, set()
     for did in sorted(ids if ids is not None else ids_for("all")):
