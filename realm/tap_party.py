@@ -20,9 +20,9 @@ SEE = {"doingu": [(900, 120, 60, 10, (53, 153, 237)), (1500, 120, 60, 10, (53, 1
        "nguoi4": [(434, TAB4, 12, 60, PRESSED)], "nguoi3": [(434, TAB3, 12, 60, PRESSED)], "con4": [(434, TAB4, 12, 60, PLAIN)]}
 INVITE, BAND, BLUE = 1793, 32, (180, 217, 249)      # nút Mời: cột, dải sáng cách tâm nút bấy nhiêu px phía trên, màu dải
 TOP, BOTTOM = 225, 880                      # tâm dòng nằm ngoài khoảng này thì dòng bị cắt, chưa đọc
-NAME = (772, 1112, 36)                      # vùng tên: từ x, tới x, nửa chiều cao quanh tâm dòng
+NAME = (772, 1068, 36)                      # vùng tên: từ x, tới x (huy hiệu bắt đầu ở 1076), nửa chiều cao quanh tâm dòng
 CELL, GRID = 2, 12                          # ô đọc màu (px trên máy đo); chiều cao lưới so hình
-SURE, APART = 0.6, 0.15                     # điểm thấp nhất để tin; phải hơn tên khác đang có mặt chừng này (tên gần giống nhau: xem pick)
+SURE, FAINT, APART = 0.6, 0.5, 0.15                     # điểm chắc, điểm thấp nhất để xét; phải hơn tên khác đang có mặt chừng này (tên gần giống nhau: xem pick)
 AGAIN, LOOK, ANSWER = 30, 8, 12             # giây: mời lại một người, mở bảng tìm lại, chờ trả lời
 PAGES = 8
 
@@ -59,11 +59,13 @@ def fit(rows, wide):
     return [q for c in cols for q in squeeze(c, GRID)]
 
 
-def alike(a, b):
-    """Độ giống của 2 lưới chữ (0..1): tương quan nhân với độ khớp tỉ lệ rộng / cao."""
+def alike(a, b, least=0.0):
+    """Độ giống của 2 lưới chữ (0..1): tương quan nhân với độ khớp tỉ lệ rộng / cao. Chắc chắn không quá ``least`` thì trả 0 cho lẹ."""
     if not a or not b:
         return 0.0
     ra, rb = len(a[0]) / len(a), len(b[0]) / len(b)
+    if min(ra, rb) / max(ra, rb) <= least:
+        return 0.0
     wide = max(3, round(GRID * (ra + rb) / 2))
     x, y = fit(a, wide), fit(b, wide)
     mx, my = sum(x) / len(x), sum(y) / len(y)
@@ -95,9 +97,9 @@ class Inviter:
 
     # ---- đội
     def real(self, name):
-        """Tên đúng như server gửi, nếu đã thấy người đó (khỏi lệch chữ hoa thường)."""
+        """Tên đúng như server gửi; None = game chưa báo có người đó, đừng bấm (dễ nhầm sang người tên gần giống)."""
         want = tk.norm(name)
-        return next((n for n in list(self.t._realm_names.values()) if tk.norm(n) == want), name)
+        return next((n for n in list(self.t._realm_names.values()) if tk.norm(n) == want), None)
 
     def inside(self, name):
         team, who = set(self.t.party_members), self.ids.get(name)
@@ -187,22 +189,22 @@ class Inviter:
 
     def pick(self, rows, name):
         """Dòng nào mang tên ``name``. -> (y hoặc None, điểm cao nhất)."""
-        me = self.real(name)
-        known = me in self.t._realm_names.values()          # chưa thấy tên thật thì thử vài kiểu hoa thường
-        mine = [self.pic(n) for n in ([me] if known else dict.fromkeys((name, name.lower(), name.upper(), name.title(), name.capitalize())))]
-        others = {n for n in list(self.t._realm_names.values()) if tk.norm(n) != tk.norm(name)}
-        got = sorted(((max(alike(g, p) for p in mine), y, g) for y, g in rows if g), key=lambda q: -q[0])
-        if not got:
+        mine = self.pic(self.real(name))
+        got = sorted(((alike(g, mine), y, g) for y, g in rows if g), key=lambda q: -q[0])
+        if not got or not mine:
             return None, 0.0
         best, y, g = got[0]
-        if best < SURE:
+        if best < FAINT:
             return None, best
-        others = [self.pic(n) for n in list(others)[:60]]
+        others = [self.pic(n) for n in {n for n in list(self.t._realm_names.values()) if tk.norm(n) != tk.norm(name)}]
+        others = [p for p in others if p]
         for score, _y, seen in got[1:]:                 # dòng khác cũng giống: phải biết đó là tên người nào khác
-            if best - score < APART and max([alike(seen, p) for p in others] + [0.0]) <= score:
+            if best - score < APART and not any(alike(seen, p, score) > score for p in others):
                 return None, best
+        lead = APART if best >= SURE else 0.25          # chữ Thái, Hoa: font máy khác font game nên điểm thấp, phải hơn xa mới tin
         for p in others:                                # tên khác gần giống tên này thì chỉ cần hơn chút, vì hình chỉ khác 1, 2 chữ
-            if best - alike(g, p) < (0.03 if max(alike(p, q) for q in mine) > 0.7 else APART):
+            rival = alike(g, p, best - lead)
+            if best - rival < (0.03 if rival > 0.5 and alike(p, mine) > 0.7 else lead):
                 return None, best
         return y, best
 
@@ -235,6 +237,9 @@ class Inviter:
                 continue
             if go.is_set() or stop.is_set() or not self.d._ok():
                 break
+            if self.real(name) is None:
+                self.state[name] = "game chưa thấy người này: chưa tới đây hoặc sai tên"
+                continue
             if not self.find(name, go, stop):
                 return False
         return True
@@ -268,8 +273,8 @@ class Inviter:
                 break
             before = last
             d.sleep(0.8)
-        self.state[name] = "có tên gần giống nhau, bot không dám mời" if top >= SURE else \
-            "chưa thấy trong bảng Tìm Người (chưa tới đây, đang có đội, hoặc sai tên)"
+        self.state[name] = "có tên gần giống nhau, bot không dám mời" if top >= FAINT else \
+            "chưa thấy trong bảng Tìm Người (chưa tới đây hoặc đang có đội)"
         return True
 
 

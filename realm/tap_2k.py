@@ -55,7 +55,8 @@ def goal(step):
         a = path[-1]
         d = math.dist(a, hit) or 1.0
         return tuple(hit[i] + (hit[i] - a[i]) * 40 / d for i in (0, 1))
-    return tuple(step[4]) if math.dist(hit, step[4]) <= 100 else hit
+    far = math.dist(hit, step[4])               # bước kế có thể đã ra khỏi vùng (đi sau trận): lấy tối đa 60 đơn vị về phía đó
+    return tuple(hit[i] + (step[4][i] - hit[i]) * min(1.0, 60 / far) for i in (0, 1)) if far else hit
 
 
 def line(steps):
@@ -95,6 +96,9 @@ class TapTower(LegendTower):
         super().__init__(TapClient(daily), label=getattr(daily.t.c, "char_name", None) or "VPN", log=daily.say)
         self.booked = self.fighter.battles      # số trận đã ghi kết quả
         self._pressed = self.closed_at = 0.0
+        for ent, name in list(getattr(daily.t.c, "seen_names", {}).items()):    # người đã xuất hiện từ trước khi bấm chạy
+            self._realm_names.setdefault(ent, name)
+            self.entity_names.setdefault(ent, set()).add(name)
         self.pages = 0                          # số trang thoại đã nhận
         self.zone, self.touches = None, 0       # vùng game vừa báo chạm: (giờ, số vùng); tổng số lần chạm
 

@@ -444,6 +444,10 @@ class Tap:
             del self.taps.out[:-60]
         if (op, sub) in ((0x28, 0x01), (0x28, 0x02)) and (d == "S") == (sub == 1):
             (self.taps.on_keys if sub == 1 else self.taps.on_key_edit)(bytes(pkt[9:]))    # phím tắt của game
+        if d == "S" and (op, sub) == (0x03, 0x00) and len(pkt) > 54:         # mời đội cần tên người đã đứng sẵn từ trước
+            name = bytes(pkt[54:54 + pkt[53]]).decode("utf-8", "replace").replace("\ufeff", "").strip()
+            if name:
+                self.c.__dict__.setdefault("seen_names", {})[bytes(pkt[9:17])] = name
         if d == "S" and (op, sub) == (0x28, 0x03):
             self.taps.on_npc_keys(bytes(pkt[9:]))
         if d == "C" and self.c.signed and (op, sub) == (0x32, 0x02):
