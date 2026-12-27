@@ -109,7 +109,7 @@ class TapTurn:
         from .legend_walk import _tap_at
         self.t = tap                    # vpn_tap.Tap
         self.press, self.front = press or _tap_at, front
-        self.lay = lay
+        self.lay, self.lay_key = lay, None      # vị trí nút, và cách bày cửa sổ game lúc tính nó
         self.orders = {}                # ô -> (ô đích, skill)
         self.keys = {"hk": [], "it": []}    # phím tắt của game: mã skill / mã đồ theo ô (S:40-01)
         self.per = {"hk": 0, "it": 0}   # số phím / trang
@@ -259,9 +259,14 @@ class TapTurn:
         got = self._see(FRAME)
         return None if got is None else all(got)
 
+    def _layout(self):
+        """Vị trí nút; người dùng dời cửa sổ game thì tính lại."""
+        if self.lay is None or self.lay_key not in (None, tap_layout.size()):
+            self.lay, self.lay_key = screen_layout(), tap_layout.size()
+
     def reach(self, u, sks):
         """Chỉ giữ skill bấm được bằng phím tắt."""
-        self.lay = self.lay or screen_layout()
+        self._layout()
         out = [s for s in sks if self._key(u, s)]
         if u.main and sks and not out and not self.told:
             self.told = True
@@ -293,7 +298,7 @@ class TapTurn:
         return f.my_skills if u.main else pet_skills(u.npc, f.pets.get(u.npc)) + list(f.extras_of(u))
 
     def has_item(self, iid):
-        self.lay = self.lay or screen_layout()
+        self._layout()
         return self._hot("it", iid) is not None
 
     def _say(self, m):
@@ -429,7 +434,7 @@ class TapTurn:
         if not self.front():
             self._say("👆 game không ở phía trước màn hình (đang thấy: %s): bot không chạm" % front_name())
             return False
-        self.lay = self.lay or screen_layout()
+        self._layout()
         units = self.t.fighter.units
         if summon and summon[0] not in self.t.acted:
             got = self._summon(tid, *summon)
@@ -464,7 +469,7 @@ class TapTurn:
             return True                                             # đi chung người khác thì lượt còn mở là đang đợi họ
         if self._wait(tid, LEFT_WAIT) is False:
             return True
-        self.lay = self.lay or screen_layout()
+        self._layout()
         if self.front():
             self._press_all(tid, min(left, key=self._turn_of), ["attack", "u%d_%d" % foe], set(self.t.acted))
         return True

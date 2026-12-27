@@ -24,6 +24,7 @@ class Shot:
     """Góc phải dưới của màn hình, đọc theo ô vuông ``b`` px, cộng dồn để lấy màu trung bình vùng bất kỳ thật nhanh."""
 
     def __init__(self, look, wide, high, u):
+        """``wide``, ``high``: mép phải, mép dưới của vùng cần xem (px màn hình)."""
         self.b = b = max(2, round(2 * u))
         self.x0 = max(0, int(wide * (1 - AWAY) - (FIRST + 2 * STEP + 36) * u * SCALES[0]))
         self.y0 = max(0, int(high * (1 - AWAY) - (UP + 36) * u * SCALES[0]))
@@ -207,11 +208,18 @@ def _frame(look, u, right, low, wide, high):
 def measure(look, ratio, high):
     """Chụp và đo. -> (khung game như ``_frame`` hoặc None khi không tìm chắc, [điểm giống của 3 icon])."""
     wide = round(ratio * high)
+    shapes = [_shape(n) for n in ANCHORS]
+    x, y, w, h, z = now = PL.frame(ratio)                       # cách tính đang dùng (cửa sổ Android báo) đúng chưa
+    if now != FULL:
+        u, right, low = z * math.sqrt(w * wide * h * high / AREA), round((x + w) * wide), round((y + h) * high)
+        shot = Shot(look, min(right, wide), min(low, high), u)
+        got = _score(shot, shapes, u, right, low) if shot.ok else [0, 0, 0]
+        if _good(got):
+            return now, got
     u0 = math.sqrt(wide * high / AREA)
     shot = Shot(look, wide, high, u0)
     if not shot.ok:
         return None, []
-    shapes = [_shape(n) for n in ANCHORS]
     got = _score(shot, shapes, u0, wide, high)
     if _good(got):                                              # game phủ kín, đúng chỗ tính sẵn
         return FULL, got

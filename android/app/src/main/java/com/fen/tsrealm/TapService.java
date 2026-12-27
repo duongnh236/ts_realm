@@ -76,6 +76,42 @@ public class TapService extends AccessibilityService {
         return front;
     }
 
+    /**
+     * Phần màn hình game đang vẽ: {trái, trên, rộng, cao} px, null = không hỏi được. Game chạy trong cửa sổ nhỏ (máy ảo cloud, chia
+     * đôi màn hình) thì khác cả màn hình: lấy khung nội dung của cửa sổ game, bỏ thanh tiêu đề. Chỉ đọc khung, không đọc chữ.
+     */
+    public static int[] window() {
+        TapService s = self;
+        if (s == null) return null;
+        try {
+            android.view.accessibility.AccessibilityNodeInfo root = s.getRootInActiveWindow();
+            if (!isGame(s, root)) {                          // bàn phím, cửa sổ khác đang giữ tiêu điểm: tìm trong mọi cửa sổ
+                root = null;
+                for (android.view.accessibility.AccessibilityWindowInfo w : s.getWindows()) {
+                    android.view.accessibility.AccessibilityNodeInfo n = w.getRoot();
+                    if (isGame(s, n)) {
+                        root = n;
+                        break;
+                    }
+                }
+            }
+            if (root == null) return null;
+            android.graphics.Rect r = new android.graphics.Rect();
+            java.util.List<android.view.accessibility.AccessibilityNodeInfo> in =
+                    root.findAccessibilityNodeInfosByViewId("android:id/content");
+            (in == null || in.isEmpty() ? root : in.get(0)).getBoundsInScreen(r);
+            return r.width() < 200 || r.height() < 100 ? null : new int[]{r.left, r.top, r.width(), r.height()};
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static boolean isGame(TapService s, android.view.accessibility.AccessibilityNodeInfo n) {
+        if (n == null || n.getPackageName() == null) return false;
+        String p = n.getPackageName().toString();
+        return p.equals(GameVpn.GAME_PKG) || p.equals(GameVpn.pkg(s));
+    }
+
     /** Bot nhìn được màu nút chưa (📋 Daily cần): Android 11 trở lên bằng Trợ năng, dưới đó bằng ShotService. */
     public static boolean canShot() {
         return android.os.Build.VERSION.SDK_INT >= 30 || ShotService.ready();

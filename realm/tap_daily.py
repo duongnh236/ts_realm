@@ -1355,7 +1355,7 @@ class Daily(TE.Events, Setup):
         self.panel, self.msgs, self.ld_lost, self.tw_lost = {}, [], 0, {"vucsau": 0, "tower": 0}
         if self.ratio is None:
             self.ratio, self.high = float(TF._java("ratio")), int(TF._java("high"))
-        if round(self.ratio * self.high) != PL.W or self.high != H:
+        if round(self.ratio * self.high) != PL.W or self.high != H or PL.window():
             self.shift = (0, -2, 2, -4, 4)
         c = self.t.c
         c.khan_runs = self.opts.get("khan_runs", 1)             # tap_count hiện "đã đi / số lượt đã nhập"

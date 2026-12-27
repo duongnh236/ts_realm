@@ -28,11 +28,12 @@ def _all():
 
 
 def size():
-    """Cỡ màn hình thật lúc này, "2400x1080"."""
+    """Cỡ màn hình thật lúc này, "2400x1080", kèm khung cửa sổ khi game không phủ kín."""
+    from . import tap_place as PL
     from .tap_fight import _java
     try:
-        high = int(_java("high"))
-        return "%dx%d" % (round(float(_java("ratio")) * high), high)
+        high, w = int(_java("high")), PL.window()
+        return "%dx%d" % (round(float(_java("ratio")) * high), high) + ("" if w is None else " cửa sổ %.3f,%.3f,%.3f,%.3f" % w)
     except Exception:
         return "2400x1080"
 

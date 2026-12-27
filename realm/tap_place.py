@@ -6,8 +6,8 @@ khoảng cách tới MỐC NEO của nó (giữa màn hình, góc phải dưới
 trong vòng 5 px (Có / Hủy, Bắt đầu, Phái, Menu, Hủy chọn đích). Neo của từng nhóm lấy từ cùng bộ layout đó; nhóm nào layout cũ không có
 thì suy ra, ghi "(đoán)".
 
-Máy có viền đen, tai thỏ, thanh công cụ thì game không phủ kín màn hình: tap_fit đo khung game thật rồi ghi vào đây (``learn``), mọi hàm
-dưới tự tính trong khung đó.
+Game không phải lúc nào cũng phủ kín màn hình: cửa sổ nhỏ có thanh tiêu đề (máy ảo cloud), viền đen, tai thỏ, thanh công cụ. Mọi hàm dưới
+tính trong khung game (``frame``): hỏi Android khung cửa sổ (``window``), hoặc theo số đo bằng icon của tap_fit (``learn``) khi khung đó sai.
 
 Cảnh game (map, quân trên sân) thì khác: camera cao 600 đơn vị trên mọi máy, nên phóng theo chiều cao, tâm giữa màn hình."""
 from __future__ import annotations
@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import time
 
 W, H = 2400.0, 1080.0
 RATIO = W / H
@@ -55,13 +56,45 @@ def fits():
     return _FITS
 
 
+_WINDOW = [0.0, None]                   # (lúc hỏi, khung Android trả lần cuối)
+
+
+def window():
+    """Khung cửa sổ game theo Android, (trái, trên, rộng, cao) theo tỉ lệ màn hình, None = phủ kín hoặc không hỏi được. Hỏi lại mỗi
+    giây vì người dùng kéo / đổi cỡ cửa sổ lúc nào cũng được."""
+    now = time.monotonic()
+    if now - _WINDOW[0] > 1.0 or not _WINDOW[0]:
+        got = _WINDOW[1]                    # hỏi hụt (game vừa mất tiêu điểm) thì giữ khung lần trước
+        try:
+            from java import jclass
+            svc = jclass("com.fen.tsrealm.TapService")
+            v = svc.window()
+            if v is not None:
+                x, y, w, h = (int(n) for n in v)
+                high = int(svc.high())
+                wide = round(float(svc.ratio()) * high)
+                got = (x / wide, y / high, w / wide, h / high)
+                if max(abs(a - b) for a, b in zip(got, (0, 0, 1, 1))) < 0.004:
+                    got = None
+        except Exception:
+            pass
+        _WINDOW[:] = [now, got]
+    return _WINDOW[1]
+
+
+def key(ratio):
+    """Tên của cách bày hiện giờ: tỉ lệ màn hình và khung cửa sổ game."""
+    w = window()
+    return "%.3f" % ratio + ("" if w is None else "|%.3f,%.3f,%.3f,%.3f" % w)
+
+
 def measured(ratio):
-    """Khung game đã đo trên màn hình tỉ lệ này, None = chưa đo."""
-    return fits().get("%.3f" % ratio)
+    """Khung game đã đo bằng icon trên màn hình (và cửa sổ) này, None = chưa đo."""
+    return fits().get(key(ratio))
 
 
 def learn(ratio, fit):
-    fits()["%.3f" % ratio] = [round(float(n), 5) for n in fit]
+    fits()[key(ratio)] = [round(float(n), 5) for n in fit]
     try:
         with open(_path() + ".tmp", "w", encoding="utf-8") as f:
             json.dump(_FITS, f)
@@ -72,7 +105,7 @@ def learn(ratio, fit):
 
 def frame(ratio):
     """(trái, trên, rộng, cao, hệ số cỡ) của khung game."""
-    return measured(ratio) or (0.0, 0.0, 1.0, 1.0, 1.0)
+    return measured(ratio) or (window() or (0.0, 0.0, 1.0, 1.0)) + (1.0,)
 
 
 def shape(ratio):

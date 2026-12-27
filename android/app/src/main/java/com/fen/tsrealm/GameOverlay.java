@@ -481,6 +481,7 @@ final class GameOverlay {
                     if (moved) {
                         lp.x = ox + dx;
                         lp.y = oy + dy;
+                        foldY = -1;
                         try { wm.updateViewLayout(root, lp); } catch (Exception ignored) {}
                     }
                     return true;
@@ -572,8 +573,19 @@ final class GameOverlay {
         expanded = !expanded;
         body.setVisibility(expanded ? View.VISIBLE : View.GONE);
         title.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        if (!expanded && foldY >= 0) lp.y = foldY;       // thu lại thì 🤖 về chỗ cũ
+        foldY = -1;
         try { wm.updateViewLayout(root, lp); } catch (Exception ignored) {}
+        if (expanded) root.post(() -> {                  // 🤖 nằm sát đáy: bảng mở ra bị khuất nút, kéo nó lên cho thấy hết
+            int y = Math.max(0, TapService.screen(ctx).y - root.getHeight());
+            if (!expanded || lp.y <= y) return;
+            foldY = lp.y;
+            lp.y = y;
+            try { wm.updateViewLayout(root, lp); } catch (Exception ignored) {}
+        });
     }
+
+    private int foldY = -1;                              // chỗ của 🤖 trước khi bảng mở ra phải nhích lên, -1 = không nhích
 
     private void openApp() {
         Intent i = new Intent(ctx, MainActivity.class);
