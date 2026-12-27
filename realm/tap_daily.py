@@ -27,6 +27,7 @@ from . import legend_worldboss as WB
 from . import tap_2k as T2
 from . import tap_count as TC
 from . import tap_event as TE
+from . import tap_fit as TM
 from . import tap_icon as TI
 from . import tap_old as TO
 from . import tap_place as PL
@@ -136,6 +137,7 @@ class Daily(TE.Events, Setup):
         self.opts = opts or {}
         self.look = look or _colors
         self.high = int(H)
+        self.odd = False                                        # máy này màu ô "menu" không khớp: nhận menu mở bằng hình icon
         self.shift = (0,)                                       # px xê dịch khi nhìn màu (máy khác cỡ máy đo thì xem thêm vài px)
 
     def say(self, m):
@@ -186,6 +188,8 @@ class Daily(TE.Events, Setup):
         for n in set(names) & set(TABS):
             blue = sorted((c[2] - c[0] for c in self.rgb[n]), reverse=True)[TAB_NTH - 1]
             out[n], self.rgb[n] = blue >= TAB_BLUE, blue
+        if self.odd and out.get("menu") is False:
+            out["menu"] = self.menu_icons()
         return out
 
     def wait_see(self, name, secs=5.0, want=True):
@@ -266,7 +270,49 @@ class Daily(TE.Events, Setup):
         got = self.see("menu")
         if got is None:
             return False
-        return got["menu"] or self.tap_see(MENU, "menu", 0.4)
+        fit = None
+        for secs in (3.0, 5.0):
+            if got["menu"]:
+                return True
+            if not self._tap(*MENU, wait=0.4):
+                return False
+            if self.wait_see("menu", secs):
+                return True
+            if not self._ok():
+                return False
+            if not self.odd and self.menu_icons():              # menu mở thật, chỉ là màu / thứ tự nút khác máy đo
+                self.odd = True
+                self.say("🔎 nhận menu bằng icon")
+                return True
+            if fit is None:
+                fit = self.measure()                            # có thể chạm lệch: đo lại, rồi nhìn lại trước khi bấm lần 2
+                got = self.see("menu")
+                if got is None:
+                    return False
+        rgb = self.rgb.get("menu")
+        self.why = ("nút Menu đúng chỗ mà bấm không mở, máy này không nhận cú bấm (%s)" % _taps() if fit else
+                    "không thấy icon Túi / Đặc Kỹ ở góc phải dưới: đóng bảng đang mở trong game, hoặc gửi 1 ảnh màn hình") + " %s" % rgb
+        return False
+
+    def menu_icons(self):
+        """Menu lớn đang mở? Nhìn theo hình các icon chỉ có trong menu, ít nhất 2 cái phải đúng chỗ."""
+        slots, boxes = TI.boxes(self.ratio, self.high)
+        v = self.look(boxes)
+        if not v or len(v) != len(boxes) // 4 * 3:
+            return False
+        return sum(TI.find(n, slots, v)[0] is not None for n in ("phoban", "vantieu", "lo", "latoo", "doi")) >= 2
+
+    def measure(self):
+        """📐 Đo khung game thật trên màn hình này (tap_fit) và nhớ lại. -> True = tìm thấy icon."""
+        fit, got = TM.measure(self.look, self.ratio, self.high)
+        if fit is None:
+            self.say("📐 chưa đo được màn hình (icon giống %s)" % ", ".join("%.2f" % g for g in got))
+            return False
+        PL.learn(self.ratio, fit)
+        self.icons = {}
+        self.taps.lay = None                                    # nút trong trận tính lại theo số đo mới
+        self.say("📐 %s (icon giống %s)" % (TM.tell(fit), ", ".join("%.2f" % g for g in got)))
+        return True
 
     def icon(self, name, known=None):
         """Chỗ nút có icon ``name`` trong menu đang mở (dò theo hình, nhớ cho cả lượt chạy). Dò không chắc thì trả ``known``
@@ -920,7 +966,7 @@ class Daily(TE.Events, Setup):
         pos, cell = self.t.c.pos, 20
         if not pos or ground is None:
             return True
-        half = 300 * self.ratio                                 # nửa bề ngang camera; camera đi theo nhân vật, chặn ở mép map
+        half = 300 * PL.shape(self.ratio)                             # nửa bề ngang camera; camera đi theo nhân vật, chặn ở mép map
         cx = max(half, min(ground.w * cell - half - 10, pos[0]))
         cy = max(300, min(ground.h * cell - 307, pos[1] - 35))
         spots = []
@@ -1319,7 +1365,10 @@ class Daily(TE.Events, Setup):
                 self.say("hôm nay đã đi: " + TC.summary(c))
             if daily and not V.AUTO["on"]:
                 self.say("🧠 AUTO đang tắt: bot chỉ đi và vào trận, fen hoặc auto của game đánh")
-            ok, here = self.calm(), next((d for d in RUN + (EVENT,) if scene_of(d) == c.scene), None)
+            ok = self.calm()
+            if ok and self.shift != (0,) and PL.measured(self.ratio) is None:
+                self.measure()                                  # máy cỡ khác máy đo: đo 1 lần rồi nhớ
+            here = next((d for d in RUN + (EVENT,) if scene_of(d) == c.scene), None)
             if ok and here:                                         # đang đứng trong phó bản (lần trước Dừng): đi nốt
                 ok = self.resume(P.DUNGEONS[here]["name"], c.scene)
             ok = ok and self.items()
@@ -1351,6 +1400,15 @@ def _can_shot():
         return bool(TF._java("canShot"))
     except Exception:
         return True
+
+
+def _taps():
+    """Android báo mấy cú bấm đã xong / bị huỷ, để nhật ký cho biết lỗi ở đâu."""
+    from . import tap_fight as TF
+    try:
+        return str(TF._java("taps"))
+    except Exception:
+        return "không rõ"
 
 
 def running():

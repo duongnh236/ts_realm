@@ -155,9 +155,20 @@ public class TapService extends AccessibilityService {
         return stroke(s, p, 80);
     }
 
+    private static volatile int fine, cut;
+
+    /** Số cú bấm Android báo đã xong / bị huỷ từ lúc mở app (ghi vào nhật ký khi bấm mà game không đổi gì). */
+    public static String taps() {
+        return fine + " cú xong, " + cut + " cú bị huỷ";
+    }
+
     private static boolean stroke(TapService s, Path p, int ms) {
         return s.dispatchGesture(new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(p, 0, ms)).build(), null, null);
+                .addStroke(new GestureDescription.StrokeDescription(p, 0, ms)).build(), new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription g) { fine++; }
+
+            @Override public void onCancelled(GestureDescription g) { cut++; }
+        }, null);
     }
 
     /** Vuốt thẳng giữa 2 điểm (tỉ lệ màn hình thật): cuộn danh sách trong bảng của game (realm/tap_setup). */

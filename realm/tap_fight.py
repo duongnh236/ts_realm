@@ -80,7 +80,8 @@ def base_layout():
 def screen_layout():
     """Vị trí nút của máy này: người dùng đã setup (📍) thì theo đó, chưa thì tính sẵn."""
     lay = tap_layout.load(base_layout())
-    return {k: v for k, v in lay.items() if k == "ratio" or k[0] == "u" or v[0] < 0.99}     # màn hẹp: phím cuối hàng bị che
+    left, _y, wide, _h, _z = PL.frame(lay["ratio"])
+    return {k: v for k, v in lay.items() if k == "ratio" or k[0] == "u" or v[0] < left + 0.99 * wide}     # màn hẹp: phím cuối hàng bị che
 
 
 def game_front():

@@ -133,7 +133,7 @@ class TapClient:
             if not r._ok() or f.battle or f.battles > n0:
                 return
             here = c.pos or near
-            x = 1200 + (sx - max(300 * r.ratio, here[0])) * UNIT        # camera đi theo nhân vật, chặn ở mép trái / trên của map
+            x = 1200 + (sx - max(300 * PL.shape(r.ratio), here[0])) * UNIT        # camera đi theo nhân vật, chặn ở mép trái / trên của map
             y = 540 + (sy - max(300, here[1] - 35)) * UNIT
             if not free(x, y, r.ratio):
                 continue

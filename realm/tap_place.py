@@ -6,10 +6,15 @@ khoảng cách tới MỐC NEO của nó (giữa màn hình, góc phải dưới
 trong vòng 5 px (Có / Hủy, Bắt đầu, Phái, Menu, Hủy chọn đích). Neo của từng nhóm lấy từ cùng bộ layout đó; nhóm nào layout cũ không có
 thì suy ra, ghi "(đoán)".
 
+Máy có viền đen, tai thỏ, thanh công cụ thì game không phủ kín màn hình: tap_fit đo khung game thật rồi ghi vào đây (``learn``), mọi hàm
+dưới tự tính trong khung đó.
+
 Cảnh game (map, quân trên sân) thì khác: camera cao 600 đơn vị trên mọi máy, nên phóng theo chiều cao, tâm giữa màn hình."""
 from __future__ import annotations
 
+import json
 import math
+import os
 
 W, H = 2400.0, 1080.0
 RATIO = W / H
@@ -32,9 +37,54 @@ _POINT = {p: a for a, ps in AT.items() for p in ps}
 _SEE = {n: a for a, ns in SEE_AT.items() for n in ns}
 
 
+_FITS = None                            # tỉ lệ màn hình -> [trái, trên, rộng, cao của khung game (0..1 màn hình), hệ số cỡ giao diện]
+
+
+def _path():
+    return os.path.join(os.environ.get("HOME") or ".", "tap_fit.json")
+
+
+def fits():
+    global _FITS
+    if _FITS is None:
+        try:
+            with open(_path(), encoding="utf-8") as f:
+                _FITS = {k: [float(n) for n in v] for k, v in json.load(f).items() if len(v) == 5}
+        except (OSError, ValueError, TypeError, AttributeError):
+            _FITS = {}
+    return _FITS
+
+
+def measured(ratio):
+    """Khung game đã đo trên màn hình tỉ lệ này, None = chưa đo."""
+    return fits().get("%.3f" % ratio)
+
+
+def learn(ratio, fit):
+    fits()["%.3f" % ratio] = [round(float(n), 5) for n in fit]
+    try:
+        with open(_path() + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(_FITS, f)
+        os.replace(_path() + ".tmp", _path())
+    except OSError:
+        pass
+
+
+def frame(ratio):
+    """(trái, trên, rộng, cao, hệ số cỡ) của khung game."""
+    return measured(ratio) or (0.0, 0.0, 1.0, 1.0, 1.0)
+
+
+def shape(ratio):
+    """Rộng / cao của khung game (bằng ``ratio`` khi game phủ kín màn hình)."""
+    _x, _y, w, h, _z = frame(ratio)
+    return ratio * w / h
+
+
 def grow(ratio):
     """Giao diện to gấp mấy lần so với máy đo, khi 2 màn hình cao bằng nhau."""
-    return math.sqrt(ratio / RATIO)
+    _x, _y, _w, h, z = frame(ratio)
+    return math.sqrt(shape(ratio) / RATIO) * h * z
 
 
 def point(x, y):
@@ -47,13 +97,15 @@ def seen(name):
 
 def place(x, y, ratio, at=MID):
     """Điểm (x, y) trên màn 2400x1080 -> tỉ lệ (0..1) theo rộng / cao của màn hình có rộng / cao = ``ratio``."""
-    k = 1.0 if at == GROUND else ratio / RATIO if at == SMALL else grow(ratio)
+    left, top, w, h, _z = frame(ratio)
+    k = h if at == GROUND else h * shape(ratio) / RATIO if at == SMALL else grow(ratio)
     ax, ay = MID if at in (GROUND, SMALL) else at
-    return ax + (x - ax * W) / H * k / ratio, ay + (y - ay * H) / H * k
+    return left + ax * w + (x - ax * W) / H * k / ratio, top + ay * h + (y - ay * H) / H * k
 
 
 def bare(fx, fy, ratio, chat=True):
     """Chỗ này là đất, không có nút hay khung chat của game đè lên (chat: nửa trái màn hình, sát đáy)."""
-    k, x, y, wide = grow(ratio), fx * ratio * H, fy * H, ratio * H
-    return (420 * k - 1 <= x <= wide - 470 * k + 1 and 210 * k - 1 <= y <= H - 210 * k + 1
-            and not (chat and x < wide / 2 and y > H - 480 * k))
+    left, top, w, h, _z = frame(ratio)
+    k, x, y, wide, high = grow(ratio), (fx - left) * ratio * H, (fy - top) * H, w * ratio * H, h * H
+    return (420 * k - 1 <= x <= wide - 470 * k + 1 and 210 * k - 1 <= y <= high - 210 * k + 1
+            and not (chat and x < wide / 2 and y > high - 480 * k))
