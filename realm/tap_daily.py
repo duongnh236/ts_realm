@@ -1341,6 +1341,8 @@ class Daily(TE.Events, Setup):
 
 
 _RUN = None
+_ASK = [0]                                  # số lần bấm nút chạy / dừng: lượt đang đợi quyền nhìn màn hình chỉ được chạy nếu là lần bấm cuối
+_LOCK = threading.RLock()
 
 
 def _can_shot():
@@ -1374,7 +1376,7 @@ def start_for(r, o, steps, fight=False, **more):
 
     def wait(run):
         if run is None:                                         # Android 8-10: đang hỏi quyền nhìn màn hình
-            msg = _when_seen(vpn_tap._TAP, opts, r.stop.is_set)
+            msg = _when_seen(vpn_tap._TAP, opts, nth, r.stop.is_set)
             if msg:
                 r.add("❌ " + msg)
                 r.running = False
@@ -1389,10 +1391,11 @@ def start_for(r, o, steps, fight=False, **more):
         r.running = False
 
     opts = dict(options(dict(o, steps=steps)), log=r.add, fight=fight, **more)
-    ok, msg = toggle(vpn_tap._TAP, opts, wait=lambda: None)
+    with _LOCK:
+        ok, msg = toggle(vpn_tap._TAP, opts, wait=lambda: None)
+        nth, asking = _ASK[0], not running() and not _can_shot()
     if not ok:
         return {"ok": False, "error": msg}
-    asking = not running() and not _can_shot()
     if asking:
         r.add(msg)
     r.running = True
@@ -1400,24 +1403,37 @@ def start_for(r, o, steps, fight=False, **more):
     return {"ok": True, "open_game": not asking}                # đang hỏi quyền thì đừng mở game đè lên hộp hỏi
 
 
-def _when_seen(tap, opts, halted=lambda: False):
+def _when_seen(tap, opts, nth, halted=lambda: False):
     """Android 8-10: người dùng vừa được hỏi quyền nhìn màn hình; cho phép xong (ShotActivity mở lại game) thì tự chạy, khỏi bấm
-    lần 2. -> "" = đã chạy, không thì lý do."""
+    lần 2. ``nth``: lần bấm của lượt đợi này; bấm lần nữa thì lượt cũ thôi đợi, nếu không lượt sau lại DỪNG việc lượt trước vừa
+    chạy (Android 10, 27/12 08:33:31). -> "" = đã chạy, không thì lý do."""
     from . import tap_fight as TF
     end = time.time() + 60
-    while time.time() < end and not running():
+    while time.time() < end:
         if halted():
             return "đã dừng"
+        if nth != _ASK[0]:
+            return "đã bấm chạy lần khác"
         if _can_shot() and TF.game_front():
             time.sleep(1.0)
-            ok, msg = toggle(tap, opts)
+            with _LOCK:
+                if nth != _ASK[0] or running():
+                    return "đã bấm chạy lần khác"
+                ok, msg = toggle(tap, opts)
             tap._line("📋 " + msg)
             return "" if ok else msg
         time.sleep(0.5)
-    return "" if running() else "chưa cho phép nhìn màn hình, hoặc chưa về lại game"
+    return "chưa cho phép nhìn màn hình, hoặc chưa về lại game"
 
 
 def toggle(tap, opts=None, wait=False):
+    """``_toggle``, mỗi lúc 1 lần bấm."""
+    with _LOCK:
+        _ASK[0] += 1
+        return _toggle(tap, opts, wait)
+
+
+def _toggle(tap, opts=None, wait=False):
     """Bấm 📋 Daily: chạy; đang chạy thì dừng. ``wait``: phải xin quyền nhìn màn hình thì được cho là tự chạy.
     -> (ok, câu báo)."""
     global _RUN
@@ -1438,7 +1454,7 @@ def toggle(tap, opts=None, wait=False):
         if asked and callable(wait):                            # start_for tự đợi
             return True, "Android dưới 11: bấm Bắt đầu ngay ở hộp vừa hiện, bot tự chạy tiếp"
         if asked and wait:
-            threading.Thread(target=_when_seen, args=(tap, opts), daemon=True, name="tap-ask").start()
+            threading.Thread(target=_when_seen, args=(tap, opts, _ASK[0]), daemon=True, name="tap-ask").start()
             return True, "Android dưới 11: bấm Bắt đầu ngay ở hộp vừa hiện, bot tự chạy tiếp"
         return False, ("Android dưới 11 phải cho bot nhìn màn hình: bấm Bắt đầu ngay ở hộp vừa hiện, về game rồi bấm lại"
                        if asked else "chưa xin được quyền nhìn màn hình: tắt rồi bật lại Trợ năng cho TS Realm")
