@@ -31,7 +31,7 @@ AT = {
     LEFT: [(354, 330)],                                                             # hộp 350 TSL (đoán)
     GROUND: [(1500, 396), (1770, 335), (1450, 510)],                                # NPC đứng trên map
 }
-SEE_AT = {LOW: ("hoi", "hoiquet", "hoimua", "hopboss", "chon"), CORNER: ("menu", "noi_npc", "noi_nguoi", "noi_ld"),
+SEE_AT = {LOW: ("hoi", "hoiquet", "hoimua", "hopboss", "chon", "chon1"), CORNER: ("menu", "noi_npc", "noi_nguoi", "noi_ld"),
           RIGHT_TOP: ("den",), LEFT: ("hop350",)}
 _POINT = {p: a for a, ps in AT.items() for p in ps}
 _SEE = {n: a for a, ns in SEE_AT.items() for n in ns}
