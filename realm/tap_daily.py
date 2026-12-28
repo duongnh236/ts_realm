@@ -27,6 +27,7 @@ from . import legend_worldboss as WB
 from . import tap_2k as T2
 from . import tap_count as TC
 from . import tap_event as TE
+from . import tap_eye as EYE
 from . import tap_fit as TM
 from . import tap_icon as TI
 from . import tap_old as TO
@@ -126,6 +127,18 @@ SEE.update(TA.SEE)
 for _k in range(6):                         # thẻ thứ k đang chọn (nền vàng)
     SEE["the%d" % _k] = [((952, 1660)[_k % 2] + 208, 300 + 180 * (_k // 2), 60, 24, (255, 244, 214))]
 
+# 👁 máy khác cỡ máy đo: nút -> chữ trên nút. tap_eye tìm chữ đó quanh chỗ tính sẵn rồi bấm đúng chỗ thấy; không thấy thì KHÔNG bấm
+SWEEP, MORE, MAKE, ENTER = ("Quét nhanh",), ("Mua thêm lượt",), ("Tạo phòng",), ("Vào đơn",)
+LABEL = {YES: ("Có",), NO: ("Không", "Hủy"), OK_BTN: ("Đồng Ý",), START: ("Bắt đầu",), LEAVE: ("Rời khỏi",), FIGHT: ("Quyết Chiến",),
+         PB["team"][1]: SWEEP, PB["solo"][1]: SWEEP, CLOSE: ("Xác định",), GO: ("Đến",)}
+LABEL.update({xy: (EYE.X,) for xy in ((2002, 66), SPECIAL_X, GUILD_X, (1955, 146))})
+# bấm lệch cũng không mất gì: không thấy hình thì vẫn bấm chỗ tính sẵn như trước
+HARMLESS = {NO, CLOSE, GO, LEAVE, (2002, 66), SPECIAL_X, GUILD_X, (1955, 146)}
+# bảng nào đang mở: màu không khớp thì xem có đủ các chữ này không
+SEE_WORD = {"hoi": ((YES, ("Có",)), (NO, ("Không",))), "muathem": ((ROOM, MORE),), "muathem2": ((ROOM, MORE),),
+            "taophong": ((OK_BTN, ("Đồng Ý",)),), "phong": ((START, ("Bắt đầu",)), (LEAVE, ("Rời khỏi",))),
+            "vaodon": ((SOLO, ENTER),), "ketqua": ((CLOSE, ("Xác định",)),)}
+
 
 def _colors(boxes):
     try:
@@ -149,6 +162,7 @@ class Daily(TE.Events, Setup):
         self.look = look or _colors
         self.high = int(H)
         self.odd = False                                        # máy này màu ô "menu" không khớp: nhận menu mở bằng hình icon
+        self.eye, self.gray, self.eyed = False, None, None      # tìm nút bằng hình (máy khác cỡ máy đo); hàm chụp ảnh xám khi thử
         self.shift = (0,)                                       # px xê dịch khi nhìn màu (máy khác cỡ máy đo thì xem thêm vài px)
 
     def say(self, m):
@@ -169,6 +183,35 @@ class Daily(TE.Events, Setup):
             "game không ở phía trước màn hình" if not self.front() else ""
         self.why = why or self.why
         return not why
+
+    # ---- tìm nút theo hình
+    def spot(self, names, x, y, where=None):
+        """Chỗ thật (tỉ lệ màn hình) của nút mang 1 trong các chữ ``names`` quanh điểm (x, y), None = không thấy."""
+        got, top = EYE.seek(names, *self._at(x, y, where), self.ratio, self.high, self.gray)
+        self.eyed = top
+        return got and got[1:3]
+
+    def _tap(self, x, y, wait, where=None, word=None):
+        names = word or LABEL.get((x, y))
+        if not names or not self.eye:
+            return super()._tap(x, y, wait, where)
+        for again in (True, True, False):                       # bảng có thể đang mở ra: đợi nút hiện hẳn
+            if not self._ok():
+                return False
+            at = self.spot(names, x, y, where)
+            if at or not again or (x, y) in HARMLESS:
+                break
+            self.sleep(0.4)
+        if not at:
+            if (x, y) in HARMLESS:
+                return super()._tap(x, y, wait, where)
+            self.why = "không thấy nút %s nên không bấm (%s)" % (
+                " / ".join(names), "giống nhất: %s %.2f" % self.eyed if self.eyed else "không chụp được màn hình")
+            return False
+        if not self._ok() or not self.press(*at):
+            return False
+        self.sleep(wait)
+        return True
 
     # ---- nhìn
     def see(self, *names):
@@ -200,6 +243,10 @@ class Daily(TE.Events, Setup):
         for n in set(names) & set(TABS):
             blue = sorted((c[2] - c[0] for c in self.rgb[n]), reverse=True)[TAB_NTH - 1]
             out[n], self.rgb[n] = blue >= TAB_BLUE, blue
+        if self.eye:
+            for n in names:
+                if not out[n] and n in SEE_WORD:
+                    out[n] = all(self.spot(w, *xy) for xy, w in SEE_WORD[n])
         if self.odd and out.get("menu") is False:
             out["menu"] = self.menu_icons()
         return out
@@ -548,7 +595,7 @@ class Daily(TE.Events, Setup):
             return None
         for _i in range(2):                                     # hụt chạm thì bấm lại 1 lần: nút này mới chỉ hỏi giá
             t0, n0 = time.time(), len(self.got)
-            if not self._tap(*ROOM, wait=0.1):
+            if not self._tap(*ROOM, wait=0.1, word=MORE):
                 return False
             ask = self.sent(0x54, 0x01, t0, 3.0)
             if ask is not None or not (self.see(more) or {}).get(more):
@@ -640,7 +687,7 @@ class Daily(TE.Events, Setup):
             return True
         if not self.tap_see(CARD[k], "the%d" % k) or not self.wait_see("vaodon"):
             return False
-        b = self.press_send(SOLO, "vaodon", 0x2F, 0x02)
+        b = self.press_send(SOLO, "vaodon", 0x2F, 0x02, ENTER)
         n0 = self.n0
         r = self.reply(0x2F, 0x02, n0, 4.0) if b else None
         if not r:
@@ -699,11 +746,11 @@ class Daily(TE.Events, Setup):
             self.sleep(0.2)
         return True
 
-    def press_send(self, xy, name, op, sub):
+    def press_send(self, xy, name, op, sub, word=None):
         """Bấm nút tới khi game gửi gói (op, sub); còn thấy ``name`` tức là hụt chạm thì bấm lại. -> thân gói hoặc None."""
         for _k in range(3):
             t0, self.n0 = time.time(), len(self.got)
-            if not self._tap(*xy, wait=0.1):
+            if not self._tap(*xy, wait=0.1, word=word):
                 return None
             b = self.sent(op, sub, t0, 3.0)
             if b is not None:
@@ -717,7 +764,7 @@ class Daily(TE.Events, Setup):
         """Bấm Tạo (phòng 1 mình, không mật mã) rồi Bắt đầu. ``self.code`` = mã server trả khi tạo phòng."""
         self.code, t0 = None, time.time()
         for secs in (3.0, 5.0):
-            if not self._tap(*btn, wait=0.25):
+            if not self._tap(*btn, wait=0.25, word=MAKE):
                 return False
             if self.wait_see("taophong", secs):
                 break
@@ -964,7 +1011,7 @@ class Daily(TE.Events, Setup):
                 return False
             self.why = ""
         if kind == "solo":
-            b = self.press_send(SOLO, "vaodon", 0x2F, 0x02)
+            b = self.press_send(SOLO, "vaodon", 0x2F, 0x02, ENTER)
             r = self.reply(0x2F, 0x02, self.n0, 4.0) if b else None
             if not r or r[0]:
                 self.won = False
@@ -1407,6 +1454,7 @@ class Daily(TE.Events, Setup):
             self.ratio, self.high = float(TF._java("ratio")), int(TF._java("high"))
         if round(self.ratio * self.high) != PL.W or self.high != H or PL.window():
             self.shift = (0, -2, 2, -4, 4)
+            self.eye = EYE.ready()
         c = self.t.c
         c.khan_runs = self.opts.get("khan_runs", 1)             # tap_count hiện "đã đi / số lượt đã nhập"
         c.listeners.append(self._listen)

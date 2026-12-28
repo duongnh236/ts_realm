@@ -26,10 +26,11 @@ WORDS = {
     "Có": (17, 23), "Không": (17, 23), "Hủy": (17, 23), "Đồng Ý": (17, 23), "Xác định": (17, 23), "Đến": (13, 17),
     "Quét nhanh": (16, 23), "Mua thêm lượt": (14, 23), "Tạo phòng": (16, 23), "Vào đơn": (16, 23), "Vào nhanh": (16, 23),
     "Bắt đầu": (16, 23), "Rời khỏi": (16, 23), "Chiến đấu": (17, 23), "Phó bản": (20, 26), "Hoạt động": (18, 24),
-    "Chợ": (15, 20), "Cửa hàng xoay": (15, 20),
+    "Quyết Chiến": (16, 23), "Chợ": (15, 20), "Cửa hàng xoay": (15, 20),
 }
 SHORT = 4                                   # chữ ngắn dễ trùng với chữ khác trên màn: điểm phải cao hơn, tìm vùng hẹp hơn
 SURE, SURE_MID, SURE_SHORT, SURE_X = 0.65, 0.73, 0.80, 0.80     # chữ dài, 5-6 chữ cái, ngắn, nút X
+BRIGHT = 0.52                               # nút đang bị hộp khác phủ tối thì nét chữ nhạt đi: dưới mức này là không bấm được
 CLOSE = 0.06                                # 2 chỗ điểm chênh nhau dưới mức này thì lấy chỗ gần nơi dự tính
 _BANK = {}
 
@@ -81,6 +82,16 @@ def _spots(im, name, u, sizes=None):
     return sorted(out, reverse=True)
 
 
+def _gain(im, name, x, y, k):
+    """Chữ ở (x, y) đậm nét bằng mấy phần hình mẫu (1 = sáng rõ)."""
+    g, m = bank()[name]
+    w, h = max(4, round(g.shape[1] * k)), max(4, round(g.shape[0] * k))
+    way = cv2.INTER_AREA if k < 1 else cv2.INTER_LINEAR
+    on = cv2.resize(m, (w, h), interpolation=way) > 127
+    x0, y0 = round(x - (w - 1) / 2), round(y - (h - 1) / 2)
+    return float(im[y0:y0 + h, x0:x0 + w][on].std() / max(1.0, cv2.resize(g, (w, h), interpolation=way)[on].std()))
+
+
 def limit(name):
     return SURE_X if name == X else SURE_SHORT if len(name) <= SHORT else SURE_MID if len(name) <= SHORT + 2 else SURE
 
@@ -111,7 +122,7 @@ def seek(names, fx, fy, ratio, high, look=None):
         near = [s for s in _spots(im, n, v) if abs(s[1] - cx) <= far[0] * v and abs(s[2] - cy) <= far[1] * v]
         if near and near[0][0] > top[1]:
             top = n, near[0][0]
-        good += [(s, n) for s in near if s[0] >= limit(n)]
+        good += [(s, n) for s in near if s[0] >= limit(n) and _gain(im, n, *s[1:3], s[3] * v) >= BRIGHT]
     if not good:
         return None, top
     best = max(s[0] for s, _n in good)
