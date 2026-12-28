@@ -219,10 +219,27 @@ final class GameOverlay {
     private final java.util.HashMap<TextView, Float> baseSize = new java.util.HashMap<>();
     private final Runnable tick = new Runnable() {
         @Override public void run() {
+            fitGame();
             poll();
             UI.postDelayed(this, 1000);
         }
     };
+
+    private boolean away;                            // đang ẩn vì app ở phía trước không phải game đúng Bundle ID
+    private int offGame;                             // số giây liền thấy app khác ở phía trước
+
+    /** Bảng nổi chỉ hiện trên đúng game (Bundle ID ở 📡 › 🎮): mở app / game khác thì ẩn, bot vẫn chạy phía sau; về game thì hiện
+     *  lại. Ẩn sau 2 giây liền để lúc chuyển cảnh, kéo thanh thông báo thì bảng không nháy. Cũng là chỗ để biết vì sao bảng ẩn. */
+    private void fitGame() {
+        boolean on = TapService.overlayWanted();
+        offGame = on ? 0 : offGame + 1;
+        boolean hide = offGame >= 2;
+        if (hide == away) return;
+        away = hide;
+        if (hide) returnPanel();                     // bảng 📋 giữ bàn phím và chặn chạm: cất về app chứ không chỉ ẩn
+        root.setVisibility(hide ? View.GONE : View.VISIBLE);
+        solid(true);                                 // lúc ẩn thì cho chạm xuyên qua (xem solid)
+    }
 
     static boolean allowed(Context c) {
         return Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(c);
@@ -299,7 +316,7 @@ final class GameOverlay {
     }
 
     private void solid(boolean on) {
-        lp.flags = on ? lp.flags & ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        lp.flags = on && !away ? lp.flags & ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                 : lp.flags | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         lp.alpha = on ? 1f : 0.75f;                 // mờ vừa đủ dưới mức 0.8, nhìn đỡ nháy
         try { wm.updateViewLayout(root, lp); } catch (Exception ignored) {}

@@ -52,13 +52,75 @@ public class TapService extends AccessibilityService {
 
     private static volatile String front = "";
 
-    /** App đang mở phía trước là game (để bot không chạm nhầm vào app khác). */
+    /**
+     * Bot chạm được vào game không: game đang ở phía trước, hoặc game vẫn hiện thành cửa sổ trên màn hình dù app khác đang giữ
+     * tiêu điểm (máy ảo cloud mở app / game khác thành cửa sổ nổi, 28/12: trước đây bot coi như game bị che và ngưng chạm).
+     * Từng cú chạm vẫn xem chỗ đó có bị cửa sổ app khác đè không (``blocked``), để không chạm nhầm vào app khác.
+     */
     public static boolean gameFront() {
         TapService s = self;
         if (s == null) return false;
-        String p = frontPkg();
-        return p.equals(GameVpn.GAME_PKG) || p.equals(GameVpn.pkg(s));
+        return gameOnTop() || gameShown(s);
     }
+
+    /** Game đúng Bundle ID đang ở phía trước (đang giữ tiêu điểm / nằm trên cùng). Bảng nổi chỉ hiện lúc này. */
+    public static boolean gameOnTop() {
+        TapService s = self;
+        return s != null && isGamePkg(s, frontPkg());
+    }
+
+    /**
+     * Bảng nổi của bot có nên hiện không: chỉ khi game đúng Bundle ID đang ở phía trước. Chưa bật Trợ năng thì không biết app nào
+     * đang mở, nên cứ hiện như trước.
+     */
+    public static boolean overlayWanted() {
+        TapService s = self;
+        if (s == null) return true;
+        String p = frontPkg();
+        return p.isEmpty() || isGamePkg(s, p);
+    }
+
+    /**
+     * Các cửa sổ app đang hiện trên màn hình: {lớp, trái, trên, phải, dưới} px (cho WinCover), và ở ô cuối chỉ số cửa sổ game
+     * đúng Bundle ID (-1 = không thấy). null = không hỏi được Android.
+     */
+    private static int[][] appWins(TapService s) {
+        try {
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> all = s.getWindows();
+            java.util.ArrayList<int[]> out = new java.util.ArrayList<>();
+            int game = -1;
+            android.graphics.Rect r = new android.graphics.Rect();
+            for (android.view.accessibility.AccessibilityWindowInfo w : all) {
+                if (w.getType() != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                w.getBoundsInScreen(r);
+                if (game < 0 && isGame(s, w.getRoot())) game = out.size();
+                out.add(new int[]{w.getLayer(), r.left, r.top, r.right, r.bottom});
+            }
+            out.add(new int[]{game});
+            return out.toArray(new int[0][]);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Game hiện trên màn hình (dù app khác đang giữ tiêu điểm) mà không bị cửa sổ app khác phủ kín. */
+    private static boolean gameShown(TapService s) {
+        int[][] w = appWins(s);
+        if (w == null) return false;
+        return WinCover.shown(java.util.Arrays.copyOf(w, w.length - 1), w[w.length - 1][0]);
+    }
+
+    /**
+     * Điểm (x, y) px có bị cửa sổ của app khác nằm trên game đè lên không (game chạy dạng cửa sổ, người dùng đang mở app khác).
+     * Chạm vào đó là chạm nhầm sang app kia, nên bot không chạm. Không thấy cửa sổ game thì không chặn (như trước).
+     */
+    private static boolean blocked(TapService s, float x, float y) {
+        int[][] w = appWins(s);
+        if (w == null) return false;
+        return WinCover.blocked(java.util.Arrays.copyOf(w, w.length - 1), w[w.length - 1][0], (int) x, (int) y);
+    }
+
+    private static volatile int skipped;            // số cú chạm bot bỏ vì chỗ đó đang bị cửa sổ app khác đè (taps())
 
     /**
      * Tên gói app đang ở phía trước, "" = chưa biết. Hỏi thẳng Android cửa sổ đang hoạt động (chỉ đọc tên gói). Sự kiện đổi
@@ -121,9 +183,12 @@ public class TapService extends AccessibilityService {
     }
 
     private static boolean isGame(TapService s, android.view.accessibility.AccessibilityNodeInfo n) {
-        if (n == null || n.getPackageName() == null) return false;
-        String p = n.getPackageName().toString();
-        return p.equals(GameVpn.GAME_PKG) || p.equals(GameVpn.pkg(s));
+        return n != null && n.getPackageName() != null && isGamePkg(s, n.getPackageName().toString());
+    }
+
+    /** Đúng app game đang chọn ở 📡 › 🎮 Bundle ID (mặc định bản chính thức). Bản game khác trên máy không tính là game. */
+    private static boolean isGamePkg(Context c, String p) {
+        return p != null && !p.isEmpty() && p.equals(GameVpn.pkg(c));
     }
 
     /** Bot nhìn được màu nút chưa (📋 Daily cần): Android 11 trở lên bằng Trợ năng, dưới đó bằng ShotService. */
@@ -161,6 +226,7 @@ public class TapService extends AccessibilityService {
         DisplayMetrics m = s.getResources().getDisplayMetrics();
         float x = m.widthPixels * fx + (s.rnd.nextFloat() - 0.5f) * m.widthPixels * 0.04f;
         float y = m.heightPixels * fy + (s.rnd.nextFloat() - 0.5f) * m.heightPixels * 0.04f;
+        if (blocked(s, x, y)) { skipped++; return false; }
         Path p = new Path();
         p.moveTo(x, y);
         p.lineTo(x + s.rnd.nextInt(3), y + s.rnd.nextInt(3));
@@ -194,6 +260,7 @@ public class TapService extends AccessibilityService {
         TapService s = self;
         if (s == null) return false;
         android.graphics.Point m = screen(s);
+        if (blocked(s, m.x * fx, m.y * fy)) { skipped++; return false; }    // cửa sổ app khác đang đè chỗ này
         Path p = new Path();
         p.moveTo(m.x * fx, m.y * fy);
         if (GameOverlay.panelOpen() && underBar(s, (int) (m.x * fx), (int) (m.y * fy))) {
@@ -232,7 +299,7 @@ public class TapService extends AccessibilityService {
 
     /** Số cú bấm Android báo đã xong / bị huỷ từ lúc mở app (ghi vào nhật ký khi bấm mà game không đổi gì). */
     public static String taps() {
-        return fine + " cú xong, " + cut + " cú bị huỷ";
+        return fine + " cú xong, " + cut + " cú bị huỷ" + (skipped > 0 ? ", " + skipped + " cú bỏ vì app khác đè lên game" : "");
     }
 
     private static boolean stroke(TapService s, Path p, int ms) {
@@ -249,6 +316,7 @@ public class TapService extends AccessibilityService {
         TapService s = self;
         if (s == null) return false;
         android.graphics.Point m = screen(s);
+        if (blocked(s, m.x * x1, m.y * y1) || blocked(s, m.x * x2, m.y * y2)) { skipped++; return false; }
         Path p = new Path();
         p.moveTo(m.x * x1, m.y * y1);
         p.lineTo(m.x * x2, m.y * y2);
@@ -264,6 +332,7 @@ public class TapService extends AccessibilityService {
         TapService s = self;
         if (s == null) return false;
         android.graphics.Point m = screen(s);
+        if (blocked(s, m.x * x1, m.y * y1) || blocked(s, m.x * x2, m.y * y2)) { skipped++; return false; }
         Path p = new Path();
         p.moveTo(m.x * x1, m.y * y1);
         p.lineTo(m.x * x2, m.y * y2);

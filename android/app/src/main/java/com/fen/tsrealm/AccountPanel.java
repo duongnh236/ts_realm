@@ -1149,7 +1149,7 @@ class AccountPanel extends LinearLayout {
         if (!x.optBoolean("open_game")) return;
         boolean over = GameOverlay.panelOut();
         GameOverlay.returnPanel();
-        if (over && TapService.gameFront()) return;
+        if (over && TapService.gameOnTop()) return;
         Intent g = getContext().getPackageManager().getLaunchIntentForPackage(GameVpn.pkg(getContext()));
         if (g != null) getContext().startActivity(g);
     }

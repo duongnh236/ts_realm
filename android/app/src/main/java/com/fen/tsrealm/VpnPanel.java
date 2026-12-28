@@ -291,6 +291,7 @@ final class VpnPanel extends LinearLayout {
             return;
         }
         GameOverlay.show(act);
+        if (TapService.ready()) toast("Bot nổi chỉ hiện khi game " + GameVpn.pkg(act) + " ở trước màn hình");
         refreshFloat();
     }
 

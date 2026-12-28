@@ -34,7 +34,7 @@ public class ShotActivity extends Activity {
     /** Cho phép xong thì về game để bot tự chạy tiếp; xin quyền từ cửa sổ nổi thì game đã ở ngay dưới, khỏi mở lại. */
     private static void backToGame(Context c) {
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
-            if (TapService.gameFront()) return;
+            if (TapService.gameOnTop()) return;
             GameOverlay.returnPanel();
             Intent g = c.getPackageManager().getLaunchIntentForPackage(GameVpn.pkg(c));
             if (g != null) c.startActivity(g);
