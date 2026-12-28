@@ -16,6 +16,7 @@ import struct
 import time
 
 from . import tap_layout
+from . import tap_eye as EYE
 from . import tap_place as PL
 from .legend_smartai import ATTACK, PEOPLE, controllable, npc_info, pet_skills, skill, skill_name
 
@@ -109,6 +110,7 @@ class TapTurn:
         from .legend_walk import _tap_at
         self.t = tap                    # vpn_tap.Tap
         self.press, self.front = press or _tap_at, front
+        self.checked = "", 0.0                  # (cách bày, giờ) lần tới mới dò lại vị trí nút
         self.lay, self.lay_key = lay, None      # vị trí nút, và cách bày cửa sổ game lúc tính nó
         self.orders = {}                # ô -> (ô đích, skill)
         self.keys = {"hk": [], "it": []}    # phím tắt của game: mã skill / mã đồ theo ô (S:40-01)
@@ -263,6 +265,21 @@ class TapTurn:
         """Vị trí nút; người dùng dời cửa sổ game thì tính lại."""
         if self.lay is None or self.lay_key not in (None, tap_layout.size()):
             self.lay, self.lay_key = screen_layout(), tap_layout.size()
+
+    def _check(self):
+        """👁 Máy khác cỡ máy đo: dò 3 nút luôn hiện lúc ra lệnh, lệch thì đo lại khung game rồi tính lại mọi phím. Đúng rồi thì 10 phút
+        sau, hoặc khi cửa sổ game dời chỗ, mới dò lại."""
+        try:
+            ratio, high = float(_java("ratio")), int(_java("high"))
+            if self.checked[0] == tap_layout.size() and time.time() < self.checked[1] or not EYE.odd(ratio, high):
+                return
+            off = EYE.hud(ratio, high)
+            self.checked = tap_layout.size(), time.time() + (20 if off is None else 1 if off > 6 else 600)
+        except Exception:
+            return
+        if off is not None and off > 6:
+            self._say("👁 nút trong trận lệch %d px, đã chỉnh lại" % off)
+            self.lay = None
 
     def reach(self, u, sks):
         """Chỉ giữ skill bấm được bằng phím tắt."""
@@ -434,6 +451,7 @@ class TapTurn:
         if not self.front():
             self._say("👆 game không ở phía trước màn hình (đang thấy: %s): bot không chạm" % front_name())
             return False
+        self._check()
         self._layout()
         units = self.t.fighter.units
         if summon and summon[0] not in self.t.acted:

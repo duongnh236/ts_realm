@@ -20,10 +20,14 @@ import struct
 import time
 
 from . import legend_events as E
+from . import tap_eye as EYE
 from . import tap_place as PL
 from .legend_luanhoi import SCENE as LH_SCENE
 from .legend_luanhoi import chat_cmd, floor_done
 
+# event -> chữ tên dòng trong bảng (game có thể cắt đuôi tên dài)
+NAME = {"loidai": "~40 NPC", "dianguc": "~18 Tầng Địa Ngục", "thienduong": "~18 Tầng Thiên Đường", "thiengioi": "~Đường Thiên Giới 40 ải",
+        "world": "~Boss TG", "tamgioi": "~Vượt Tam Giới 20 Cửa", "x10": "~Boss Đặc Biệt", "vucsau": "~Vực Sâu Địa Tầng", "tower": "~Tháp Luân Hồi"}
 LEFT_Y, LEFT_X = (322, 414, 505, 597, 689), 1438     # cột "Theo giờ" của bảng Hoạt động: các dòng, nút Vào
 RIGHT_Y, RIGHT_X = (328, 434, 542, 650, 758, 865), 1938     # cột "Vào cả ngày": dòng hết lượt bị game đẩy xuống cuối
 # event -> màu các icon quà của dòng (ô 36x36): thứ tự dòng đổi theo ngày và theo lượt còn, nên phải nhận bằng icon
@@ -86,7 +90,8 @@ class Events:
 
     def click(self, text, cmd):
         """Bấm nút có lệnh ``cmd`` trong hộp thoại ``text``; hụt chạm thì bấm lại. Chỉ đúng khi game gửi đúng lệnh đó."""
-        btns = [c for _lab, c in E.menu_buttons(text)[1]]
+        labs = E.menu_buttons(text)[1]
+        btns = [c for _lab, c in labs]
         if cmd not in btns:
             self.why = "hộp thoại không có nút cần bấm"
             return False
@@ -94,9 +99,10 @@ class Events:
         if xy is None:
             self.why = "nút cần bấm nằm ở trang Khác của hộp thoại"
             return False
+        lab = EYE.readable(labs[btns.index(cmd)][0])
         for _i in range(3):
             t0 = time.time()
-            if not self._tap(*xy, wait=0.1):
+            if not self._tap(*xy, wait=0.1, where=PL.LOW, word=("~" + lab,) if lab else None, must=False):
                 return False
             b = self.sent(0x02, 0x02, t0, 2.5)
             if b is not None:
@@ -107,12 +113,25 @@ class Events:
         self.why = self.why or "bấm nút trong hộp thoại mà game không gửi lệnh"
         return False
 
+    def named_row(self, name):
+        """Tìm dòng bằng tên event rồi tìm chữ Vào ở cuối dòng đó. -> như ``find_row``, None = không thấy tên."""
+        left = name in LEFT
+        at = self.spot((NAME[name],), *((880, 505) if left else (1660, 590)), None, (170, 130) if left else (100, 175))
+        if at is None:
+            return None
+        y = PL.back(*at, self.ratio)[1] + (15 if left else 20)
+        go = self.spot(("Vào",), LEFT_X if left else RIGHT_X, y, None, (30, 15), 0.66)        # chỗ này chỉ có thể là Vào hoặc chữ xám "Hết lượt", "Còn 3 giờ"
+        return PL.back(*go, self.ratio) if go else "tắt"
+
     def find_row(self, name):
         """Mở bảng Hoạt động, tìm dòng ``name``. -> tâm nút Vào, "tắt" = dòng không bấm được (hết lượt, chưa mở), None = lỗi."""
         if not self.menu() or not self.tap_see(self.icon("sukien", EVENTS), "hoatdong", 0.25, PL.CORNER):
             return None
         rows, self.row_missing = ROWS[name], False
         for _i in range(2):
+            xy = self.named_row(name) if self.eye else None
+            if xy is not None:
+                return xy
             got = self.see(*[n for row in rows for n in row[:2]])
             if got is None:
                 return None
@@ -341,6 +360,10 @@ class Events:
 
     def box_shift(self):
         """Hộp "Tầng n" đang mở: hàng nút Hủy / Chiến đấu lệch dọc mấy px so với chỗ đo. None = không thấy hộp."""
+        if self.eye:
+            at = self.spot(("Chiến đấu",), *FIGHT, None, (60, 90))
+            if at:
+                return round(PL.back(*at, self.ratio)[1] - FIGHT[1])
         cells, k = SEE["hoptang"], self.high / PL.H * PL.grow(self.ratio)
         boxes = []
         for dy in BOX_MOVES:

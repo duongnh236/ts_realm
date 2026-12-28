@@ -15,6 +15,7 @@ import time
 
 from . import legend_lohk as L
 from . import legend_spin as W
+from . import tap_eye as EYE
 from . import tap_place as PL
 from .tap_place import H
 
@@ -51,6 +52,8 @@ class Board:
     def grid(self):
         """Bảng 5x5 của Lật Ô đang hiện? Hình nền bảng đổi ngẫu nhiên nên tìm viền ô: vạch 4 px tối hơn cả hai bên."""
         d, k = self.d, self.d.high / H * PL.grow(self.d.ratio)
+        if d.eye:
+            EYE.settle(CLOSE, d.ratio, d.high, d.gray)
         boxes = []
         for t in L.TILES:
             x, y = tile_xy(t)
@@ -77,6 +80,9 @@ class Board:
             if not d._tap(*d.icon(self.icon, ICON[self.icon]), wait=1.2, where=PL.CORNER):
                 return False
             if self.grid() if flip else d.sent(*self.first, t0, 4.0) is not None:
+                if not flip and d.eye:
+                    d.sleep(0.5)
+                    EYE.settle(CLOSE, d.ratio, d.high, d.gray)
                 return True
         if flip:                                                # không chắc bằng hình thì bấm thử: gói game gửi sẽ cho biết
             d.say("chưa nhận ra bảng Lật Ô bằng hình, bấm thử")

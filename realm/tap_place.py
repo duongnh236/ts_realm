@@ -38,6 +38,7 @@ _POINT = {p: a for a, ps in AT.items() for p in ps}
 _SEE = {n: a for a, ns in SEE_AT.items() for n in ns}
 
 
+_SLIP = {}                              # cách bày -> bảng đang mở nằm lệch chỗ tính bao nhiêu (tỉ lệ màn hình), tap_eye.settle đo
 _FITS = None                            # tỉ lệ màn hình -> [trái, trên, rộng, cao của khung game (0..1 màn hình), hệ số cỡ giao diện]
 
 
@@ -128,12 +129,27 @@ def seen(name):
     return _SEE.get(name, MID)
 
 
+def slip(ratio, move=None):
+    """Bảng của game (neo giữa) lệch bao nhiêu so với chỗ tính; ``move``: ghi số đo mới."""
+    if move is not None:
+        _SLIP[key(ratio)] = move
+    return _SLIP.get(key(ratio), (0.0, 0.0)) if _SLIP else (0.0, 0.0)
+
+
+def back(fx, fy, ratio, at=MID):
+    """Ngược của ``place``: điểm (fx, fy) trên màn hình -> (x, y) của máy đo."""
+    x0, y0 = place(0, 0, ratio, at)
+    x1, y1 = place(W, H, ratio, at)
+    return (fx - x0) / (x1 - x0) * W, (fy - y0) / (y1 - y0) * H
+
+
 def place(x, y, ratio, at=MID):
     """Điểm (x, y) trên màn 2400x1080 -> tỉ lệ (0..1) theo rộng / cao của màn hình có rộng / cao = ``ratio``."""
     left, top, w, h, _z = frame(ratio)
     k = h if at == GROUND else h * shape(ratio) / RATIO if at == SMALL else grow(ratio)
     ax, ay = MID if at in (GROUND, SMALL) else at
-    return left + ax * w + (x - ax * W) / H * k / ratio, top + ay * h + (y - ay * H) / H * k
+    dx, dy = slip(ratio) if at == MID else (0.0, 0.0)
+    return dx + left + ax * w + (x - ax * W) / H * k / ratio, dy + top + ay * h + (y - ay * H) / H * k
 
 
 def bare(fx, fy, ratio, chat=True):

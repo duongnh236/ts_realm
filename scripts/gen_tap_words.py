@@ -1,11 +1,12 @@
-"""Sinh realm/tap_words.npz: hình mẫu chữ trên nút (vẽ bằng đúng font của game) và nút X, cho realm/tap_eye.py dò trên màn hình.
+"""Sinh realm/tap_words.npz: từng chữ cái vẽ bằng đúng font của game và hình nút X, cho realm/tap_eye.py ghép thành chữ rồi dò trên màn hình.
 
     python3 scripts/gen_tap_words.py <thư mục data giải nén từ offline_core.pak của TSControlCenter>
 
-Cần fonttools, brotli, pillow, numpy. Thêm nút mới: thêm chữ vào tap_eye.WORDS rồi chạy lại. Font GenJyuuGothic Bold (SIL OFL)."""
+Cần fonttools, brotli, pillow, numpy. Chỉ chạy lại khi game đổi font hoặc cần thêm chữ cái. Font GenJyuuGothic Bold (SIL OFL)."""
 import io
 import os
 import sys
+import unicodedata
 
 import numpy as np
 from fontTools.ttLib import TTFont
@@ -17,42 +18,47 @@ from realm import tap_eye as E  # noqa: E402
 
 BIG = 4                         # vẽ to gấp 4 rồi thu lại cho mịn
 EDGE = 0.09                     # viền chữ của game, so với cỡ chữ
-LIGHT, DARK = 245, 95           # chữ trắng, viền sẫm
-PAPER, INK = 235, 95            # hộp hỏi: nền sáng, chữ sẫm
+PAD = 5                         # chừa quanh chữ cho viền, px
+UP, DOWN = 62, 16               # từ chân chữ lên / xuống mép ô, px (đủ cho dấu chồng như Ấ)
 
 
-def word(face, text):
-    f = ImageFont.truetype(face, E.EM * BIG)
-    if text[0] == E.DARK:
-        b, e = f.getbbox(text[1:]), E.EM * BIG // 12
-        im = Image.new("L", (b[2] - b[0] + 2 * e, b[3] - b[1] + 2 * e), PAPER)
-        ImageDraw.Draw(im).text((e - b[0], e - b[1]), text[1:], font=f, fill=INK)
-        out = np.asarray(im.resize((round(im.width / BIG), round(im.height / BIG)), Image.BOX))
-        return out, np.full_like(out, 255)
-    s = round(E.EM * BIG * EDGE)
-    b = f.getbbox(text, stroke_width=s)
-    size, at = (b[2] - b[0], b[3] - b[1]), (-b[0], -b[1])
-    small = (round(size[0] / BIG), round(size[1] / BIG))
-    out = []
-    for fill, edge in ((LIGHT, DARK), (255, 255)):
-        im = Image.new("L", size, 0)
-        ImageDraw.Draw(im).text(at, text, font=f, fill=fill, stroke_width=s, stroke_fill=edge)
-        out.append(np.asarray(im.resize(small, Image.BOX)))
-    return out[0], out[1]
+def letters():
+    out = [chr(c) for c in range(33, 127)] + list("·⋯×▶")
+    marks = ["", "\u0300", "\u0301", "\u0303", "\u0309", "\u0323"]
+    for base in "aăâeêioôơuưy":
+        out += [unicodedata.normalize("NFC", b + m) for b in (base, base.upper()) for m in marks]
+    return sorted(set(out + ["đ", "Đ"]))
 
 
 if __name__ == "__main__":
     data = sys.argv[1]
     font = TTFont(os.path.join(data, "fonts", "genjyuu-game.woff2"))
     font.flavor = None
+    have = font.getBestCmap()
     face = io.BytesIO()
     font.save(face)
-    out = {}
-    for text in E.WORDS:
-        face.seek(0)
-        out["g:" + text], out["m:" + text] = word(face, text)
+    face.seek(0)
+    f = ImageFont.truetype(face, E.EM * BIG)
+    chars, steps, fills, edges, wide = "", [], [], [], []
+    for c in letters():
+        if ord(c) not in have:
+            print("font không có", c)
+            continue
+        step = f.getlength(c) / BIG
+        w = int(np.ceil(step)) + 2 * PAD
+        pair = []
+        for s in (0, round(E.EM * BIG * EDGE)):
+            im = Image.new("L", (w * BIG, (UP + DOWN) * BIG), 0)
+            ImageDraw.Draw(im).text((PAD * BIG, UP * BIG), c, font=f, fill=255, stroke_width=s, stroke_fill=255, anchor="ls")
+            pair.append(np.asarray(im.resize((w, UP + DOWN), Image.BOX)))
+        chars += c
+        steps.append(step)
+        wide.append(w)
+        fills.append(pair[0])
+        edges.append(pair[1])
     x = Image.open(os.path.join(data, "atlas", "sprites", "common0_but002D.png")).convert("RGBA")
-    out["g:" + E.X], out["m:" + E.X] = np.asarray(x.convert("RGB").convert("L")), np.asarray(x)[:, :, 3]
     to = os.path.join(ROOT, "realm", "tap_words.npz")
-    np.savez_compressed(to, **out)
-    print(len(out) // 2, "mẫu,", os.path.getsize(to) // 1024, "KB")
+    np.savez_compressed(to, chars=np.array([ord(c) for c in chars], np.int32), step=np.array([f.getlength(" ") / BIG] + steps, np.float32),
+                        wide=np.array(wide, np.int32), pad=np.array(PAD), fill=np.hstack(fills), edge=np.hstack(edges),
+                        x=np.asarray(x.convert("RGB").convert("L")), xm=np.asarray(x)[:, :, 3])
+    print(len(chars), "chữ cái,", os.path.getsize(to) // 1024, "KB")

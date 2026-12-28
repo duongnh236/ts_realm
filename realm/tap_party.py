@@ -130,7 +130,7 @@ class Inviter:
         if got is None:
             return False
         four = got["nguoi4"] or got["con4"]
-        if d.tap_see((TAB, TAB4 if four else TAB3), "nguoi4" if four else "nguoi3"):
+        if d.tap_see((TAB, TAB4 if four else TAB3), "nguoi4" if four else "nguoi3", word=("Tìm Người",)):
             d.sleep(0.4)
             return True
         return False

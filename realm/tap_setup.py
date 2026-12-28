@@ -15,6 +15,7 @@ from __future__ import annotations
 import threading
 import time
 
+from . import tap_eye as EYE
 from . import tap_place as PL
 from .legend_smartai import _care_kinds, skill, skill_name
 
@@ -268,6 +269,12 @@ class Setup:
         if not self.press(*self._at(2192, 1005)):               # nút Đặc Kỹ
             return self.say("không chạm được: kiểm tra Trợ năng")
         self.sleep(1.5)
+        try:
+            high = int(TF._java("high"))
+            if EYE.odd(self.ratio, high):
+                EYE.settle((1955, 101), self.ratio, high)       # cả bảng nằm lệch thì mọi chỗ bấm dời theo
+        except Exception:
+            pass
         for i, sid in plan:
             self.last = None
             got = self._assign(i, sid)
