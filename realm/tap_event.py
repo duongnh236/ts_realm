@@ -25,8 +25,8 @@ from . import tap_place as PL
 from .legend_luanhoi import SCENE as LH_SCENE
 from .legend_luanhoi import chat_cmd, floor_done
 
-# event -> chữ tên dòng trong bảng (game có thể cắt đuôi tên dài)
-NAME = {"loidai": "~40 NPC", "dianguc": "~18 Tầng Địa Ngục", "thienduong": "~18 Tầng Thiên Đường", "thiengioi": "~Đường Thiên Giới 40 ải",
+# event -> chữ tên dòng trong bảng (game có thể cắt đuôi tên dài; Đường 40 ải đổi tên theo ngày)
+NAME = {"loidai": "~40 NPC", "dianguc": "~18 Tầng Địa Ngục", "thienduong": "~18 Tầng Thiên Đường", "thiengioi": ("~Đường Thiên Giới", "~Đường Địa Ngục"),
         "world": "~Boss TG", "tamgioi": "~Vượt Tam Giới 20 Cửa", "x10": "~Boss Đặc Biệt", "vucsau": "~Vực Sâu Địa Tầng", "tower": "~Tháp Luân Hồi"}
 LEFT_Y, LEFT_X = (322, 414, 505, 597, 689), 1438     # cột "Theo giờ" của bảng Hoạt động: các dòng, nút Vào
 RIGHT_Y, RIGHT_X = (328, 434, 542, 650, 758, 865), 1938     # cột "Vào cả ngày": dòng hết lượt bị game đẩy xuống cuối
@@ -116,7 +116,8 @@ class Events:
     def named_row(self, name):
         """Tìm dòng bằng tên event rồi tìm chữ Vào ở cuối dòng đó. -> như ``find_row``, None = không thấy tên."""
         left = name in LEFT
-        at = self.spot((NAME[name],), *((880, 505) if left else (1660, 590)), None, (170, 130) if left else (100, 175))
+        words = NAME[name] if isinstance(NAME[name], tuple) else (NAME[name],)
+        at = self.spot(words, *((880, 505) if left else (1660, 590)), None, (170, 130) if left else (100, 175))
         if at is None:
             return None
         y = PL.back(*at, self.ratio)[1] + (15 if left else 20)
