@@ -4,8 +4,8 @@ Ph.Bản -> tab Tuần -> Ải đặc biệt (C:02-02 ``BC_INFO``, server trả 
 (``BC_START <ải>``) -> trận. Từ đó server tự làm hết: thắng thì gửi ``\\x01N`` mới, đếm ngược 5 giây rồi tự mở ải kế, tới ``\\x01N41``.
 Lúc đếm ngược có nút Đánh tiếp ngay và Tạm dừng: bot không bấm gì cả.
 
-Chưa có ảnh bảng sau khi bấm Ải đặc biệt nên chưa biết chữ trên nút vào đánh: dò theo các chữ hay gặp, trúng hay không thì biết qua gói
-``BC_START``. Dò không ra thì nhờ người chơi bấm nút đó 1 lần, bot làm tiếp phần còn lại.
+Nút vào đánh là "Bắt đầu (đ…" ở góc phải dưới bảng (ảnh 28/12). Bấm trúng hay không thì biết qua gói ``BC_START``. Dò không ra thì nhờ người
+chơi bấm nút đó 1 lần, bot làm tiếp phần còn lại.
 """
 from __future__ import annotations
 
@@ -16,6 +16,12 @@ from . import tap_eye as EYE
 from .legend_luanhoi import chat_cmd
 
 TAB, SPECIAL = (1186, 172), (815, 787)      # tab Tuần của bảng Phó bản, nút Ải đặc biệt
+GO = (1876, 940)                            # nút Bắt đầu
+# 20 ải trên bản đồ, đo trên ảnh 28/12 (trang 2 là ải 21-40, cùng chỗ); mũi tên qua trang 1 / trang 2 cạnh tên bản đồ
+STAGE = ((800, 292), (712, 396), (722, 517), (912, 500), (1078, 490), (1089, 634), (1139, 748), (1323, 718), (1446, 619), (1283, 517),
+         (1192, 414), (1243, 294), (1446, 358), (1639, 396), (1837, 373), (1687, 492), (1697, 596), (1914, 562), (1823, 682), (1686, 777))
+PAGE = ((1575, 277), (1945, 277))
+PASSED = ("~Đã vượt tuần này",), 929, 975   # dòng chữ của ải đang chọn khi đã qua rồi (đánh lại không có quà)
 GO_WORDS = (("Bắt đầu", "Khiêu chiến", "Vào đánh"), ("Bắt Đầu", "Khiêu Chiến", "Thách đấu"), ("Chiến đấu", "Đánh ngay", "Đánh ải"),
             ("~Bắt đầu", "~Khiêu chiến", "~Vào đánh"), ("Vào ải", "Vào trận", "Đánh"))
 BY_HAND = 180                               # giây đợi người chơi bấm giúp nút vào đánh
@@ -69,15 +75,34 @@ def _began(r, since, n0):
     return f.battle or f.battles > n0 or any(at >= since and (o, s) == (2, 2) and bytes(b[1:]).startswith(want) for at, o, s, b in list(r.taps.out))
 
 
+def _passed(r):
+    """Ải đang chọn trong bảng là ải đã qua."""
+    r.fresh()
+    return EYE.ready() and bool(r.spot(*PASSED, None, (60, 30)))
+
+
+def _pick(r, n):
+    """Bảng đang chọn sẵn ải đã qua thì bấm chọn đúng ải ``n``. -> False = chưa chọn được."""
+    if not _passed(r):
+        return True
+    r.say("chọn ải %d" % n)
+    for _k in range(2):
+        if not r._tap(*PAGE[n > len(STAGE)], 0.6) or not r._tap(*STAGE[(n - 1) % len(STAGE)], 0.5):
+            return False
+        if not _passed(r):
+            return True
+    return False
+
+
 def _go(r, n):
     """Bấm nút vào đánh ải ``n``. -> True = đã vào trận."""
     f, t0, n0 = r.t.fighter, time.time(), r.t.fighter.battles
     r.sleep(0.5)
-    if EYE.ready():
-        for words in GO_WORDS:
+    if _pick(r, n) and EYE.ready():
+        for near, words in ((True, ("Bắt đầu",)),) + tuple((False, w) for w in GO_WORDS):
             if not r._ok():
                 return False
-            at = r.spot(words, 1200, 640, None, (430, 230), 0.8)
+            at = r.spot(words, *GO) if near else r.spot(words, 1200, 640, None, (430, 230), 0.8)
             if at is None:
                 continue
             r.say("🔎 bấm nút giống %s (%.2f)" % r.eyed)
