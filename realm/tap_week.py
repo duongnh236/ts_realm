@@ -4,8 +4,8 @@ Ph.Bản -> tab Tuần -> Ải đặc biệt (C:02-02 ``BC_INFO``, server trả 
 (``BC_START <ải>``) -> trận. Từ đó server tự làm hết: thắng thì gửi ``\\x01N`` mới, đếm ngược 5 giây rồi tự mở ải kế, tới ``\\x01N41``.
 Lúc đếm ngược có nút Đánh tiếp ngay và Tạm dừng: bot không bấm gì cả.
 
-Chưa có ảnh bảng sau khi bấm Ải đặc biệt nên chưa biết chữ trên nút vào đánh: dò theo các chữ hay gặp, trúng hay không thì biết qua gói
-``BC_START``. Dò không ra thì nhờ người chơi bấm nút đó 1 lần, bot làm tiếp phần còn lại.
+Bảng Ải đặc biệt (2 ảnh Dương gửi 28/12 22:24): 40 ải chia 2 trang, trang 1-20 có mũi tên ▶ bên phải tên bảng, trang 21-40 có ◀ bên trái.
+Chạm ô ải thì dòng dưới ghi "★ Bách Chiến Đặc Biệt ải N", nút Bắt đầu ở góc phải dưới. Nút Ải đặc biệt đổi thành ◀ Bách Chiến thường.
 """
 from __future__ import annotations
 
@@ -16,8 +16,12 @@ from . import tap_eye as EYE
 from .legend_luanhoi import chat_cmd
 
 TAB, SPECIAL = (1186, 172), (815, 787)      # tab Tuần của bảng Phó bản, nút Ải đặc biệt
-GO_WORDS = (("Bắt đầu", "Khiêu chiến", "Vào đánh"), ("Bắt Đầu", "Khiêu Chiến", "Thách đấu"), ("Chiến đấu", "Đánh ngay", "Đánh ải"),
-            ("~Bắt đầu", "~Khiêu chiến", "~Vào đánh"), ("Vào ải", "Vào trận", "Đánh"))
+BACK = ("Bách Chiến th",)                   # chữ ở chỗ nút Ải đặc biệt khi bảng đặc biệt đang mở sẵn
+GO, GO_WORD = (1876, 940), ("Bắt đầu",)     # "Bắt đầu (đ…": chữ dài bị cắt
+PAGE = ((1574, 275), (1944, 275))           # ◀ về trang 1-20, ▶ tới trang 21-40; không có mũi tên thì chỗ đó chỉ là tên bảng, chạm không sao
+NODE = ((801, 292), (712, 395), (720, 513), (911, 499), (1078, 490), (1090, 634), (1139, 748), (1324, 716), (1445, 618), (1284, 515),
+        (1192, 413), (1243, 294), (1445, 357), (1638, 397), (1836, 373), (1685, 492), (1695, 597), (1914, 561), (1822, 686), (1685, 775))
+TITLE = (1030, 901)                         # chữ "Đặc Biệt ải N" ở dòng ải đang chọn
 BY_HAND = 180                               # giây đợi người chơi bấm giúp nút vào đánh
 NEXT = 40                                   # server đếm 5 giây rồi mở ải kế; quá chừng này mà không có trận là nó đã ngừng
 
@@ -50,6 +54,10 @@ def _open(r):
     """Mở bảng Ải đặc biệt. -> (ải kế, tổng, đã qua), None = lỗi."""
     if not r.panel_open(TAB, "tab_week"):
         return None
+    if EYE.ready() and r.spot(BACK, *SPECIAL, None, (90, 30)):  # đang mở sẵn bảng đặc biệt: về bảng thường rồi vào lại để server gửi tiến độ
+        if not r._tap(*SPECIAL, wait=0.5, word=BACK):
+            return None
+        r.fresh()
     t0 = time.time()
     b = r.press_send(SPECIAL, "tab_week", 0x02, 0x02, ("Ải đặc biệt",), must=False)
     if b is None:
@@ -64,33 +72,63 @@ def _open(r):
     return inf
 
 
+def _sent(r, since):
+    """Số ải trong lệnh vào đánh game vừa gửi, 0 = chưa gửi."""
+    want = chat_cmd(E.BC_START % 0)[1:-4]                       # bỏ byte độ dài và số ải
+    for at, o, s, b in list(r.taps.out):
+        b = bytes(b[1:])
+        if at >= since and (o, s) == (2, 2) and b.startswith(want):
+            num = "".join(chr(c) for c in b[len(want):len(want) + 4:2] if 48 <= c <= 57)
+            return int(num or 0) or -1
+    return 0
+
+
 def _began(r, since, n0):
-    f, want = r.t.fighter, chat_cmd(E.BC_START % 0)[1:-4]         # bỏ byte độ dài và số ải
-    return f.battle or f.battles > n0 or any(at >= since and (o, s) == (2, 2) and bytes(b[1:]).startswith(want) for at, o, s, b in list(r.taps.out))
+    f = r.t.fighter
+    return f.battle or f.battles > n0 or _sent(r, since) != 0
+
+
+def _score(r, n):
+    """Dòng ải đang chọn giống "ải n" tới mức nào."""
+    word = "~Đặc Biệt ải %d" % n
+    r.spot((word,), *TITLE, None, (200, 40))
+    return r.eyed[1] if r.eyed else 0.0
+
+
+def _pick(r, n):
+    """Tới đúng trang rồi chọn ô ải ``n``. -> False = phải dừng."""
+    for _k in range(2):
+        if not r._tap(*PAGE[n > 20], wait=0.5) or not r._tap(*NODE[(n - 1) % 20], wait=0.4):
+            return False
+        r.fresh()
+        if not EYE.ready() or _score(r, n) >= _score(r, n - 20 if n > 20 else n + 20) - 0.01:
+            return True
+        r.say("chưa sang đúng trang có ải %d, chuyển lại" % n)
+    return True
 
 
 def _go(r, n):
-    """Bấm nút vào đánh ải ``n``. -> True = đã vào trận."""
+    """Chọn ải ``n`` rồi bấm Bắt đầu. -> True = đã vào trận."""
+    r.sleep(0.4)                                                # bảng 40 ải vừa vẽ ra
     f, t0, n0 = r.t.fighter, time.time(), r.t.fighter.battles
-    r.sleep(0.5)
-    if EYE.ready():
-        for words in GO_WORDS:
-            if not r._ok():
-                return False
-            at = r.spot(words, 1200, 640, None, (430, 230), 0.8)
-            if at is None:
-                continue
-            r.say("🔎 bấm nút giống %s (%.2f)" % r.eyed)
-            if not r.press(*at):
-                return False
-            if r._until(lambda: _began(r, t0, n0), 3.0):
-                break
-    if not _began(r, t0, n0):
-        r.say("👉 chưa nhận ra nút vào đánh: fen bấm giúp nút đó 1 lần, bot làm tiếp")
-        _show(r, None, state="Đang đợi fen bấm nút vào đánh")
-        if not r._until(lambda: _began(r, t0, n0), BY_HAND):
-            r.why = r.why or "PB tuần đặc biệt: chưa bấm được nút vào đánh"
+    if 1 <= n <= 40 and not _pick(r, n):
+        return False
+    for _k in range(2):
+        if r._tap(*GO, wait=0.1, word=GO_WORD) and r._until(lambda: _began(r, t0, n0), 3.0):
+            break
+        if not r._ok():
             return False
+        r.why = ""                                              # không thấy nút: còn nhờ người chơi được
+        r.fresh()
+    if not _began(r, t0, n0):
+        r.say("👉 chưa bấm được nút Bắt đầu: fen bấm giúp nút đó 1 lần, bot làm tiếp")
+        _show(r, None, state="Đang đợi fen bấm nút Bắt đầu")
+        if not r._until(lambda: _began(r, t0, n0), BY_HAND):
+            r.why = r.why or "PB tuần đặc biệt: chưa bấm được nút Bắt đầu"
+            return False
+    got = _sent(r, t0)
+    if got > 0 and got != n:
+        r.say("⚠️ game vào ải %d chứ không phải ải kế %d" % (got, n))
     if r._until(lambda: f.battle or f.battles > n0, 15.0):
         return True
     why = r.heard(t0, lambda s: not s.startswith("\x01") and len(s) < 200)
