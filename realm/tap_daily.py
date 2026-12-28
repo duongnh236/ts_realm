@@ -150,14 +150,14 @@ PANEL_X = {"pb": (2002, 66), "hoatdong": (2002, 66), "vantieu": (1955, 146), "do
 # bảng nào đang mở: màu không khớp thì xem có đủ các chữ này không
 ASK_SWEEP, ASK_BUY = (713, 765), (919, 715)  # chữ "Càn quét", "mua thêm" ở dòng đầu của hộp hỏi
 # mấy bảng này phải đọc đúng chữ: màu dễ trùng bảng khác, mà nhận nhầm thì tốn lượt / vàng
-BY_WORD = {"hoi", "hoiquet", "hoimua", "muathem", "muathem2", "vaodon", "phong", "nhan", "xuatphat"}
+BY_WORD = {"doan", "hoi", "hoiquet", "hoimua", "muathem", "muathem2", "vaodon", "phong", "nhan", "xuatphat"}
 SEE_WORD = {"hoi": ((YES, ("~Có",)), (NO, ("~Không",))), "hoiquet": ((ASK_SWEEP, ("~Càn quét",)),), "hoimua": ((ASK_BUY, ("~mua thêm",)),), "muathem": ((ROOM, MORE),), "muathem2": ((ROOM, MORE),),
             "taophong": ((OK_BTN, ("Đồng Ý",)),), "phong": ((START, ("Bắt đầu",)), (LEAVE, ("Rời khỏi",))),
             "vaodon": ((SOLO, ENTER),), "ketqua": ((CLOSE, ("Xác định",)),),
             "nhan": (((1680, 892), ("Nhận",)),), "xuatphat": (((1472, 776), ("Xuất phát",)),),
             "quet_team": ((PB["team"][1], SWEEP),), "quet_solo": ((PB["solo"][1], SWEEP),),
             "hoptang": ((TE.FIGHT_NO, ("Hủy",)), (TE.FIGHT, ("Chiến đấu",))), "hopboss": ((DARE, ("~Thách đấu",)),),
-            "noi_nguoi": (((1943, 862), ("K.Bạn",)),)}
+            "noi_nguoi": (((1943, 862), ("K.Bạn",)),), "doan": (((530, 291), ("Quản Lý",)),)}
 
 
 def _colors(boxes):
@@ -226,6 +226,9 @@ class Daily(TE.Events, Setup):
                 break
             self.sleep(0.4)
         if not at:
+            if (x, y) in SHUTS and names == (EYE.X,):           # không thấy nút X = không có bảng: chạm chỗ tính sẵn dễ trúng nút khác của game
+                self.sleep(wait)
+                return True
             if not must:
                 return super()._tap(x, y, wait, where)
             self.why = "không thấy nút %s nên không bấm (%s)" % (
@@ -318,12 +321,25 @@ class Daily(TE.Events, Setup):
 
     def shut(self, xy, name):
         """Bấm X đóng bảng ``name``; còn thấy bảng thì bấm lại 1 lần."""
-        for _i in range(2):
-            if not self._tap(*xy, wait=0.4):
+        for tap in (self._tap, super()._tap if self.eye else self._tap):    # lần 2: bảng còn mở thật nên chạm được chỗ tính sẵn
+            if not tap(*xy, wait=0.4):
                 return False
             if self.wait_see(name, 1.5, want=False):
                 return True
         return False
+
+    def clear(self):
+        """Có bảng lạ nào đang mở (vd "Thiết lập phân khu", cloud 28/12) thì bấm X của nó, tối đa 3 bảng. True = vừa đóng được."""
+        n = 0
+        while self.eye and n < 3:
+            at = EYE.cross(self.ratio, self.high, self.gray)
+            if at is None or not self._ok() or not self.press(*at):
+                break
+            n += 1
+            self.sleep(0.6)
+        if n:
+            self.say("đóng bảng đang che màn hình")
+        return n > 0
 
     # ---- gói
     def sent(self, op, sub, since, secs):
@@ -379,6 +395,11 @@ class Daily(TE.Events, Setup):
                 return True
             if not self._ok():
                 return False
+            if self.clear():                                    # bảng lạ che nút Menu: đóng rồi, bấm lại
+                got = self.see("menu")
+                if got is None:
+                    return False
+                continue
             if not self.odd and self.menu_icons():              # menu mở thật, chỉ là màu / thứ tự nút khác máy đo
                 self.odd = True
                 self.say("🔎 nhận menu bằng icon")
@@ -441,6 +462,7 @@ class Daily(TE.Events, Setup):
                 return self.wait_see(name)
             if not self.leave_room():
                 return False
+            self.clear()
         self.why = "bảng %s không mở" % name
         return False
 
@@ -1175,6 +1197,12 @@ class Daily(TE.Events, Setup):
                     return False
                 continue
             if f.battle or not got["den"]:
+                if not f.battle and (self.see("ketqua") or {}).get("ketqua"):   # có kết quả từ lúc bot đang tạm dừng (cloud 28/12): gói đã tới trước n0
+                    n0 = max([i for i, (o, s, _b) in enumerate(self.got[:n0]) if (o, s) == (0x2F, 0x0C)] or [n0])
+                    if not done():                                              # không nhận được gói: thắng thua theo lần ghi trước
+                        self.ended = True
+                        return self.leave(name, scene)
+                    break
                 if time.time() - max(calm, walked, talked) > 25:
                     self.why = "%s: không thấy nút Đến %s" % (name, self.rgb.get("den"))
                     return False
@@ -1391,6 +1419,7 @@ class Daily(TE.Events, Setup):
                 got = self.see(panel)
                 if got and got[panel]:
                     self.shut(xy, panel)
+            self.clear()
             if self.menu():                                     # về được màn chính có menu thì mới đi tiếp
                 self.why = ""
                 return True

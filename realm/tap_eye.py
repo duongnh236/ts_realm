@@ -163,6 +163,28 @@ def _rival(im, name, score, x, y, size, u):
     return None
 
 
+def cross(ratio, high, look=None):
+    """Nút X của bảng nào đó đang mở, ở bất cứ đâu trong khung game: (fx, fy) tỉ lệ màn hình, None = không có bảng nào.
+    Bảng bị bảng khác phủ tối thì bỏ qua, nên trúng cái nằm trên cùng."""
+    left, top, w, h = PL.frame(ratio)[:4]
+    wide = round(ratio * high)
+    x0, y0 = max(0, int(left * wide)), max(0, int(top * high))
+    x1, y1 = min(wide, int((left + w) * wide)), min(high, int((top + h) * high))
+    im = (look or grab)(x0, y0, x1 - x0, y1 - y0)
+    if im is None:
+        return None
+    u = UNIT * high / PL.H * PL.grow(ratio)
+    z = min(1.0, FINE / u)
+    if z < 1:
+        im = cv2.resize(im, None, fx=z, fy=z, interpolation=cv2.INTER_AREA)
+    for v, x, y, size in _spots(im, X, u * z):
+        if v < SURE_X:
+            break
+        if _gain(im, X, x, y, size * u * z) >= BRIGHT:
+            return (x0 + x / z) / wide, (y0 + y / z) / high
+    return None
+
+
 def odd(ratio, high):
     """Màn hình (hoặc cửa sổ game) khác cỡ máy đo, và tìm được bằng hình."""
     return (round(ratio * high) != PL.W or high != PL.H or PL.window() is not None) and ready()
