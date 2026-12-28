@@ -24,7 +24,7 @@ GROUND, SMALL = "đất", "map nhỏ"        # map rộng 832 đơn vị (phó b
 
 # điểm chạm không neo giữa màn hình (bảng của game đều neo giữa)
 AT = {
-    LOW: [(1924, 944), (724, 944), (974, 936), (974, 846), (2030, 702)]             # hộp hỏi / hộp thoại NPC nằm sát đáy
+    LOW: [(1924, 944), (724, 944), (713, 765), (919, 715), (974, 936), (974, 846), (2030, 702)]             # hộp hỏi / hộp thoại NPC nằm sát đáy
          + [(x, 936 - 91 * k) for x in (974, 1670) for k in range(3)],              # các nút của tap_event.button_at
     CORNER: [(2330, 1010), (1552, 1000), (1682, 872), (2062, 500), (2190, 630), (2330, 750), (2192, 1005),     # menu, nút trận
              (2196, 822), (2158, 822)],                                             # hàng nút của NPC

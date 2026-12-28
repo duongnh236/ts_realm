@@ -128,16 +128,22 @@ for _k in range(6):                         # thẻ thứ k đang chọn (nền 
     SEE["the%d" % _k] = [((952, 1660)[_k % 2] + 208, 300 + 180 * (_k // 2), 60, 24, (255, 244, 214))]
 
 # 👁 máy khác cỡ máy đo: nút -> chữ trên nút. tap_eye tìm chữ đó quanh chỗ tính sẵn rồi bấm đúng chỗ thấy; không thấy thì KHÔNG bấm
-SWEEP, MORE, MAKE, ENTER = ("Quét nhanh",), ("Mua thêm lượt",), ("Tạo phòng",), ("Vào đơn",)
-LABEL = {YES: ("Có",), NO: ("Không", "Hủy"), OK_BTN: ("Đồng Ý",), START: ("Bắt đầu",), LEAVE: ("Rời khỏi",), FIGHT: ("Quyết Chiến",),
-         PB["team"][1]: SWEEP, PB["solo"][1]: SWEEP, CLOSE: ("Xác định",), GO: ("Đến",)}
+SWEEP, MORE, MAKE, ENTER = ("Quét nhanh",), ("Mua thêm",), ("Tạo phòng",), ("Vào đơn",)
+LABEL = {YES: ("~Có",), NO: ("~Không",), OK_BTN: ("Đồng Ý",), START: ("Bắt đầu",), LEAVE: ("Rời khỏi",), FIGHT: ("~Quyết Chiến",),
+         PB["team"][1]: SWEEP, PB["solo"][1]: SWEEP, CLOSE: ("Xác định",), GO: ("Đến",),
+         (1680, 892): ("Nhận",), (1472, 776): ("Xuất phát",)}      # vận tiêu: cùng chỗ với Nhận có lúc là Tăng Tốc (tốn vàng)
 LABEL.update({xy: (EYE.X,) for xy in ((2002, 66), SPECIAL_X, GUILD_X, (1955, 146))})
 # bấm lệch cũng không mất gì: không thấy hình thì vẫn bấm chỗ tính sẵn như trước
-HARMLESS = {NO, CLOSE, GO, LEAVE, (2002, 66), SPECIAL_X, GUILD_X, (1955, 146)}
+HARMLESS = {NO, CLOSE, GO, LEAVE, OK_BTN, FIGHT, (2002, 66), SPECIAL_X, GUILD_X, (1955, 146)}
 # bảng nào đang mở: màu không khớp thì xem có đủ các chữ này không
-SEE_WORD = {"hoi": ((YES, ("Có",)), (NO, ("Không",))), "muathem": ((ROOM, MORE),), "muathem2": ((ROOM, MORE),),
+ASK_SWEEP, ASK_BUY = (713, 765), (919, 715)  # chữ "Càn quét", "mua thêm" ở dòng đầu của hộp hỏi
+# mấy bảng này phải đọc đúng chữ: màu dễ trùng bảng khác, mà nhận nhầm thì tốn lượt / vàng
+BY_WORD = {"hoi", "hoiquet", "hoimua", "muathem", "muathem2", "vaodon", "phong", "nhan", "xuatphat"}
+SEE_WORD = {"hoi": ((YES, ("~Có",)), (NO, ("~Không",))), "hoiquet": ((ASK_SWEEP, ("~Càn quét",)),), "hoimua": ((ASK_BUY, ("~mua thêm",)),), "muathem": ((ROOM, MORE),), "muathem2": ((ROOM, MORE),),
             "taophong": ((OK_BTN, ("Đồng Ý",)),), "phong": ((START, ("Bắt đầu",)), (LEAVE, ("Rời khỏi",))),
-            "vaodon": ((SOLO, ENTER),), "ketqua": ((CLOSE, ("Xác định",)),)}
+            "vaodon": ((SOLO, ENTER),), "ketqua": ((CLOSE, ("Xác định",)),),
+            "nhan": (((1680, 892), ("Nhận",)),), "xuatphat": (((1472, 776), ("Xuất phát",)),),
+            "quet_team": ((PB["team"][1], SWEEP),), "quet_solo": ((PB["solo"][1], SWEEP),)}
 
 
 def _colors(boxes):
@@ -245,7 +251,7 @@ class Daily(TE.Events, Setup):
             out[n], self.rgb[n] = blue >= TAB_BLUE, blue
         if self.eye:
             for n in names:
-                if not out[n] and n in SEE_WORD:
+                if n in SEE_WORD and (n in BY_WORD or not out[n]):
                     out[n] = all(self.spot(w, *xy) for xy, w in SEE_WORD[n])
         if self.odd and out.get("menu") is False:
             out["menu"] = self.menu_icons()

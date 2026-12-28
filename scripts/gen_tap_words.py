@@ -18,11 +18,17 @@ from realm import tap_eye as E  # noqa: E402
 BIG = 4                         # vẽ to gấp 4 rồi thu lại cho mịn
 EDGE = 0.09                     # viền chữ của game, so với cỡ chữ
 LIGHT, DARK = 245, 95           # chữ trắng, viền sẫm
+PAPER, INK = 235, 95            # hộp hỏi: nền sáng, chữ sẫm
 
 
 def word(face, text):
     f = ImageFont.truetype(face, E.EM * BIG)
-    face.seek(0)
+    if text[0] == E.DARK:
+        b, e = f.getbbox(text[1:]), E.EM * BIG // 12
+        im = Image.new("L", (b[2] - b[0] + 2 * e, b[3] - b[1] + 2 * e), PAPER)
+        ImageDraw.Draw(im).text((e - b[0], e - b[1]), text[1:], font=f, fill=INK)
+        out = np.asarray(im.resize((round(im.width / BIG), round(im.height / BIG)), Image.BOX))
+        return out, np.full_like(out, 255)
     s = round(E.EM * BIG * EDGE)
     b = f.getbbox(text, stroke_width=s)
     size, at = (b[2] - b[0], b[3] - b[1]), (-b[0], -b[1])

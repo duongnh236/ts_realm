@@ -18,15 +18,17 @@ except Exception:                           # máy tính chạy test, hoặc b�
     cv2 = np = None
 
 EM = 48                                     # cỡ chữ của mẫu, px
+DARK = "~"
 X = "✕"                                     # nút đóng bảng: hình, không phải chữ
 UNIT = 1.8155                               # px của 1 đơn vị giao diện trên máy đo 2400x1080 (như tap_icon)
 FINE = 1.05                                 # thu ảnh về cỡ 1 đơn vị = chừng này px: đủ nét, dò nhanh
 # chữ -> cỡ chữ của game (đơn vị giao diện), nhỏ nhất và lớn nhất
+# "~" đứng trước: chữ sẫm trên nền sáng (hộp hỏi), không có viền; còn lại là chữ sáng viền sẫm
 WORDS = {
-    "Có": (17, 23), "Không": (17, 23), "Hủy": (17, 23), "Đồng Ý": (17, 23), "Xác định": (17, 23), "Đến": (13, 17),
-    "Quét nhanh": (16, 23), "Mua thêm lượt": (14, 23), "Tạo phòng": (16, 23), "Vào đơn": (16, 23), "Vào nhanh": (16, 23),
-    "Bắt đầu": (16, 23), "Rời khỏi": (16, 23), "Chiến đấu": (17, 23), "Phó bản": (20, 26), "Hoạt động": (18, 24),
-    "Quyết Chiến": (16, 23), "Chợ": (15, 20), "Cửa hàng xoay": (15, 20),
+    "~Có": (19, 25), "~Không": (19, 25), "~Càn quét": (18, 24), "~mua thêm": (18, 24), "~Quyết Chiến": (15, 23),
+    "Quét nhanh": (17, 24), "Quét VIP": (17, 24), "Mua thêm": (17, 24), "Tạo phòng": (17, 24), "Vào đơn": (17, 24),
+    "Vào nhanh": (17, 24), "Bắt đầu": (17, 24), "Rời khỏi": (17, 24), "Đồng Ý": (17, 24), "Xác định": (19, 27), "Đến": (12, 19),
+    "Nhận": (17, 24), "Tăng Tốc": (17, 24), "Xuất phát": (17, 24), "Hủy": (17, 23), "Chiến đấu": (17, 23),
 }
 SHORT = 4                                   # chữ ngắn dễ trùng với chữ khác trên màn: điểm phải cao hơn, tìm vùng hẹp hơn
 SURE, SURE_MID, SURE_SHORT, SURE_X = 0.65, 0.73, 0.80, 0.80     # chữ dài, 5-6 chữ cái, ngắn, nút X
@@ -62,7 +64,7 @@ def _sizes(name):
     if name == X:
         return [0.92 + 0.04 * i for i in range(5)]
     a, b = WORDS[name]
-    return [s / EM for s in np.arange(a - 0.5, b + 1.0, 0.75)]
+    return [s / EM for s in np.arange(a - 0.5, b + 1.0, 0.5)]
 
 
 def _spots(im, name, u, sizes=None):
@@ -93,7 +95,7 @@ def _gain(im, name, x, y, k):
 
 
 def limit(name):
-    return SURE_X if name == X else SURE_SHORT if len(name) <= SHORT else SURE_MID if len(name) <= SHORT + 2 else SURE
+    return SURE_X if name == X else SURE_SHORT if len(name) <= SHORT or name[0] == DARK else SURE_MID if len(name) <= SHORT + 2 else SURE
 
 
 def reach(name):
@@ -139,7 +141,7 @@ def _rival(im, name, score, x, y, size, u):
     if name == X:
         return None
     for n in WORDS:
-        if n == name or n in name or name in n:
+        if n == name or n in name or name in n or (n[0] == DARK) != (name[0] == DARK):
             continue
         g = bank()[n][0]
         w, h = g.shape[1] * size * u / 2 + 6, g.shape[0] * size * u / 2 + 6
