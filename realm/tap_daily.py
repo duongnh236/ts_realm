@@ -76,7 +76,11 @@ SLOT_X = (620, 1006, 1392)                  # 3 chỗ vận tiêu miễn phí; c
 TOL = 14                                    # lệch cho phép mỗi kênh màu; nền bảng gần như không đổi giữa các ảnh
 # ô nằm đè lên chữ của nút: màn khác cỡ thì chữ rơi lệch, màu trung bình đổi (máy 1280x720 27/12: nút Mua thêm lượt không
 # nhận ra). Chỉ nới ở máy khác cỡ máy đo; nút Vào / Tạo phòng cùng chỗ khác tới 100 nên không lẫn
-WIDE = {"muathem": 34, "muathem2": 34, "phong": 30}
+# hoiquet: nền bảng tối dần theo chiều cao nên đậm nhạt theo cỡ máy; hộp mua ở đó trắng (247) nên vẫn không lẫn
+WIDE = {"muathem": 34, "muathem2": 34, "phong": 30, "hoi": 8, "hoiquet": 30}
+# máy khác cỡ: thanh chat dưới hộp hỏi nằm chỗ khác (28/12 cloud phone: hộp mở rồi mà bot không nhận ra), nên chỉ nhìn nền trắng
+# giữa nút Không và nút Có; hộp chọn "chon" có nút phủ các chỗ này (232,239,245)
+SEE_ODD = {"hoi": [(x, 944, 60, 24, (247, 252, 248)) for x in (940, 1100, 1500)]}
 # tên -> [(x, y, rộng, cao, (R, G, B) lúc ĐÚNG)], mọi vùng phải đúng. Đo trên ~100 ảnh màn hình thật ngày 25/12.
 SEE = {
     "menu": [(1712, 1016, 24, 24, (254, 252, 226)), (1808, 338, 24, 24, (232, 224, 187))],
@@ -170,7 +174,7 @@ class Daily(TE.Events, Setup):
     def see(self, *names):
         """{tên: đúng?} theo màu trên màn hình; không chụp được thì None."""
         boxes, k = [], self.high / H * PL.grow(self.ratio)
-        areas = [(n, a) for n in names for a in SEE[n]]
+        areas = [(n, a) for n in names for a in (len(self.shift) > 1 and SEE_ODD.get(n) or SEE[n])]
         for n, (x, y, w, h, _c) in areas:
             for dy in self.shift:
                 fx, fy = PL.place(x, y + dy, self.ratio, PL.seen(n))
@@ -463,13 +467,17 @@ class Daily(TE.Events, Setup):
             self.say("%s: nút Quét màu lạ %s%s" % (name, self.rgb[quet][0], ", đang xám" if got[khoa] else ", bấm thử"))
             if got[khoa]:
                 return "lại"
+        t0 = time.time()
         if not self.tap_see(btn, "hoi"):                        # chỉ mở hộp hỏi, chưa quét
             if not self._ok():
                 return False
             self.say("%s: bấm Quét mà không ra hộp hỏi %s" % (name, self.rgb.get("hoi")))
             self.why = ""
             return "lại"
-        if not self.wait_see("hoiquet", 1.0):
+        buy = self.sent(0x54, 0x01, t0, 0) is not None          # game vừa hỏi giá mua: đây là hộp mua lượt, không phải hộp quét
+        if buy:
+            self.why = "%s: bấm Quét mà ra hộp mua lượt" % name
+        if buy or not self.wait_see("hoiquet", 1.0):
             why = self.why
             if self._ok():                                      # hộp khác (mua lượt…): bấm Không
                 self._tap(*NO, wait=0.3)

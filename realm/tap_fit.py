@@ -214,8 +214,8 @@ def measure(look, ratio, high):
         u, right, low = z * math.sqrt(w * wide * h * high / AREA), round((x + w) * wide), round((y + h) * high)
         shot = Shot(look, min(right, wide), min(low, high), u)
         got = _score(shot, shapes, u, right, low) if shot.ok else [0, 0, 0]
-        if _good(got):
-            return now, got
+        if _good(got) or PL.window():                           # Android đã báo khung cửa sổ: icon bị bảng che thì khỏi dò (mất cả phút)
+            return (now if _good(got) else None), got
     u0 = math.sqrt(wide * high / AREA)
     shot = Shot(look, wide, high, u0)
     if not shot.ok:
