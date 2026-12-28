@@ -108,7 +108,14 @@ def wanted(learned, keys, rule):
 
 
 SILENT, LOADING = 12, 30                    # giây game không gửi gói nào thì coi là đứng hình: lúc thường, lúc vừa sang map
+LOST = "Trợ năng của TS Realm đang tắt nên bot không bấm được: vào Cài đặt > Trợ năng bật lại, bot tự làm tiếp"
 FROZEN = "game đang đứng hình, chạm vào màn hình game 1 cái cho nó chạy lại"
+
+
+def away(why):
+    """Lý do không chạm được khi không thấy game ở phía trước: Trợ năng bị tắt thì nói thẳng, không thì ``why``."""
+    from .legend_walk import tap_ready
+    return why if tap_ready() else LOST
 
 
 class Setup:
@@ -144,7 +151,7 @@ class Setup:
             why = FROZEN
         elif not self.front():
             from .tap_fight import front_name
-            why = "game không ở phía trước màn hình (đang thấy: %s)" % front_name()
+            why = away("game không ở phía trước màn hình (đang thấy: %s)" % front_name())
         elif self.t.fighter is not None and self.t.fighter.battle:
             why = "đang vào trận"
         elif any(at > self.began for at, _p in list(self.t.c.walk_log)[-3:]):

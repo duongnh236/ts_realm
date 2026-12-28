@@ -196,11 +196,32 @@ public class TapService extends AccessibilityService {
         android.graphics.Point m = screen(s);
         Path p = new Path();
         p.moveTo(m.x * fx, m.y * fy);
+        if (GameOverlay.panelOpen() && underBar(s, (int) (m.x * fx), (int) (m.y * fy))) {
+            // phím điều hướng đang hiện đè lên nút: thu bảng 📋 để game giữ tiêu điểm và ẩn chúng, rồi mới chạm
+            android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+            h.post(GameOverlay::returnPanel);
+            h.postDelayed(() -> { if (!underBar(s, (int) (m.x * fx), (int) (m.y * fy))) press(s, p); }, 900);
+            return true;
+        }
         if (GameOverlay.clearFor(m.x * fx, m.y * fy)) {
             new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> press(s, p), 150);
             return true;
         }
         return press(s, p);
+    }
+
+    /** Điểm (x, y) đang nằm dưới thanh hệ thống (phím điều hướng) không? Chạm vào đó là thoát khỏi game. */
+    private static boolean underBar(TapService s, int x, int y) {
+        try {
+            android.graphics.Point m = screen(s);
+            android.graphics.Rect r = new android.graphics.Rect();
+            for (android.view.accessibility.AccessibilityWindowInfo w : s.getWindows()) {
+                if (w.getType() != android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM) continue;
+                w.getBoundsInScreen(r);
+                if (r.contains(x, y) && (long) r.width() * r.height() < (long) m.x * m.y / 4) return true;
+            }
+        } catch (Exception ignored) {}
+        return false;
     }
 
     private static boolean press(TapService s, Path p) {

@@ -449,7 +449,8 @@ class TapTurn:
         if not orders and not summon:
             return self._leftover(tid)
         if not self.front():
-            self._say("👆 game không ở phía trước màn hình (đang thấy: %s): bot không chạm" % front_name())
+            from .tap_setup import away
+            self._say("👆 " + away("game không ở phía trước màn hình (đang thấy: %s): bot không chạm" % front_name()))
             return False
         self._check()
         self._layout()

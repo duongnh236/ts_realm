@@ -36,7 +36,7 @@ from . import tap_place as PL
 from . import tap_play as TB
 from .legend_team import Scene, blk, scene_of
 from .tap_place import H
-from .tap_setup import FROZEN, Setup
+from .tap_setup import FROZEN, Setup, away
 
 RUN = (16, 17)                              # quét nhanh khoá theo cấp VIP (3, 5): nút Quét sáng thì quét, không thì vào đánh ngay
 IN_PANEL = ("pb_solo", "pb_team", "pb_khan", "legend", "boss")      # mục làm trong bảng Phó bản, khỏi đóng rồi mở lại
@@ -158,7 +158,7 @@ SEE_WORD = {"hoi": ((YES, ("~Có",)), (NO, ("~Không",))), "hoiquet": ((ASK_SWEE
             "quet_team": ((PB["team"][1], SWEEP),), "quet_solo": ((PB["solo"][1], SWEEP),),
             "hoptang": ((TE.FIGHT_NO, ("Hủy",)), (TE.FIGHT, ("Chiến đấu",))), "hopboss": ((DARE, ("~Thách đấu",)),),
             "noi_nguoi": (((1943, 862), ("K.Bạn",)),), "doan": (((530, 291), ("Quản Lý",)),),
-            "todoi": ((GUILD_ROOM, ("Tạo",)), ((1849, 892), ("Tham gia",)))}
+            "den": ((GO, ("Đến",)),), "todoi": ((GUILD_ROOM, ("Tạo",)), ((1849, 892), ("Tham gia",)))}
 
 
 def _colors(boxes):
@@ -201,7 +201,7 @@ class Daily(TE.Events, Setup):
         if not self.inside:
             return super()._ok()
         why = "đã dừng" if self.stop else "game mất kết nối" if not self.t.c.alive else FROZEN if self.frozen() else \
-            "game không ở phía trước màn hình" if not self.front() else ""
+            away("game không ở phía trước màn hình") if not self.front() else ""
         self.why = why or self.why
         return not why
 
@@ -290,7 +290,9 @@ class Daily(TE.Events, Setup):
         if self.eye:
             for n in names:
                 if n in SEE_WORD and (n in BY_WORD or not out[n]):
-                    out[n] = all(self.spot(w, *xy, PL.seen(n)) for xy, w in SEE_WORD[n])
+                    if n == "den" and self.rgb[n][0][2] < 150:      # tối = đang bị bảng khác phủ, chưa bấm được
+                        continue
+                    out[n] = all(self.spot(w, *xy, PL.seen(n), sure=0.65 if n == "den" else 0.0) for xy, w in SEE_WORD[n])
         if self.odd and out.get("menu") is False:
             out["menu"] = self.menu_icons()
         return out
@@ -1361,7 +1363,7 @@ class Daily(TE.Events, Setup):
                     return True
             elif not front and not told:
                 told = True
-                self.say("game không ở trước màn hình: mở lại game thì bot làm tiếp")
+                self.say(away("game không ở trước màn hình: mở lại game thì bot làm tiếp"))
             self.sleep(1.0)
         self.why = "đợi 10 phút mà chưa làm tiếp được"
         return False
