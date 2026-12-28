@@ -261,6 +261,29 @@ public class TapService extends AccessibilityService {
      * ẩn khi che một vùng cần xem. Gọi từ luồng nền. Không lưu ảnh.
      */
     public static int[] colors(int[] boxes) {
+        int[] v = shot(boxes, b -> means(b, boxes), () -> ShotService.colors(boxes));
+        return v == null || v.length == 0 ? null : v;
+    }
+
+    /** Ảnh xám (1 byte mỗi px, từng hàng từ trên xuống) của vùng (x, y, w, h) px, cho realm/tap_eye dò nút. Không lưu ảnh. */
+    public static byte[] gray(int x, int y, int w, int h) {
+        return shot(new int[]{x + w / 2, y + h / 2, w, h}, b -> {
+            if (x < 0 || y < 0 || x + w > b.getWidth() || y + h > b.getHeight()) return null;
+            int[] px = new int[w * h];
+            b.getPixels(px, 0, w, x, y, w, h);
+            byte[] out = new byte[px.length];
+            for (int i = 0; i < px.length; i++) out[i] = gray((px[i] >> 16) & 255, (px[i] >> 8) & 255, px[i] & 255);
+            return out;
+        }, () -> ShotService.gray(x, y, w, h));
+    }
+
+    static byte gray(int r, int g, int b) {
+        return (byte) ((299 * r + 587 * g + 114 * b + 500) / 1000);
+    }
+
+    /** Chụp 1 lần rồi đọc bằng ``read`` (Android 11 trở lên) hoặc ``old`` (ShotService). ``boxes``: chỗ cần nhìn, bảng nổi che thì ẩn. */
+    private static <T> T shot(int[] boxes, java.util.function.Function<android.graphics.Bitmap, T> read,
+                              java.util.function.Supplier<T> old) {
         TapService s = self;
         if (s == null) return null;
         if (android.os.Build.VERSION.SDK_INT < 30) {
@@ -268,7 +291,7 @@ public class TapService extends AccessibilityService {
             boolean over = GameOverlay.hideFor(boxes);
             try {
                 if (over) Thread.sleep(150);                 // đợi khung hình không còn bảng nổi
-                return ShotService.colors(boxes);
+                return old.get();
             } catch (InterruptedException e) {
                 return null;
             } finally {
@@ -276,34 +299,34 @@ public class TapService extends AccessibilityService {
             }
         }
         boolean hid = GameOverlay.hideFor(boxes);
-        final java.util.concurrent.SynchronousQueue<int[]> q = new java.util.concurrent.SynchronousQueue<>();
+        final java.util.concurrent.SynchronousQueue<java.util.Optional<T>> q = new java.util.concurrent.SynchronousQueue<>();
         try {
             Thread.sleep(Math.max(hid ? 60 : 0, shotAt + 350 - android.os.SystemClock.uptimeMillis()));   // đợi bảng nổi ẩn xong
             shotAt = android.os.SystemClock.uptimeMillis();
             s.takeScreenshot(android.view.Display.DEFAULT_DISPLAY, r -> new Thread(r).start(), new TakeScreenshotCallback() {
                 @Override public void onSuccess(ScreenshotResult r) {
-                    int[] out = new int[0];
+                    T out = null;
                     try {
                         android.hardware.HardwareBuffer hb = r.getHardwareBuffer();
                         android.graphics.Bitmap hw = android.graphics.Bitmap.wrapHardwareBuffer(hb, r.getColorSpace());
                         android.graphics.Bitmap b = hw.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
                         hb.close();
-                        out = means(b, boxes);
+                        out = read.apply(b);
                         b.recycle();
                     } catch (Exception ignored) {}
                     offer(out);
                 }
 
                 @Override public void onFailure(int code) {
-                    offer(new int[0]);
+                    offer(null);
                 }
 
-                private void offer(int[] v) {
-                    try { q.offer(v, 1, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+                private void offer(T v) {
+                    try { q.offer(java.util.Optional.ofNullable(v), 1, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
                 }
             });
-            int[] v = q.poll(3, java.util.concurrent.TimeUnit.SECONDS);
-            return v == null || v.length == 0 ? null : v;
+            java.util.Optional<T> v = q.poll(3, java.util.concurrent.TimeUnit.SECONDS);
+            return v == null ? null : v.orElse(null);
         } catch (Exception e) {
             return null;
         } finally {

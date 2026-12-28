@@ -63,6 +63,10 @@ android {
 chaquopy {
     defaultConfig {
         version = "3.8"          // cung ban Python voi ts_bot
+        pip {                    // realm/tap_eye: do nut bang hinh
+            install "numpy==1.19.5"
+            install "opencv-python==4.5.1.48"
+        }
     }
     sourceSets {
         getByName("main") {

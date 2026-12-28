@@ -123,13 +123,32 @@ public class ShotService extends Service {
 
     /** Như TapService.colors: ``boxes`` = các bộ (tâm x, tâm y, rộng, cao) px, trả R G B trung bình từng vùng, null = chưa có hình. */
     static int[] colors(int[] boxes) {
+        return read(im -> means(im, boxes));
+    }
+
+    /** Như TapService.gray. */
+    static byte[] gray(int x, int y, int w, int h) {
+        return read(im -> {
+            if (x < 0 || y < 0 || x + w > im.getWidth() || y + h > im.getHeight()) return null;
+            Image.Plane p = im.getPlanes()[0];
+            ByteBuffer b = p.getBuffer();
+            int row = p.getRowStride(), px = p.getPixelStride();
+            byte[] out = new byte[w * h];
+            for (int j = 0, i = 0; j < h; j++)
+                for (int k = 0, at = (y + j) * row + x * px; k < w; k++, at += px)
+                    out[i++] = TapService.gray(b.get(at) & 255, b.get(at + 1) & 255, b.get(at + 2) & 255);
+            return out;
+        });
+    }
+
+    private static <T> T read(java.util.function.Function<Image, T> fn) {
         ShotService s = self;
         if (s == null || s.projection == null) return null;
         try {
             s.fit();
             for (int k = 0; k < 40; k++) {                      // tối đa 2 giây đợi khung hình đầu
                 synchronized (s.lock) {
-                    if (s.last != null) return means(s.last, boxes);
+                    if (s.last != null) return fn.apply(s.last);
                 }
                 Thread.sleep(50);
             }
