@@ -25,6 +25,7 @@ from . import legend_pb as P
 BOSS = 220
 MAX_RUNS = 3
 _LOCK = threading.Lock()
+_MEM = {}                                               # máy không ghi được file (hết chỗ…): nhớ tạm tới khi tắt app
 
 
 def _path():
@@ -36,6 +37,8 @@ def _today():
 
 
 def _load():
+    if _MEM:
+        return dict(_MEM)
     try:
         with open(_path(), encoding="utf-8") as f:
             d = json.load(f)
@@ -65,8 +68,9 @@ def _remember(client, n, kind=""):
             with open(_path() + ".tmp", "w", encoding="utf-8") as f:
                 json.dump(d, f)
             os.replace(_path() + ".tmp", _path())
+            _MEM.clear()
         except OSError:
-            pass
+            _MEM.update(d)
 
 
 def server_runs(b):

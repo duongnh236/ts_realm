@@ -157,7 +157,8 @@ SEE_WORD = {"hoi": ((YES, ("~Có",)), (NO, ("~Không",))), "hoiquet": ((ASK_SWEE
             "nhan": (((1680, 892), ("Nhận",)),), "xuatphat": (((1472, 776), ("Xuất phát",)),),
             "quet_team": ((PB["team"][1], SWEEP),), "quet_solo": ((PB["solo"][1], SWEEP),),
             "hoptang": ((TE.FIGHT_NO, ("Hủy",)), (TE.FIGHT, ("Chiến đấu",))), "hopboss": ((DARE, ("~Thách đấu",)),),
-            "noi_nguoi": (((1943, 862), ("K.Bạn",)),), "doan": (((530, 291), ("Quản Lý",)),)}
+            "noi_nguoi": (((1943, 862), ("K.Bạn",)),), "doan": (((530, 291), ("Quản Lý",)),),
+            "todoi": ((GUILD_ROOM, ("Tạo",)), ((1849, 892), ("Tham gia",)))}
 
 
 def _colors(boxes):
@@ -822,11 +823,11 @@ class Daily(TE.Events, Setup):
         self.why = self.why or "bấm (%d, %d) mà game không gửi lệnh" % xy
         return None
 
-    def start_room(self, btn, name):
+    def start_room(self, btn, name, word=MAKE):
         """Bấm Tạo (phòng 1 mình, không mật mã) rồi Bắt đầu. ``self.code`` = mã server trả khi tạo phòng."""
         self.code, t0 = None, time.time()
         for secs in (3.0, 5.0):
-            if not self._tap(*btn, wait=0.25, word=MAKE):
+            if not self._tap(*btn, wait=0.25, word=word):
                 return False
             if self.wait_see("taophong", secs):
                 break
@@ -1023,7 +1024,7 @@ class Daily(TE.Events, Setup):
                     return False
                 if not self.tap_see(GUILD_BOSS, "todoi"):
                     return False
-            if not self.start_room(GUILD_ROOM, "Boss quân đoàn"):
+            if not self.start_room(GUILD_ROOM, "Boss quân đoàn", ("Tạo",)):
                 if self.code != 4:
                     return False
                 self.why = ""
