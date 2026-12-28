@@ -236,6 +236,7 @@ public class TapService extends AccessibilityService {
     }
 
     private static boolean stroke(TapService s, Path p, int ms) {
+        forget();                                            // bấm xong màn hình đổi: lần nhìn kế phải chụp mới
         return s.dispatchGesture(new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(p, 0, ms)).build(), new GestureResultCallback() {
             @Override public void onCompleted(GestureDescription g) { fine++; }
@@ -272,6 +273,28 @@ public class TapService extends AccessibilityService {
             return true;
         }
         return stroke(s, p, ms);
+    }
+
+    private static final Object FRAME = new Object();
+    private static final long KEEP = 500;            // ms: nhìn liền nhau thì đọc chung 1 ảnh, khỏi đợi Android cho chụp tiếp
+    private static android.graphics.Bitmap frame;    // ảnh vừa chụp, chỉ nằm trong bộ nhớ
+    private static long frameAt = 0;
+    private static int frameNo = 0;                  // tăng mỗi lần bấm: ảnh chụp trước cú bấm không được giữ lại
+
+    /** Bỏ ảnh đang giữ: lần nhìn kế chụp màn hình mới (Python gọi trước khi nhìn lại, realm/tap_daily.fresh). */
+    public static void forget() {
+        synchronized (FRAME) {
+            frameNo++;
+            frameAt = 0;
+        }
+    }
+
+    /** Đọc từ ảnh vừa chụp nếu còn mới và bảng nổi của bot không che chỗ cần nhìn. null = phải chụp lại. */
+    private static <T> T reuse(int[] boxes, java.util.function.Function<android.graphics.Bitmap, T> read) {
+        synchronized (FRAME) {
+            if (frame == null || android.os.SystemClock.uptimeMillis() - frameAt > KEEP || GameOverlay.over(boxes)) return null;
+            return read.apply(frame);
+        }
     }
 
     private static long shotAt = 0;                  // lần chụp trước: Android từ chối nếu chụp dày hơn 1/3 giây
@@ -319,11 +342,18 @@ public class TapService extends AccessibilityService {
                 if (over) GameOverlay.reveal();
             }
         }
+        try {
+            T same = reuse(boxes, read);
+            if (same != null) return same;
+        } catch (Exception ignored) {}
         boolean hid = GameOverlay.hideFor(boxes);
         final java.util.concurrent.SynchronousQueue<java.util.Optional<T>> q = new java.util.concurrent.SynchronousQueue<>();
         try {
             Thread.sleep(Math.max(hid ? 60 : 0, shotAt + 350 - android.os.SystemClock.uptimeMillis()));   // đợi bảng nổi ẩn xong
             shotAt = android.os.SystemClock.uptimeMillis();
+            final long at = shotAt;
+            final int no;
+            synchronized (FRAME) { no = frameNo; }
             s.takeScreenshot(android.view.Display.DEFAULT_DISPLAY, r -> new Thread(r).start(), new TakeScreenshotCallback() {
                 @Override public void onSuccess(ScreenshotResult r) {
                     T out = null;
@@ -333,7 +363,12 @@ public class TapService extends AccessibilityService {
                         android.graphics.Bitmap b = hw.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
                         hb.close();
                         out = read.apply(b);
-                        b.recycle();
+                        synchronized (FRAME) {
+                            android.graphics.Bitmap old = frame;
+                            frame = b;
+                            frameAt = no == frameNo ? at : 0;
+                            if (old != null) old.recycle();
+                        }
                     } catch (Exception ignored) {}
                     offer(out);
                 }

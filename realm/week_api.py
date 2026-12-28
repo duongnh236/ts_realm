@@ -28,6 +28,7 @@ STEPS = (("normal", "PB tuần thường"), ("party", "Lập tổ đội"), ("sp
 class _Run:
     def __init__(self, tab, role="leader"):
         self.tab, self.role = str(tab), role
+        self.tap = False                # game 2.7: chạy bằng cách bấm (tap_week)
         self.lines, self.base = [], 0
         self.running = True
         self.stop = threading.Event()
@@ -224,10 +225,41 @@ def _work(r, user, pw, o):
     return "XONG phó bản tuần" if ok else "PB tuần đặc biệt " + r.st.get("state", "")
 
 
+def _tap_start(tab, opts_json):
+    """Game 2.7: bot bấm trong game (tap_week). Mới biết đường của PB tuần đặc biệt, đi với tổ đội đang có."""
+    from . import tap_daily
+    try:
+        o = json.loads(opts_json or "{}")
+    except ValueError:
+        o = {}
+    if o.get("special", True) is False:
+        return _j({"ok": False, "error": "PB tuần thường: bot chưa biết đường bấm ở game 2.7. Tick PB tuần đặc biệt thì bot đi được"})
+    r = _Run(tab)
+    r.tap = True
+    r.phase, r.st["state"] = "special", "Đang mở bảng Phó bản"
+    r.parts["special"] = r.st
+    r.steps.update(normal="skip", party="skip", special="run")
+    if o.get("normal", True) is not False:
+        r.add("⏭ Bỏ qua PB tuần thường: bot chưa biết đường bấm ở game 2.7")
+    r.add("👥 Đi với tổ đội đang có trong game, fen phải là đội trưởng")
+    out = tap_daily.start_for(r, o, ["week"], status=r.st)
+    if out["ok"]:
+        _RUNS[tab] = r
+    return _j(out)
+
+
+def _tap_end(r):
+    """Lượt chạy bằng cách bấm vừa xong: chuyển trạng thái cho app."""
+    p = _part(r.st)
+    ok = bool(r.st.get("stages")) and p["done"] >= p["total"]
+    r.steps["special"], r.phase = "done" if ok else "stop" if r.stop.is_set() else "fail", ""
+    r.note = "XONG phó bản tuần đặc biệt" if ok else r.st.get("state", "")
+
+
 def week_start(tab, user="", pw="", opts_json="{}"):
     tab = str(tab)
     if sess.locked(tab):
-        return _j({"ok": False, "error": sess.LOCKED})
+        return _tap_start(tab, opts_json)
     old = _RUNS.get(tab)
     if old is not None and old.running:
         return _j({"ok": False, "error": "PB tuần đang chạy rồi"})
@@ -306,6 +338,8 @@ def week_status(tab, since=0):
         done = W.done_stages(c) if c is not None else None
         return _j({"running": False, "next": 0, "lines": [], "connected": c is not None, "week": None,
                    "normal_done": len(done) if done is not None else None})
+    if r.tap and not r.running and r.phase:
+        _tap_end(r)
     since = int(since or 0)
     with _LOCK:
         lines = r.lines[max(0, since - r.base):]

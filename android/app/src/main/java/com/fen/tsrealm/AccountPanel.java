@@ -1604,7 +1604,7 @@ class AccountPanel extends LinearLayout {
         int gap = Ui.dp(c, 6);
         LinearLayout card = Ui.card(c, "📅 Phó bản tuần · TS Legend");
         card.addView(Ui.text(c, "Đi liền một mạch: PB tuần thường (40 ải, tạo phòng) xong thì ra lập tổ đội rồi đi tiếp PB tuần đặc biệt (40 ải). "
-                + "Cái nào tuần này đi rồi thì bot tự bỏ qua.", 12, Ui.DIM));
+                + "Cái nào tuần này đi rồi thì bot tự bỏ qua.\n📡 Game thật: bot mới đi được PB tuần đặc biệt, với tổ đội fen lập sẵn trong game (fen làm đội trưởng).", 12, Ui.DIM));
 
         weekNormal = Ui.check(c, "1️⃣ PB tuần thường", prefs.getBoolean("week_normal", true));
         weekNormal.setTypeface(Typeface.DEFAULT_BOLD);
@@ -1723,8 +1723,8 @@ class AccountPanel extends LinearLayout {
         boolean normal = weekNormal.isChecked(), special = weekSpecial.isChecked();
         if (!normal && !special) { toast("Chọn PB tuần thường hoặc đặc biệt"); return; }
         List<String> names = weekNameList();
-        if (normal && names.isEmpty()) { toast("Nhập tên người cần mời vào phòng"); return; }
-        if (special && names.isEmpty() && ltkNameList().isEmpty() && !ltkBots.isChecked()) { toast("Nhập tên người cần mời ở 👥 Tổ đội"); return; }
+        if (!vpnTab && normal && names.isEmpty()) { toast("Nhập tên người cần mời vào phòng"); return; }
+        if (!vpnTab && special && names.isEmpty() && ltkNameList().isEmpty() && !ltkBots.isChecked()) { toast("Nhập tên người cần mời ở 👥 Tổ đội"); return; }
         SharedPreferences.Editor ed = prefs.edit();
         for (int i = 0; i < weekNames.length; i++) ed.putString("week_name" + i, weekNames[i].getText().toString().trim());
         for (int i = 0; i < ltkNames.length; i++) ed.putString("ltk_name" + i, ltkNames[i].getText().toString().trim());
@@ -1747,7 +1747,7 @@ class AccountPanel extends LinearLayout {
         weekRunning = true;
         refreshWeek();
         toast("📅 Bắt đầu PB tuần…");
-        Py.call(x -> { if (!x.optBoolean("ok")) { weekRunning = false; toast(x.optString("error")); refreshWeek(); } pollWeek(); },
+        Py.call(x -> { if (!x.optBoolean("ok")) { weekRunning = false; toast(x.optString("error")); refreshWeek(); } openGame(x); pollWeek(); },
                 "week_start", tab, u, pw, o.toString());
     }
 

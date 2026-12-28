@@ -30,16 +30,18 @@ from . import tap_event as TE
 from . import tap_eye as EYE
 from . import tap_fit as TM
 from . import tap_icon as TI
+from . import tap_npc as NP
 from . import tap_old as TO
 from . import tap_party as TA
 from . import tap_place as PL
 from . import tap_play as TB
+from . import tap_week as TW
 from .legend_team import Scene, blk, scene_of
 from .tap_place import H
 from .tap_setup import FROZEN, Setup, away
 
 RUN = (16, 17)                              # quét nhanh khoá theo cấp VIP (3, 5): nút Quét sáng thì quét, không thì vào đánh ngay
-IN_PANEL = ("pb_solo", "pb_team", "pb_khan", "legend", "boss")      # mục làm trong bảng Phó bản, khỏi đóng rồi mở lại
+IN_PANEL = ("pb_solo", "pb_team", "pb_khan", "legend", "boss", "week")      # mục làm trong bảng Phó bản, khỏi đóng rồi mở lại
 EVENT, EVENT_TAB, FIGHT = 60, (1420, 172), (974, 936)       # Bình Định Khăn Vàng (thẻ 1 tab Sự Kiện), nút Quyết Chiến ở hộp Trương Giác
 ROOM, OK_BTN, START = (1876, 940), (1200, 664), (1612, 892)     # Tạo phòng, Đồng Ý (không mật mã), Bắt đầu
 LEAVE = (1852, 892)                         # Rời khỏi, cạnh Bắt đầu; bấm xong game về bảng Phó bản
@@ -56,6 +58,7 @@ LIMIT = 21 * 60                             # hạn của phó bản là 20 phú
 # Khăn Vàng 25/12 22:34: server mở 2 trận chồng nhau, trận đầu báo hết mà lượt đánh vẫn tới, cách nhau tối đa 57 giây
 GHOST = 75
 MENU, PB_BTN, ESC_BTN = (2330, 1010), (1552, 1000), (1682, 872)
+MENU_SHUT, BLANK = (228, 174, 45), (1200, 40)         # màu nút Menu lúc menu đóng; chỗ không có nút nào ở mép trên giữa màn hình
 CARD = [(x, y) for y in (264, 444, 624) for x in (900, 1660)]
 # loại -> (tab, nút Quét nhanh, thứ tự thẻ: các mã phó bản của thẻ)
 PB = {"team": ((720, 172), (1368, 940), [(1,), (14,), (15,), (16,), (17,)]),
@@ -71,14 +74,14 @@ X10, HIT, SPECIAL_X = (1740, 316), (1698, 978), (1874, 136)
 GUILD, GUILD_ACT, GUILD_BOSS, GUILD_ROOM, GUILD_X = (2062, 500), (530, 816), (530, 752), (1364, 892), (1954, 146)
 # Boss Thế Giới: S.Kiện -> Vào ở dòng của nó = bay tới cạnh NPC -> chạm NPC -> Nói -> Thách đấu. Đứng đông thì NPC bị che, phải đặt
 # "Số người chơi hiển thị" = "Ẩn người khác" (fen tự đặt: màn Cài đặt có nút Xóa tài khoản, bot không bấm ở đó)
-WORLD_NPC, SAY, DARE = (1500, 396), (2196, 822), (974, 846)
+SAY, DARE = (2196, 822), (974, 846)
 SLOT_X = (620, 1006, 1392)                  # 3 chỗ vận tiêu miễn phí; chỗ 4 phải mua, không đụng
 
 TOL = 14                                    # lệch cho phép mỗi kênh màu; nền bảng gần như không đổi giữa các ảnh
 # ô nằm đè lên chữ của nút: màn khác cỡ thì chữ rơi lệch, màu trung bình đổi (máy 1280x720 27/12: nút Mua thêm lượt không
 # nhận ra). Chỉ nới ở máy khác cỡ máy đo; nút Vào / Tạo phòng cùng chỗ khác tới 100 nên không lẫn
 # hoiquet: nền bảng tối dần theo chiều cao nên đậm nhạt theo cỡ máy; hộp mua ở đó trắng (247) nên vẫn không lẫn
-WIDE = {"muathem": 34, "muathem2": 34, "phong": 30, "hoi": 8, "hoiquet": 30}
+WIDE = {"muathem": 34, "muathem2": 34, "phong": 30, "hoi": 8, "hoiquet": 30, "choncap": 26}
 # máy khác cỡ: thanh chat dưới hộp hỏi nằm chỗ khác (28/12 cloud phone: hộp mở rồi mà bot không nhận ra), nên chỉ nhìn nền trắng
 # giữa nút Không và nút Có; hộp chọn "chon" có nút phủ các chỗ này (232,239,245)
 SEE_ODD = {"hoi": [(x, 944, 60, 24, (247, 252, 248)) for x in (940, 1100, 1500)]}
@@ -120,7 +123,7 @@ SEE = {
 # lấy 20 ô nhỏ quanh tab: ô thứ TAB_NTH có B - R từ TAB_BLUE là đang chọn (39 ảnh 25/12: đang chọn >= 59, tab khác <= 42)
 TAB_NTH, TAB_BLUE = 4, 50
 TABS = {"tab_" + n: [(x + dx, y, 10, 8, None) for y in (148, 196) for dx in range(-90, 91, 20)]
-        for n, x in (("team", 720), ("solo", 952), ("event", 1420), ("boss", 1650), ("legend", 1882))}
+        for n, x in (("team", 720), ("solo", 952), ("week", 1186), ("event", 1420), ("boss", 1650), ("legend", 1882))}
 SEE.update(TABS)
 SEE.update(TE.SEE)
 SEE.update(TA.SEE)
@@ -133,7 +136,7 @@ LABEL = {YES: ("~Có",), NO: ("~Không",), OK_BTN: ("Đồng Ý",), START: ("B�
          PB["team"][1]: SWEEP, PB["solo"][1]: SWEEP, CLOSE: ("Xác định",), GO: ("Đến",),
          (1680, 892): ("Nhận",), (1472, 776): ("Xuất phát",)}      # vận tiêu: cùng chỗ với Nhận có lúc là Tăng Tốc (tốn vàng)
 LABEL.update({xy: ("Nói",) for xy in (SAY, TE.LD_SAY)})
-LABEL.update({DARE: ("~Thách đấu",), TE.START: ("Bắt đầu",), TB.FLIP_NEW: ("Thay đổi",), TB.FLIP_COIN: ("Mua",), TB.SPIN_NEW: ("Đổi 1",),
+LABEL.update({TE.START: ("Bắt đầu",), TB.FLIP_NEW: ("Thay đổi",), TB.FLIP_COIN: ("Mua",), TB.SPIN_NEW: ("Đổi 1",),
               TB.SPIN_COIN: ("Mua",), TB.SPIN["x1"]: ("Quay",), TB.SPIN["x2"]: ("Nhân Đôi",), TB.SPIN["x3"]: ("Quay 3 Lần",)})
 SHUTS = ((2002, 66), SPECIAL_X, GUILD_X, (1955, 146), TE.TOWER_X, TA.SHUT, TB.CLOSE)      # nút X của các bảng
 LABEL.update({xy: (EYE.X,) for xy in SHUTS})
@@ -143,7 +146,7 @@ LABEL.update({PB["team"][0]: ("Phó Bản Đội",), PB["solo"][0]: ("Phó Bản
 # chữ không nằm giữa nút: lệch so với chỗ bấm bao nhiêu px. Nói: chữ dưới icon; "Đổi 1 lần" xuống 2 dòng
 ASIDE = {SAY: (0, 39), TE.LD_SAY: (0, 37), TB.SPIN_NEW: (0, -27)}
 # bấm lệch cũng không mất gì: không thấy hình thì vẫn bấm chỗ tính sẵn như trước
-HARMLESS = {NO, CLOSE, GO, LEAVE, OK_BTN, FIGHT, SAY, TE.LD_SAY, DARE, TE.START, *SHUTS}
+HARMLESS = {NO, CLOSE, GO, LEAVE, OK_BTN, FIGHT, SAY, TE.LD_SAY, TE.START, *SHUTS}
 # tên trên thẻ phó bản (loại, thẻ thứ k)
 CARD_WORD = {(kind, k): ("~" + P.DUNGEONS[ids[0]]["name"],) for kind, (_t, _b, cards) in PB.items() for k, ids in enumerate(cards)}
 CARD_WORD["event", 0] = ("~Khăn Vàng",)
@@ -215,6 +218,14 @@ class Daily(TE.Events, Setup):
         self.eyed = top
         return got and got[1:3]
 
+    def fresh(self):
+        """Lần nhìn kế phải chụp màn hình mới, đừng dùng lại ảnh vừa chụp (TapService giữ mỗi ảnh nửa giây)."""
+        try:
+            from java import jclass
+            jclass("com.fen.tsrealm.TapService").forget()
+        except Exception:
+            pass
+
     def _tap(self, x, y, wait, where=None, word=None, must=True):
         """``word``: các chữ có thể có trên nút (không có thì theo LABEL). ``must``: không thấy chữ thì không bấm."""
         names = tuple(n for n in word or LABEL.get((x, y)) or () if n == EYE.X or not self.eye or EYE.known(n.lstrip(EYE.DARK)))
@@ -228,7 +239,8 @@ class Daily(TE.Events, Setup):
             at = self.spot(names, x + ox, y + oy, where or PL.point(x, y))
             if at or not again or not must:
                 break
-            self.sleep(0.4)
+            self.sleep(0.3)
+            self.fresh()
         if not at:
             if (x, y) in SHUTS and names == (EYE.X,):           # không thấy nút X = không có bảng: chạm chỗ tính sẵn dễ trúng nút khác của game
                 self.sleep(wait)
@@ -328,7 +340,7 @@ class Daily(TE.Events, Setup):
     def shut(self, xy, name):
         """Bấm X đóng bảng ``name``; còn thấy bảng thì bấm lại 1 lần."""
         for tap in (self._tap, super()._tap if self.eye else self._tap):    # lần 2: bảng còn mở thật nên chạm được chỗ tính sẵn
-            if not tap(*xy, wait=0.4):
+            if not tap(*xy, wait=0.2):
                 return False
             if self.wait_see(name, 1.5, want=False):
                 return True
@@ -395,13 +407,13 @@ class Daily(TE.Events, Setup):
         for secs in (3.0, 5.0):
             if got["menu"]:
                 return True
-            if not self._tap(*MENU, wait=0.4):
+            if not self._tap(*MENU, wait=0.2):
                 return False
             if self.wait_see("menu", secs):
                 return True
             if not self._ok():
                 return False
-            if self.clear():                                    # bảng lạ che nút Menu: đóng rồi, bấm lại
+            if self.clear() or self.unveil():                                    # bảng lạ che nút Menu: đóng rồi, bấm lại
                 got = self.see("menu")
                 if got is None:
                     return False
@@ -419,6 +431,20 @@ class Daily(TE.Events, Setup):
         self.why = ("nút Menu đúng chỗ mà bấm không mở, máy này không nhận cú bấm (%s)" % _taps() if fit else
                     "không thấy icon Túi / Đặc Kỹ ở góc phải dưới: đóng bảng đang mở trong game, hoặc gửi 1 ảnh màn hình") + " %s" % rgb
         return False
+
+    def unveil(self):
+        """Màn hình bị phủ tối (hộp thông báo chờ chạm, 28/12 08:43 sau Boss quân đoàn: nút Menu chỉ còn 62% độ sáng) mà không có
+        nút X: bấm Xác định, không có thì chạm vào khoảng trống. True = vừa thử, nhìn lại nút Menu."""
+        c = (self.rgb.get("menu") or [(0, 0, 0)])[0]
+        dim = [a / b for a, b in zip(c, MENU_SHUT)]
+        if not 0.35 < min(dim) or not max(dim) < 0.8 or max(dim) - min(dim) > 0.15:
+            return False
+        self.say("màn hình đang bị hộp thông báo phủ tối, thử đóng")
+        at = EYE.ready() and self.spot(("Xác định",), 1200, 700, None, (260, 220))
+        if not self._ok() or not (self.press(*at) if at else super()._tap(*BLANK, 0, PL.TOP)):
+            return False
+        self.sleep(0.6)
+        return True
 
     def menu_icons(self):
         """Menu lớn đang mở? Nhìn theo hình các icon chỉ có trong menu, ít nhất 2 cái phải đúng chỗ."""
@@ -494,9 +520,15 @@ class Daily(TE.Events, Setup):
         used = P.daily_used(self.t.c, ids)
         if used is None:                                        # đăng nhập từ hôm qua / trước khi bật VPN: nút trên thẻ sẽ cho biết
             used = {i: False for i in ids if P.fits_level(self.t.c, i)}
+        if all((kind, k) in self.over or any(Q.runs_today(self.t.c, "x%d:" % i) for i in c) or not any(i in used for i in c)
+               for k, c in enumerate(cards)):
+            self.say("%s hôm nay đã đủ lượt, bỏ qua" % ("Phó bản đơn" if kind == "solo" else "Phó bản đội"))
         for k, ids in enumerate(cards):
             mine = [i for i in ids if i in used]                # đúng khung cấp nhân vật
             if not mine or (kind, k) in self.over:
+                continue
+            if any(Q.runs_today(self.t.c, "x%d:" % i) for i in mine):      # server đã báo hết lượt mua hôm nay: khỏi mở thẻ ra xem lại
+                self.over.add((kind, k))
                 continue
             free = [i for i in mine if not used[i]]
             if not free and not self.buying(k, kind):
@@ -673,7 +705,7 @@ class Daily(TE.Events, Setup):
         if not q or len(q) < 4 or bytes(ask[:4]) not in want or struct.unpack_from("<H", q)[0] != P.SELL_RESET:
             self.why = "%s: không đọc được giá mua lượt" % name
             return False
-        if q[2] == 0:                                           # server từ chối: 11 = đã mua tối đa, 5 = thiếu vàng
+        if q[2] == 0:                                           # server từ chối: 11 = đã mua tối đa (tap_count nhớ cho cả ngày), 5 = thiếu vàng
             self.poor = q[3] == 5
             if q[3] != 11:
                 self.skip.append("%s: không mua được lượt (%s)" % (name, "thiếu vàng" if self.poor else "mã %d" % q[3]))
@@ -730,11 +762,17 @@ class Daily(TE.Events, Setup):
         """Mỗi Boss / Ải đánh tới khi thắng 1 lần (thắng = có quà, hết lượt hôm nay). Thua không mất lượt: đi hết các con rồi
         quay lại đánh tiếp, tới khi thua đủ số lần fen cài thì thôi."""
         self.lost = 0
+        ids = B.MODES[kind]["ids"]
+        if all(Q.runs_today(self.t.c, "p%d:" % i) for i in ids):     # server đã báo con nào cũng hết lượt: khỏi mở bảng
+            self.say("%s hôm nay đã đủ lượt, bỏ qua" % BOSS[kind][2])
+            return True
         while True:
             lost = self.lost
             for k in range(BOSS[kind][1]):
                 if (kind, k) not in self.over and not self.step("%s ô %d" % (BOSS[kind][2], k + 1), self.boss_card, kind, k):
                     return False
+                if all(i in self.panel and self.panel[i][0] >= self.panel[i][1] for i in ids):
+                    return True
                 if self.lost >= (self.opts.get("max_losses") or 3):
                     self.skip.append("%s: thua %d lần nên thôi" % (BOSS[kind][2], self.lost))
                     return True
@@ -811,7 +849,7 @@ class Daily(TE.Events, Setup):
                 return None
             if time.time() > end:
                 return False
-            self.sleep(0.2)
+            self.sleep(0.1 if secs < 60 else 0.3)
         return True
 
     def press_send(self, xy, name, op, sub, word=None, must=True):
@@ -878,7 +916,7 @@ class Daily(TE.Events, Setup):
                 self.why = self.why or "%s: quá giờ" % name
                 return False
             self.say("xong %s" % name)
-            self.sleep(1.0)
+            self.sleep(0.7)
             return self._ok()
         finally:
             self.inside, self.began = False, time.time()
@@ -926,10 +964,11 @@ class Daily(TE.Events, Setup):
         try:
             most, near = 5, False
             while n < most and not (goal and total >= goal):
-                if not self.meet_boss(near):
+                text = self.meet_boss(near)
+                if not text:
                     return False
                 w.ev.clear()
-                if self.press_send(DARE, "hopboss", 0x02, 0x02) is None:
+                if not self.click(text, WB.CMD):
                     return False
                 got = self.fight("Boss thế giới lần %d" % (n + 1))
                 if got is False:
@@ -957,63 +996,33 @@ class Daily(TE.Events, Setup):
             w.detach()
 
     def meet_boss(self, near):
-        """Bay tới cạnh NPC Boss Thế Giới, chạm NPC rồi bấm Nói -> hộp có nút Thách đấu. ``near``: vừa đánh xong 1 trận,
-        còn đứng đúng chỗ đó (đo 25/12) thì khỏi bay."""
-        for k in range(3):
-            got = self.talk_boss(time.time()) if near and not k else self.fly_boss()
-            if got is not None:
-                return got
-        self.why = "không chạm trúng NPC"
-        return False
+        """Bay tới cạnh NPC Boss Thế Giới rồi nói chuyện. ``near``: vừa đánh xong 1 trận, còn đứng đúng chỗ đó (đo 25/12) thì khỏi
+        bay. -> chữ hộp thoại có nút Thách đấu, None = lỗi."""
+        for k in range(2):
+            if not (near and not k) and not self.fly_boss():
+                return None
+            self.inside = True                                  # chạm hụt NPC là nhân vật bước đi: không tính là lỗi
+            try:
+                text = NP.talk(self, NP.WORLD, lambda s: s.startswith("\x01M") and WB.CMD in s)
+            finally:
+                self.inside, self.began = False, time.time()
+            if text or not self._ok():
+                return text
+        return None
 
     def fly_boss(self):
         row = self.find_row("world")
         if row is None or row == "tắt":
             self.why = self.why or "Boss thế giới: nút Vào đang tắt"
             return False
-        t0, n0 = time.time(), len(self.got)
+        n0 = len(self.got)
         if self.press_send(row, "hoatdong", 0x4D, 0x03) is None:
             return False
         if self.reply(0x07, 0x00, n0, 15.0) is None:
             self.why = "Boss thế giới: bấm Vào mà server không đưa tới NPC"
             return False
-        self.sleep(1.5)
-        return self.talk_boss(t0)
-
-    def talk_boss(self, t0):
-        """-> True = hộp Thách đấu đang mở, None = đã bước lệch khỏi NPC, False = ngưng."""
-        self.inside = True                                      # chạm hụt NPC là nhân vật bước đi: không tính là lỗi
-        try:
-            return self._talk_boss(t0)
-        finally:
-            self.inside, self.began = False, time.time()
-
-    def _talk_boss(self, t0):
-        end = time.time() + 40                                  # lần đầu tới map này game vẽ tới 30 giây
-        while time.time() < end:
-            got = self.see("menu", "hopboss", "noi_npc", "noi_nguoi")
-            if got is None or not self._ok():
-                return False
-            if got["hopboss"]:
-                return True
-            if got["noi_nguoi"]:
-                self.why = "người chơi khác đứng che NPC. Fen vào C.Đặt của game, đặt Số người chơi hiển thị = Ẩn người khác"
-                return False
-            if got["noi_npc"]:
-                if not self._tap(*SAY, wait=0.3):
-                    return False
-                self.wait_see("hopboss", 3.0)
-                self.why = ""
-            elif got["menu"]:                                   # menu đang mở che NPC: thu lại
-                if not self._tap(*MENU, wait=0.5):
-                    return False
-            else:
-                if self.t.c.walk_log and self.t.c.walk_log[-1][0] > t0:     # chạm hụt nên bước khỏi chỗ bay tới: bay lại
-                    return None
-                if not self._tap(*WORLD_NPC, wait=1.0):
-                    return False
-        self.why = self.why or "không chạm trúng NPC"
-        return False
+        self.sleep(0.6)
+        return True
 
     def guild_tab(self, shown):
         """Chọn mục Hoạt Động -> Boss Tổ Đội trong bảng Quân Đoàn. Bảng nhớ mục mở lần trước nên các mục bên dưới xê dịch
@@ -1027,7 +1036,8 @@ class Daily(TE.Events, Setup):
             name = at and "Boss Tổ Đội" or "Hoạt Động"
             at = at or self.spot((name,), 530, 640, None, (45, 230))
             if at is None:
-                self.sleep(0.4)
+                self.sleep(0.3)
+                self.fresh()
                 continue
             if not self.press(*at):
                 return False
@@ -1293,7 +1303,7 @@ class Daily(TE.Events, Setup):
             if not self._tap(*(GO if k % 2 and got["den"] else CLOSE), wait=0.3) or self._until(out, 2.0) is None:
                 return False
             k += 1
-        self.sleep(1.0)                                         # đợi về thành
+        self.sleep(0.6)                                         # đợi về thành
         return self._ok()
 
     # ---- vận tiêu
@@ -1378,7 +1388,7 @@ class Daily(TE.Events, Setup):
                     told = True
                     self.say(FROZEN)
             elif front and not (f is not None and f.battle):
-                self.sleep(1.0)
+                self.sleep(0.4)
                 self.began = time.time()
                 if self._ok():
                     self.why = ""
@@ -1478,9 +1488,10 @@ class Daily(TE.Events, Setup):
                  "vucsau": ("Vực Sâu", self.tower, "vucsau"), "tower": ("Luân Hồi", self.tower, "tower"),
                  "tamgioi": ("Tam Giới", self.old, "tamgioi"), "dianguc": ("18 tầng Địa Ngục", self.old, "dianguc"),
                  "thienduong": ("18 tầng Thiên Đường", self.old, "thienduong"), "thiengioi": ("40 ải", self.old, "thiengioi"),
-                 "2k": ("2K", T2.climb, self), "party": ("Tổ đội", TA.party, self), "play": (self.opts.get("title") or "Bảng", TB.play, self)}
+                 "2k": ("2K", T2.climb, self), "party": ("Tổ đội", TA.party, self), "play": (self.opts.get("title") or "Bảng", TB.play, self),
+                 "week": ("PB tuần đặc biệt", TW.special, self)}
         keys = [k for k, _t in STEPS if self.want(k)]
-        keys += [k for k in dict.fromkeys(self.opts.get("steps") or ()) if k in TE.KEYS + ("2k", "party", "play")]
+        keys += [k for k in dict.fromkeys(self.opts.get("steps") or ()) if k in TE.KEYS + ("2k", "party", "play", "week")]
         return [(k,) + table[k] for k in keys]
 
     def item(self, key, name, fn, *args):
@@ -1536,6 +1547,7 @@ class Daily(TE.Events, Setup):
         self.got, self.done, self.skip = [], [], []
         self.failed, self.missed = [], []                       # lỗi của mục đang làm; lỗi còn lại sau 3 lần của các mục đã qua
         self.icons = {}                                         # icon menu -> chỗ đã dò thấy
+        self.cam = {}                                           # NPC -> camera thật lệch bao nhiêu so với tính (tap_npc)
         self.pb_open = self.full = self.row_missing = False
         self.swept, self.walks, self.over, self.inside, self.scene_in = 0, {}, set(), False, None
         self.ghost = self.opened = 0.0                          # lần cuối thấy trận chồng còn đánh (0 = không có); giờ vào trận
@@ -1554,11 +1566,12 @@ class Daily(TE.Events, Setup):
         c.listeners.append(self._listen)
         try:
             self.say("bắt đầu, đừng chạm màn hình (%dx%d)" % (round(self.ratio * self.high), self.high))
-            daily = not {"play", "party"} & set(self.opts.get("steps") or ())    # Lật ô / Vòng Quay / Tổ đội: khỏi in các dòng của Daily
+            only = set(self.opts.get("steps") or ())
+            daily = not {"play", "party", "week"} & only        # Lật ô / Vòng Quay / Tổ đội / PB tuần: khỏi in các dòng của Daily
             if daily:
                 self.say(self.missions())
                 self.say("hôm nay đã đi: " + TC.summary(c))
-            if daily and not V.AUTO["on"]:
+            if (daily or "week" in only) and not V.AUTO["on"]:
                 self.say("🧠 AUTO đang tắt: bot chỉ đi và vào trận, fen hoặc auto của game đánh")
             ok = self.calm()
             if ok and self.shift != (0,) and PL.measured(self.ratio) is None:

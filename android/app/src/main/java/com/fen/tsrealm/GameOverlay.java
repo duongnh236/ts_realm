@@ -273,6 +273,13 @@ final class GameOverlay {
         return true;
     }
 
+    /** Bảng nổi của bot có che vùng nào trong ``boxes`` không. */
+    static boolean over(int[] boxes) {
+        GameOverlay o = inst;
+        View b = big;
+        return o != null && covers(o.root, boxes) || b != null && covers(b, boxes);
+    }
+
     /** Chụp xong: hiện lại sau nửa giây, để lúc bot nhìn liên tiếp nhiều lần thì bảng ẩn một lần chứ không nháy. */
     static void reveal() {
         UI.removeCallbacks(REVEAL);

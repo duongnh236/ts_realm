@@ -47,6 +47,7 @@ def track(c, d, op, sub, b):
     elif (op, sub) == (0x2F, 0x0C) and len(b) >= 3 and b[0] == 0 and struct.unpack_from("<H", b, 1)[0] in _STAGES:
         Q._remember(c, 1, "p%d:" % struct.unpack_from("<H", b, 1)[0])
     elif (op, sub) == (0x54, 0x01) and len(b) >= 4 and b[2] == 0 and b[3] == 11 and st["ask"] and st["ask"] != KHAN:
+        Q._remember(c, 1, "x%d:" % st["ask"])                   # nút Mua chỉ hiện khi hết lượt, nên đây là hết hẳn hôm nay
         Q._remember(c, BUYS, "b%d:" % st["ask"])                # server: đã mua tối đa (có lượt mua trước khi bật VPN)
         st["ask"] = 0
     elif (op, sub) == (0x49, 0x03) and len(b) >= 5 and b[0] == 3:

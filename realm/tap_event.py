@@ -21,6 +21,7 @@ import time
 
 from . import legend_events as E
 from . import tap_eye as EYE
+from . import tap_npc as NP
 from . import tap_place as PL
 from .legend_luanhoi import SCENE as LH_SCENE
 from .legend_luanhoi import chat_cmd, floor_done
@@ -60,7 +61,8 @@ for _side, _ys, _x, _dy, _top, _c in ((LEFT, LEFT_Y, LEFT_X, 0, 22, (184, 219, 2
             ROWS.setdefault(_n, []).append(("%s_%d" % (_n, _k), "vao%d_%d" % (_x, _k), (_x, _y)))
 for _k, _y in enumerate(LEFT_Y):                     # dòng không có icon quà (Nhị Kiều)
     SEE["trong_%d" % _k] = [(x, _y, 36, 36, (236, 241, 248)) for x in (1172, 1226, 1280, 1334)]
-LD_MASTER, LD_SAY = (1770, 335), (2158, 822)         # Chủ Đài Chiến lúc vừa được đưa tới, nút Nói (hàng 2 nút)
+LD_SAY = (2158, 822)                                 # nút Nói (hàng 2 nút)
+LD_FULL = "đủ"                                       # ask_loidai: NPC báo đội trưởng qua đủ 40 tầng rồi, không mở hộp
 LD_WIN = re.compile("(?:ชนะชั้นที่|[Tt]hắng tầng|[Qq]ua tầng)\\s*(\\d+)")   # server đang dịch dần chữ Thái sang tiếng Việt
 EVENTS, MENU = (2190, 630), (2330, 1010)
 COLS, LAST, ROW = (974, 1670), 936, 91
@@ -185,6 +187,11 @@ class Events:
                     return False
                 self.skip.append("40 NPC chưa mở (mở thứ 2 và thứ 6, 08:00 tới 23:00)")
                 return True
+            if text == LD_FULL:
+                self.why = ""
+                self.done.append("40 NPC đủ 40 tầng")
+                self.say("✓ 40 NPC: đội trưởng tuần này đã qua đủ 40 tầng")
+                return True
             m = E.parse_ld(text)
             if m["all"]:
                 self.click(text, E.LD_CLOSE)
@@ -243,30 +250,14 @@ class Events:
 
     def ask_loidai(self):
         """Tới đài (nếu chưa ở đó), mở hộp thoại của Chủ Đài Chiến. -> chữ hộp thoại, None = lỗi."""
-        for k in range(3):
+        for k in range(2):
             if (k or self.t.c.scene != E.LD_SCENE) and not self.go_loidai():        # hụt 1 lần: bay lại cho đúng chỗ đứng
                 return None
-            for _i in range(2):
-                got = self.see("menu")
-                if got is None:
-                    return None
-                if got["menu"] and not self._tap(*MENU, wait=0.6):  # menu đang mở che NPC
-                    return None
-                t0, p0 = time.time(), self.t.c.pos
-                is_ld = lambda s: s.startswith("\x01M") and E.parse_ld(s)
-                if not self._tap(*LD_MASTER, wait=0.5):
-                    return None
-                if self.wait_see("noi_ld", 2.0) and not self._tap(*LD_SAY, wait=0.1):
-                    return None
-                if not self._ok() or self._until(lambda: self.heard(t0, is_ld), 4.0) is None:
-                    return None
-                self.why = ""
-                text = self.heard(t0, is_ld)
-                if text:
-                    self.sleep(0.8)                             # đợi hộp vẽ xong
-                    return text
-                if self.t.c.pos != p0:
-                    break
+            text = NP.talk(self, NP.LOIDAI, lambda s: s.startswith("\x01M") and E.parse_ld(s) or E._LD_ALL in s)
+            if text:
+                return text if text.startswith("\x01M") else LD_FULL
+            if not self._ok():
+                return None
         self.why = self.why or "40 NPC: không mở được hộp thoại Chủ Đài Chiến"
         return None
 
@@ -288,7 +279,7 @@ class Events:
         if not self._until(lambda: self.t.c.scene == E.LD_SCENE, 20.0):
             self.why = self.why or "40 NPC: server không đưa tới Lôi Đài"
             return False
-        self.sleep(2.5)                                         # đợi game vẽ map
+        self.sleep(0.6)                                         # đợi game vẽ map
         return self._ok()
 
     # ---- 🕳 Vực Sâu, 🗼 Luân Hồi
@@ -438,7 +429,7 @@ class Events:
                 t0 = time.time()
                 if not self._tap(*LH_NPC, wait=0.2):
                     return False
-                if self.sent(0x14, 0x01, t0, 3.5) is not None:
+                if self.sent(0x14, 0x01, t0, 2.0) is not None or NP.aim(self) is not None:     # chạm lệch thì chọn bằng nút ngắm
                     break
         if self.wait_see("bangthap", 12.0):
             self.sleep(0.5)
