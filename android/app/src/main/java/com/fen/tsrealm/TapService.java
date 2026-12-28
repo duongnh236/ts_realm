@@ -71,9 +71,23 @@ public class TapService extends AccessibilityService {
         try {
             android.view.accessibility.AccessibilityNodeInfo n = s.getRootInActiveWindow();
             String p = n == null || n.getPackageName() == null ? "" : n.getPackageName().toString();
+            if (isGame(s, n)) return p;
+            // thanh cạnh màn hình, bong bóng nổi của app khác đang giữ tiêu điểm: xem app nào thật sự nằm trên cùng
+            String top = topApp(s);
+            if (!top.isEmpty()) return top;
             if (!p.isEmpty() && !p.equals("com.android.systemui") && !p.equals(s.getPackageName())) return p;
         } catch (Exception ignored) {}
         return front;
+    }
+
+    /** Tên gói của cửa sổ app nằm trên cùng, bỏ qua các lớp nổi (chúng không phải cửa sổ app). "" = không hỏi được. */
+    private static String topApp(TapService s) {
+        android.view.accessibility.AccessibilityWindowInfo best = null;
+        for (android.view.accessibility.AccessibilityWindowInfo w : s.getWindows())
+            if (w.getType() == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
+                    && (best == null || w.getLayer() > best.getLayer())) best = w;
+        android.view.accessibility.AccessibilityNodeInfo n = best == null ? null : best.getRoot();
+        return n == null || n.getPackageName() == null ? "" : n.getPackageName().toString();
     }
 
     /**
