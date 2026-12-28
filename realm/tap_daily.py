@@ -137,6 +137,9 @@ LABEL.update({DARE: ("~Thách đấu",), TE.START: ("Bắt đầu",), TB.FLIP_NE
               TB.SPIN_COIN: ("Mua",), TB.SPIN["x1"]: ("Quay",), TB.SPIN["x2"]: ("Nhân Đôi",), TB.SPIN["x3"]: ("Quay 3 Lần",)})
 SHUTS = ((2002, 66), SPECIAL_X, GUILD_X, (1955, 146), TE.TOWER_X, TA.SHUT, TB.CLOSE)      # nút X của các bảng
 LABEL.update({xy: (EYE.X,) for xy in SHUTS})
+# tab của bảng Phó bản (tên dài bị cắt "Phó Bản Đ⋯": đứng gần chỗ dự tính nhất thì lấy)
+LABEL.update({PB["team"][0]: ("Phó Bản Đội",), PB["solo"][0]: ("Phó Bản Đ",), EVENT_TAB: ("Sự Kiện",), BOSS["boss"][0]: ("Boss",),
+              BOSS["legend"][0]: ("Ải Truyền",)})
 # chữ không nằm giữa nút: lệch so với chỗ bấm bao nhiêu px. Nói: chữ dưới icon; "Đổi 1 lần" xuống 2 dòng
 ASIDE = {SAY: (0, 39), TE.LD_SAY: (0, 37), TB.SPIN_NEW: (0, -27)}
 # bấm lệch cũng không mất gì: không thấy hình thì vẫn bấm chỗ tính sẵn như trước
@@ -1012,6 +1015,28 @@ class Daily(TE.Events, Setup):
         self.why = self.why or "không chạm trúng NPC"
         return False
 
+    def guild_tab(self, shown):
+        """Chọn mục Hoạt Động -> Boss Tổ Đội trong bảng Quân Đoàn. Bảng nhớ mục mở lần trước nên các mục bên dưới xê dịch
+        (cloud 28/12: đang mở Quân Bị thì chỗ cũ của Hoạt Động là Khí Giới): tìm theo tên trong cả cột."""
+        if not EYE.ready():
+            return (shown or self.tap_see(GUILD_ACT, "mucdoan")) and self.tap_see(GUILD_BOSS, "todoi")
+        for _i in range(6):
+            if not self._ok():
+                return False
+            at = self.spot(("Boss Tổ Đội",), 530, 640, None, (45, 230))
+            name = at and "Boss Tổ Đội" or "Hoạt Động"
+            at = at or self.spot((name,), 530, 640, None, (45, 230))
+            if at is None:
+                self.sleep(0.4)
+                continue
+            if not self.press(*at):
+                return False
+            if name == "Boss Tổ Đội" and self.wait_see("todoi", 3.0):
+                return True
+            self.sleep(0.6)
+        self.why = "bảng Quân Đoàn: không thấy mục Hoạt Động / Boss Tổ Đội"
+        return False
+
     def guild(self):
         """Boss quân đoàn (Boss Tổ Đội) tạo phòng 1 mình tới hết 3 lượt."""
         n = Q.runs_today(self.t.c)
@@ -1021,11 +1046,8 @@ class Daily(TE.Events, Setup):
             got = self.see("todoi", "mucdoan")
             if got is None:
                 return False
-            if not got["todoi"]:
-                if not got["mucdoan"] and not self.tap_see(GUILD_ACT, "mucdoan"):
-                    return False
-                if not self.tap_see(GUILD_BOSS, "todoi"):
-                    return False
+            if not got["todoi"] and not self.guild_tab(got["mucdoan"]):
+                return False
             if not self.start_room(GUILD_ROOM, "Boss quân đoàn", ("Tạo",)):
                 if self.code != 4:
                     return False
