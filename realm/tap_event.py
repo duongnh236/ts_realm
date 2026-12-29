@@ -102,6 +102,8 @@ class Events:
             self.why = "nút cần bấm nằm ở trang Khác của hộp thoại"
             return False
         lab = EYE.readable(labs[btns.index(cmd)][0])
+        f, self.why = self.t.fighter, ""                        # lý do cũ còn sót làm nhật ký báo sai lỗi (29/12)
+        n0 = f.battles if f is not None else 0
         for _i in range(3):
             t0 = time.time()
             if not self._tap(*xy, wait=0.1, where=PL.LOW, word=("~" + lab,) if lab else None, must=False):
@@ -112,6 +114,8 @@ class Events:
                     return True
                 self.why = "bấm nhầm nút trong hộp thoại"
                 return False
+            if f is not None and (f.battle or f.battles > n0):  # không thấy lệnh nhưng đã vào trận: đừng bấm nữa
+                return True
         self.why = self.why or "bấm nút trong hộp thoại mà game không gửi lệnh"
         return False
 

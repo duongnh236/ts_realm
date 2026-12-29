@@ -27,6 +27,7 @@ STICK, REACH = (1480, 500), 320             # chỗ nhấn cần gạt (đất t
 DEAD = 30 * 1.815 / REACH                   # phần đầu quãng kéo game chưa tính là gạt (minTouchMoveValue = 30 đơn vị giao diện)
 SPEED = 223.0                               # đơn vị map / giây, trung vị đo từ các file VPN 25-26/12
 LEG = 2.0                                   # giây đi nhiều nhất một lần kéo, rồi xem lại vị trí thật
+SEARCH = ((60, 0), (120, 0), (180, 0), (240, 0), (150, 90), (60, 90), (60, -90), (150, -90), (0, 0))   # dò người canh cửa Tam Giới: (tới trước, sang bên)
 DODGE = (0, 0, 40, -40, 80, -80)            # vướng tường thì lần sau gạt lệch bấy nhiêu độ
 
 
@@ -43,7 +44,7 @@ class TapClient:
     """Kết nối thật + ``send`` bằng chạm. Đọc gì khác thì lấy thẳng từ kết nối thật."""
 
     def __init__(self, run):
-        self.__dict__.update(_run=run, _c=run.t.c, _path=[], tap_fighter=run.t.fighter)
+        self.__dict__.update(_run=run, _c=run.t.c, _path=[], _since=0.0, tap_fighter=run.t.fighter)
 
     def __getattr__(self, k):
         return getattr(self.__dict__["_c"], k)
@@ -54,7 +55,7 @@ class TapClient:
     def send(self, op, sub, body=b""):
         r, body = self._run, bytes(body)
         if (op, sub) == (0x14, 0x08) and self._path:
-            return self.again()
+            return self.search() if E.tg_gate(self._c.scene) else self.again()
         if (op, sub) in SELF:
             return
         if (op, sub) == (0x4D, 0x03) and body in ROW_OF:
@@ -152,12 +153,32 @@ class TapClient:
         """Đứng trong vùng rồi mà game không báo chạm (vừa thua xong, hoặc dừng hụt): lùi ra rồi bước vào lại."""
         r, f, t0, n0 = self._run, self.tap_fighter, time.time(), self.tap_fighter.battles
         end, pts = self._path[-1], self._path[:-1]
-        back = next((p for p in reversed(pts) if math.dist(p, end) >= 110), None)
+        back = next((p for p in reversed(pts) if math.dist(p, end) >= 110), None) or \
+            max(pts, key=lambda p: math.dist(p, end), default=None)         # đường ngắn: lùi được bao nhiêu hay bấy nhiêu
         over = lambda: f.battle or f.battles > n0 or r.heard(t0, E.menu_buttons) is not None
         if back is not None and self.tap_walk([back], over, keep=False) and not over():
             self.tap_walk([end], over, keep=False)
 
-    def tap_walk(self, pts, warped=None, stop=None, keep=True):
+    def search(self):
+        """Tam Giới: đi hết đường đã ghi mà hộp thoại người canh cửa chưa mở -> vùng nằm xa hơn cuối đường. Đi thẳng tiếp theo
+        hướng vừa đi, rồi dò 2 bên, tới khi hộp thoại mở. 29/12 cửa 3: đường chỉ dài 94 đơn vị nên ``again`` không có điểm nào để lùi
+        và bot đứng im; cửa 4: người chơi còn đi quá cuối đường ~108 đơn vị mới gặp."""
+        r, t0, scene, n0 = self._run, self._since, self._c.scene, self.tap_fighter.battles
+        path, f = self._path, self.tap_fighter
+        a, end = path[-2] if len(path) > 1 else self._c.pos or path[-1], path[-1]
+        way = math.atan2(end[1] - a[1], end[0] - a[0])
+        over = lambda: (self._c.scene != scene or f.battle or f.battles > n0
+                        or r.heard(t0, lambda s: E.menu_buttons(s) and "สามภพ" in s) is not None)
+        r.say("chưa gặp người canh cửa, đi thêm về phía trước")
+        for far, side in SEARCH:
+            if not r._ok() or over():
+                return
+            p = (end[0] + math.cos(way) * far - math.sin(way) * side, end[1] + math.sin(way) * far + math.cos(way) * side)
+            self.tap_walk([(max(20, int(p[0])), max(20, int(p[1])))], over, keep=False, turns=2)
+        if not over():
+            r.say("dò quanh cuối đường mà không gặp người canh cửa, đang ở %s" % (self._c.pos,))
+
+    def tap_walk(self, pts, warped=None, stop=None, keep=True, turns=len(DODGE)):
         """Đi theo đường ``pts`` tới điểm cuối bằng cần gạt. -> False = bị dừng hoặc nhân vật không chịu đi.
 
         Cần gạt: nhấn giữ một chỗ đất trống rồi kéo thì nhân vật đi thẳng theo hướng kéo tới khi nhả (client Lua
@@ -166,7 +187,7 @@ class TapClient:
         r, c = self._run, self._c
         pts = [tuple(p) for p in pts]
         if keep:
-            self.__dict__["_path"] = pts
+            self.__dict__.update(_path=pts, _since=time.time())
         scene, over = c.scene, lambda: c.scene != scene or bool(warped and warped())
         here = c.pos or pts[0]
         i = min(range(len(pts)), key=lambda j: math.dist(here, pts[j]))
@@ -206,8 +227,10 @@ class TapClient:
                 still = 0
                 continue
             still += 1
-            if still > len(DODGE):
+            if still > turns:
                 r.why = "nhân vật đứng yên ở %s, không đi tới %s được" % (tuple(map(int, now)), pts[i])
+                if keep:
+                    r.say(r.why)
                 return False
         end = time.time() + 1.2                         # bước vào vùng rồi: đợi trận / hộp thoại
         while time.time() < end and not over():

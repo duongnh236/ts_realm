@@ -618,7 +618,7 @@ def run_tamgioi(client, max_losses=3, smart=True, log=print, should_stop=lambda:
     def trigger(sc, ev, walked_at):
         """Gửi sự kiện của map (VPN: game tự gửi khi bước vào vùng, đợi chút rồi mới tự gửi). -> giờ gửi."""
         if ctx.vpn:
-            end = time.time() + 2.5
+            end = time.time() + (0.3 if hasattr(client, "tap_walk") else 2.5)      # tap_walk đã tự đợi ở cuối đường
             while time.time() < end and client.alive:
                 if getattr(client, "scene", None) != sc or w.find(walked_at, is_menu):
                     return walked_at
