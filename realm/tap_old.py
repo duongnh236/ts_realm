@@ -13,6 +13,7 @@ import math
 import time
 
 from . import legend_events as E
+from . import tap_eye as EYE
 from . import tap_place as PL
 from .legend_luanhoi import chat_cmd
 
@@ -28,7 +29,14 @@ DEAD = 30 * 1.815 / REACH                   # phần đầu quãng kéo game ch�
 SPEED = 223.0                               # đơn vị map / giây, trung vị đo từ các file VPN 25-26/12
 LEG = 2.0                                   # giây đi nhiều nhất một lần kéo, rồi xem lại vị trí thật
 SEARCH = ((60, 0), (120, 0), (180, 0), (240, 0), (150, 90), (60, 90), (60, -90), (150, -90), (0, 0))   # dò người canh cửa Tam Giới: (tới trước, sang bên)
+GHOST, NO_GHOST = b"\x02\x00", "/สามภพ วิญญาณ 0"       # NPC Mượn anh hồn ở mọi cửa, lệnh nút "Không mang anh hồn"
+GHOST_NEAR = {61211: (2484, 746), 61221: (2350, 737)}     # chỗ Dương đứng lúc nói chuyện NPC đó, cửa khác thì về chỗ vừa vào
 DODGE = (0, 0, 40, -40, 80, -80)            # vướng tường thì lần sau gạt lệch bấy nhiêu độ
+
+
+def _spirits(s):
+    """Hộp thoại Mượn anh hồn."""
+    return s.startswith("\x01M") and NO_GHOST in s
 
 
 def free(x, y, ratio):
@@ -168,15 +176,40 @@ class TapClient:
         a, end = path[-2] if len(path) > 1 else self._c.pos or path[-1], path[-1]
         way = math.atan2(end[1] - a[1], end[0] - a[0])
         over = lambda: (self._c.scene != scene or f.battle or f.battles > n0
-                        or r.heard(t0, lambda s: E.menu_buttons(s) and "สามภพ" in s) is not None)
+                        or r.heard(t0, lambda s: s.startswith("\x01M") and "สามภพ" in s and "người canh cửa" in s) is not None)
         r.say("chưa gặp người canh cửa, đi thêm về phía trước")
         for far, side in SEARCH:
             if not r._ok() or over():
                 return
             p = (end[0] + math.cos(way) * far - math.sin(way) * side, end[1] + math.sin(way) * far + math.cos(way) * side)
             self.tap_walk([(max(20, int(p[0])), max(20, int(p[1])))], over, keep=False, turns=2)
-        if not over():
-            r.say("dò quanh cuối đường mà không gặp người canh cửa, đang ở %s" % (self._c.pos,))
+        if not over() and r._ok():
+            self.ghost(path, over)
+
+    def ghost(self, path, over):
+        """Đường vòng khi vùng của người canh cửa không nổ: NPC Mượn anh hồn (mã 2) đứng cạnh chỗ vừa vào cửa. 29/12 cửa 10 Dương đi hết map không gặp
+        ai, nói chuyện NPC này rồi chọn "Không mang anh hồn" thì server gửi luôn hộp thoại Thách đấu. Bảng anh hồn của game chưa có ảnh nào nên tìm
+        nút theo chữ, không thấy thì nhờ người chơi. Đang mang anh hồn thì không bấm (bấm là bỏ anh hồn đó)."""
+        r, t0 = self._run, time.time()
+        r.say("không gặp người canh cửa, quay lại nói chuyện NPC Mượn anh hồn")
+        self.tap_walk([GHOST_NEAR.get(self._c.scene, path[0])], over, keep=False)
+        if over() or not self.talk(GHOST):
+            if not over():
+                r.say("không nói chuyện được với NPC Mượn anh hồn, đang ở %s" % (self._c.pos,))
+            return
+        r._until(lambda: r.heard(t0, _spirits), 4.0)
+        text = r.heard(t0, _spirits)
+        held = next((c for lab, c in E.menu_buttons(text)[1] if lab.startswith("✓")), "") if text else ""
+        if held == NO_GHOST:
+            r.sleep(0.8)                                    # đợi bảng vẽ xong
+            for _k in range(2):
+                r.fresh()
+                at = r.spot(("Không mang", "~Không mang"), 1200, 540, None, (900, 480)) if EYE.ready() else None
+                if at and r._ok() and r.press(*at) and r._until(over, 3.0):
+                    return
+        if not over() and r._ok():
+            r.say("👉 fen chọn anh hồn (hoặc Không mang anh hồn) trong bảng đang mở giúp, bot đánh tiếp")
+            r._until(over, 180.0)
 
     def tap_walk(self, pts, warped=None, stop=None, keep=True, turns=len(DODGE)):
         """Đi theo đường ``pts`` tới điểm cuối bằng cần gạt. -> False = bị dừng hoặc nhân vật không chịu đi.

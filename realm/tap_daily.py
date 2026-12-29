@@ -41,7 +41,7 @@ from .tap_place import H
 from .tap_setup import FROZEN, Setup, away
 
 RUN = (16, 17)                              # quét nhanh khoá theo cấp VIP (3, 5): nút Quét sáng thì quét, không thì vào đánh ngay
-IN_PANEL = ("pb_solo", "pb_team", "pb_khan", "legend", "boss", "week")      # mục làm trong bảng Phó bản, khỏi đóng rồi mở lại
+IN_PANEL = ("pb_solo", "pb_team", "pb_khan", "legend", "boss", "week", "week_normal")      # mục làm trong bảng Phó bản, khỏi đóng rồi mở lại
 EVENT, EVENT_TAB, FIGHT = 60, (1420, 172), (974, 936)       # Bình Định Khăn Vàng (thẻ 1 tab Sự Kiện), nút Quyết Chiến ở hộp Trương Giác
 ROOM, OK_BTN, START = (1876, 940), (1200, 664), (1612, 892)     # Tạo phòng, Đồng Ý (không mật mã), Bắt đầu
 LEAVE = (1852, 892)                         # Rời khỏi, cạnh Bắt đầu; bấm xong game về bảng Phó bản
@@ -868,7 +868,11 @@ class Daily(TE.Events, Setup):
 
     def start_room(self, btn, name, word=MAKE):
         """Bấm Tạo (phòng 1 mình, không mật mã) rồi Bắt đầu. ``self.code`` = mã server trả khi tạo phòng."""
-        self.code, t0 = None, time.time()
+        return self.make_room(btn, name, word) and self.go_room()
+
+    def make_room(self, btn, name, word=MAKE):
+        """Bấm Tạo rồi Đồng Ý (không mật mã). ``self.code`` = mã server trả, ``self.room_id`` = mã phó bản game đã gửi."""
+        self.code, self.room_id, t0 = None, None, time.time()
         for secs in (3.0, 5.0):
             if not self._tap(*btn, wait=0.25, word=word):
                 return False
@@ -885,15 +889,19 @@ class Daily(TE.Events, Setup):
                 return False
         else:
             return False
-        if self.press_send(OK_BTN, "taophong", 0x2F, 0x02) is None:
+        sent = self.press_send(OK_BTN, "taophong", 0x2F, 0x02)
+        if sent is None:
             return False
+        self.room_id = int.from_bytes(bytes(sent[:2]), "little")
         r = self.reply(0x2F, 0x02, self.n0, 4.0)
         self.code = r[0] if r else 0 if r is not None else None
         if self.code != 0:
             self.why = "%s: %s" % (name, "không tạo được phòng" if r is None else P.RESULT.get(r[0], "lỗi %d" % r[0]))
             return False
-        if not self.wait_see("phong"):
-            return False
+        return self.wait_see("phong")
+
+    def go_room(self):
+        """Đang ở trong phòng của mình, ai cũng sẵn sàng: bấm Bắt đầu."""
         t0 = time.time()
         for _i in range(2):                                     # đếm ngược 5 giây rồi vào
             if not self._tap(*START, wait=0.1):
@@ -1489,9 +1497,9 @@ class Daily(TE.Events, Setup):
                  "tamgioi": ("Tam Giới", self.old, "tamgioi"), "dianguc": ("18 tầng Địa Ngục", self.old, "dianguc"),
                  "thienduong": ("18 tầng Thiên Đường", self.old, "thienduong"), "thiengioi": ("40 ải", self.old, "thiengioi"),
                  "2k": ("2K", T2.climb, self), "party": ("Tổ đội", TA.party, self), "play": (self.opts.get("title") or "Bảng", TB.play, self),
-                 "week": ("PB tuần đặc biệt", TW.special, self)}
+                 "week": ("PB tuần đặc biệt", TW.special, self), "week_normal": ("PB tuần thường", TW.normal, self)}
         keys = [k for k, _t in STEPS if self.want(k)]
-        keys += [k for k in dict.fromkeys(self.opts.get("steps") or ()) if k in TE.KEYS + ("2k", "party", "play", "week")]
+        keys += [k for k in dict.fromkeys(self.opts.get("steps") or ()) if k in TE.KEYS + ("2k", "party", "play", "week", "week_normal")]
         return [(k,) + table[k] for k in keys]
 
     def item(self, key, name, fn, *args):
@@ -1567,11 +1575,11 @@ class Daily(TE.Events, Setup):
         try:
             self.say("bắt đầu, đừng chạm màn hình (%dx%d)" % (round(self.ratio * self.high), self.high))
             only = set(self.opts.get("steps") or ())
-            daily = not {"play", "party", "week"} & only        # Lật ô / Vòng Quay / Tổ đội / PB tuần: khỏi in các dòng của Daily
+            daily = not {"play", "party", "week", "week_normal"} & only        # Lật ô / Vòng Quay / Tổ đội / PB tuần: khỏi in các dòng của Daily
             if daily:
                 self.say(self.missions())
                 self.say("hôm nay đã đi: " + TC.summary(c))
-            if (daily or "week" in only) and not V.AUTO["on"]:
+            if (daily or {"week", "week_normal"} & only) and not V.AUTO["on"]:
                 self.say("🧠 AUTO đang tắt: bot chỉ đi và vào trận, fen hoặc auto của game đánh")
             ok = self.calm()
             if ok and self.shift != (0,) and PL.measured(self.ratio) is None:

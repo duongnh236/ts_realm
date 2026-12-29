@@ -1604,7 +1604,7 @@ class AccountPanel extends LinearLayout {
         int gap = Ui.dp(c, 6);
         LinearLayout card = Ui.card(c, "📅 Phó bản tuần · TS Legend");
         card.addView(Ui.text(c, "Đi liền một mạch: PB tuần thường (40 ải, tạo phòng) xong thì ra lập tổ đội rồi đi tiếp PB tuần đặc biệt (40 ải). "
-                + "Cái nào tuần này đi rồi thì bot tự bỏ qua.\n📡 Game thật: bot mới đi được PB tuần đặc biệt, với tổ đội fen lập sẵn trong game (fen làm đội trưởng).", 12, Ui.DIM));
+                + "Cái nào tuần này đi rồi thì bot tự bỏ qua.\n📡 Game thật: đi PB tuần đặc biệt trước với tổ đội đang có (fen làm đội trưởng), rồi PB tuần thường. Để trống tên thì đi 1 mình; có tên thì fen mời giúp, đủ người bot tự bấm Bắt đầu. Người lạ vào phòng thì fen tự kích.", 12, Ui.DIM));
 
         weekNormal = Ui.check(c, "1️⃣ PB tuần thường", prefs.getBoolean("week_normal", true));
         weekNormal.setTypeface(Typeface.DEFAULT_BOLD);

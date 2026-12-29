@@ -226,34 +226,51 @@ def _work(r, user, pw, o):
 
 
 def _tap_start(tab, opts_json):
-    """Game 2.7: bot bấm trong game (tap_week). Mới biết đường của PB tuần đặc biệt, đi với tổ đội đang có."""
+    """Game 2.7: bot bấm trong game (tap_week). Đặc biệt đi trước vì cần tổ đội đang có; thường cần rời tổ đội nên đi sau."""
     from . import tap_daily
     try:
         o = json.loads(opts_json or "{}")
     except ValueError:
         o = {}
-    if o.get("special", True) is False:
-        return _j({"ok": False, "error": "PB tuần thường: bot chưa biết đường bấm ở game 2.7. Tick PB tuần đặc biệt thì bot đi được"})
+    normal, special = o.get("normal", True) is not False, o.get("special", True) is not False
+    if not (normal or special):
+        return _j({"ok": False, "error": "chọn PB tuần thường hoặc đặc biệt"})
     r = _Run(tab)
     r.tap = True
-    r.phase, r.st["state"] = "special", "Đang mở bảng Phó bản"
-    r.parts["special"] = r.st
-    r.steps.update(normal="skip", party="skip", special="run")
-    if o.get("normal", True) is not False:
-        r.add("⏭ Bỏ qua PB tuần thường: bot chưa biết đường bấm ở game 2.7")
-    r.add("👥 Đi với tổ đội đang có trong game, fen phải là đội trưởng")
-    out = tap_daily.start_for(r, o, ["week"], status=r.st)
+    r.st["state"] = "Đang mở bảng Phó bản"
+    r.steps.update(normal="run" if normal else "skip", party="skip", special="run" if special else "skip")
+    more = {"status": r.st, "go": r.go, "names": _names(o.get("names"))}
+    if special:
+        r.parts["special"] = r.st
+        r.add("👥 PB tuần đặc biệt đi với tổ đội đang có trong game, fen phải là đội trưởng")
+    if normal:
+        r.parts["normal"] = more["normal_status"] = {} if special else r.st
+        r.add("🚪 PB tuần thường%s: %s" % (" đi sau" if special else "", "đợi " + ", ".join(more["names"]) if more["names"] else "đi 1 mình"))
+    r.phase = "special" if special else "normal"
+    out = tap_daily.start_for(r, o, ["week"] * special + ["week_normal"] * normal, **more)
     if out["ok"]:
         _RUNS[tab] = r
     return _j(out)
 
 
+def _tap_phase(r):
+    """Lượt chạy bằng cách bấm đang ở phần nào: phần đặc biệt đi trước, phần thường bắt đầu ghi ải thì chuyển."""
+    if r.phase == "special" and (r.parts.get("normal") or {}).get("stages"):
+        r.steps["special"] = _tap_state(r, "special")
+        r.phase = "normal"
+
+
+def _tap_state(r, k):
+    p = _part(r.parts[k])
+    return "done" if r.parts[k].get("stages") and p["done"] >= p["total"] else "stop" if r.stop.is_set() else "fail"
+
+
 def _tap_end(r):
     """Lượt chạy bằng cách bấm vừa xong: chuyển trạng thái cho app."""
-    p = _part(r.st)
-    ok = bool(r.st.get("stages")) and p["done"] >= p["total"]
-    r.steps["special"], r.phase = "done" if ok else "stop" if r.stop.is_set() else "fail", ""
-    r.note = "XONG phó bản tuần đặc biệt" if ok else r.st.get("state", "")
+    for k in r.parts:
+        r.steps[k] = _tap_state(r, k)
+    r.phase = ""
+    r.note = "XONG phó bản tuần" if all(r.steps[k] == "done" for k in r.parts) else r.st.get("state", "")
 
 
 def week_start(tab, user="", pw="", opts_json="{}"):
@@ -338,6 +355,8 @@ def week_status(tab, since=0):
         done = W.done_stages(c) if c is not None else None
         return _j({"running": False, "next": 0, "lines": [], "connected": c is not None, "week": None,
                    "normal_done": len(done) if done is not None else None})
+    if r.tap and r.running:
+        _tap_phase(r)
     if r.tap and not r.running and r.phase:
         _tap_end(r)
     since = int(since or 0)
@@ -347,9 +366,9 @@ def week_status(tab, since=0):
     f = getattr(r.st.get("_runner"), "fighter", None)
     return _j({"running": r.running, "role": r.role, "next": nxt, "lines": lines, "error": r.error,
                "connected": c is not None,
-               "week": {"phase": r.phase, "note": r.note or r.st.get("state", ""),
+               "week": {"phase": r.phase, "note": r.note or (r.parts.get(r.phase) or r.st).get("state", ""),
                         "steps": [{"id": k, "title": t, "state": r.steps[k]} for k, t in STEPS],
-                        "room": list(r.st.get("room") or []) if r.phase == "normal" else [],
+                        "room": list((r.parts.get("normal") or r.st).get("room") or []) if r.phase == "normal" else [],
                         "members": list(r.members) if r.phase == "party" else [],
                         "normal": _part(r.parts["normal"]) if "normal" in r.parts else None,
                         "special": _part(r.parts["special"]) if "special" in r.parts else None,
