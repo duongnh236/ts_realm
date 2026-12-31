@@ -1,13 +1,14 @@
 """Đi farm quái map thường theo setup skill, ăn máu / mana theo setup (yêu cầu 31/12).
 
-* Đi tới bãi đã chọn (bay về thành gần nhất rồi đi cổng, đường của ts_bot) hoặc farm ngay chỗ đang đứng, đi vòng
-  quanh bãi cho quái chạm vào. Lâu không gặp quái thì báo server sẵn sàng đánh lại, rồi đổi bãi.
+* Đi tới bãi đã chọn (bay về thành gần nhất rồi đi cổng, đường của ts_bot) rồi đi vòng quanh bãi cho quái chạm vào;
+  ``still`` = tới bãi thì đứng yên. "Chỗ đang đứng" (map 0) LUÔN đứng yên chờ quái tới (Dương 31/12). Lâu không gặp quái thì báo server sẵn sàng đánh lại, rồi đổi bãi.
 * Đánh: đội hình "Farm" trong app (``loadouts.farm``: pet, skill đánh, buff) qua realm/loadout.py + combat_rules.
 * Ăn máu / mana giữa hai trận: con nào dưới ngưỡng của nó thì ăn tới ``fill`` %. Nhân vật có ngưỡng riêng, võ tướng
   (con đi theo + võ tướng phụ) dùng ngưỡng của pet. Ngưỡng 0 = không ăn.
 * Ba Đậu Yêu: hạn nằm trong S:023-135, ts_bot đọc sẵn (``client.han_dung_con_lai("ba_dau")``) và cũng chỉ theo dõi
   hạn, vì còn hạn thì server tự đầy máu / mana sau mỗi trận. File quay TS Realm 27/11 đúng vậy: hết trận pet còn
-  895/1000 SP, trận sau vào lại 1000/1000 mà không có gói dùng thuốc nào. Vậy còn hạn -> KHÔNG ăn thuốc; hết hạn ->
+  895/1000 SP, trận sau vào lại 1000/1000 mà không có gói dùng thuốc nào. File 29/11 (2K, trận thua lúc 823 giây):
+  đội viên kia hết trận nhân vật còn 11830/16872, trận sau 16872/16872; mình không có Ba Đậu thì vẫn thiếu. Vậy còn hạn -> KHÔNG ăn thuốc; hết hạn ->
   ăn theo ngưỡng. Server không báo máu mới ngay lúc hết trận, nên chỉ kiểm được ở đầu trận sau: con nào vào trận mà
   vẫn thiếu máu tức là không được đầy -> từ đó con đó ăn thuốc.
 """
@@ -21,8 +22,8 @@ import time
 log = logging.getLogger("bot")
 
 DEFAULTS = {"map": 0, "spot": 0, "hp_char": 50, "sp_char": 20, "hp_pet": 50, "sp_pet": 20, "fill": 90,
-            "stop_no_potion": True, "extra_normal": False}
-SKILL_NORMAL = 10000
+            "stop_no_potion": True, "still": False}
+REFILLED = 95               # % đầu trận: từ mức này trở lên coi như Ba Đậu Yêu đã hồi đầy
 POLL = 0.25
 REARM_AFTER = 20.0          # không gặp quái chừng này giây -> gửi lại "sẵn sàng đánh" (ts_bot: 18 giây)
 REARM_GAP = 30.0
@@ -168,24 +169,27 @@ class Eater:
         self.used_potion = self.used_potion or ate
         return ate
 
-    def start_low(self):
-        """Đầu trận: các ô của mình (0 nhân vật, còn lại là ô võ tướng) đang dưới ngưỡng."""
+    def start_stats(self):
+        """Đầu trận: {ô: (tên, % máu, % mana)} của mình theo đội hình server vừa gửi (0 = nhân vật)."""
         from . import party_heal
         c = self.c
         me = bytes(getattr(c, "self_entity", b"") or b"")
         markers = party_heal._markers(c)
-        active, out = int(getattr(c.state, "active_pet_id", 0) or 0), set()
+        names = {int(p): n for p, n in list(getattr(c.state, "carried_pets", None) or ())}
+        active, out = int(getattr(c.state, "active_pet_id", 0) or 0), {}
+        if not me:
+            return out
         for u in list((getattr(getattr(c, "battle_tracker", None), "units", None) or {}).values()):
-            is_me = bool(me) and bytes(getattr(u, "role_id", b"") or b"") == me
-            if not is_me and (not me or bytes(getattr(u, "master_id", b"") or b"") != me):
-                continue
-            if not any(self.low(int(getattr(u, "hp", 0) or 0), int(getattr(u, "hp_max", 0) or 0),
-                                int(getattr(u, "sp", 0) or 0), int(getattr(u, "sp_max", 0) or 0), not is_me)):
+            is_me = bytes(getattr(u, "role_id", b"") or b"") == me
+            if not is_me and bytes(getattr(u, "master_id", b"") or b"") != me:
                 continue
             pid = party_heal._pid(u)
             slot = 0 if is_me else (int(getattr(c, "active_pet_slot", None) or 1) if pid == active else markers.get(pid))
-            if slot is not None:
-                out.add(slot)
+            if slot is None or not getattr(u, "hp_max", 0):
+                continue
+            sp_max = int(getattr(u, "sp_max", 0) or 0)
+            out[slot] = ("Nhân vật" if is_me else names.get(pid) or "võ tướng %d" % slot,
+                         int(u.hp * 100 // u.hp_max), int(u.sp * 100 // sp_max) if sp_max else 100)
         return out
 
 
@@ -194,9 +198,10 @@ class Farm:
         self.c, self.stop = client, stop
         self.o = clean_opts(opts)
         self.eater = Eater(client, self.o)
+        self.still = bool(self.o["still"]) or not self.o["map"]
         self.st = status if status is not None else {}
         self.st.update(state="Chuẩn bị", fights=0, kicks=0, why="", started=time.time(), at=time.time(),
-                       map=0, map_name="", spot=0, potions={"hp": 0, "sp": 0}, eat="", unfilled=0)
+                       map=0, map_name="", spot=0, potions={"hp": 0, "sp": 0}, eat="", unfilled=0, start_hp="")
         self.map, self.home, self.goal, self.anchor = 0, None, None, None
         self.spots, self.spot = [], 0
         self.fights = self.kicks = self._kick_fights = 0
@@ -264,15 +269,20 @@ class Farm:
         return free or not self.eater.no_hp
 
     def _on_battle_start(self):
-        # Trận đầu có thể thiếu máu từ trước khi bấm farm: chỉ xét từ trận thứ hai
+        stats = self.eater.start_stats()
+        self.st["start_hp"] = " · ".join("%s %d%%/%d%%" % stats[k] for k in sorted(stats))
+        # Trận đầu có thể thiếu máu từ trước khi bấm farm: chỉ xét Ba Đậu từ trận thứ hai
         if not self.fights or ba_dau_left(self.c) is None:
             return
-        new = self.eater.start_low() - self.unfilled
+        low = {k for k, (_n, hp, sp) in stats.items() if min(hp, sp) < REFILLED}
+        new = low - self.unfilled
+        if stats and not low and not self.unfilled:
+            self._once("refill_ok", "Ba Đậu Yêu có hồi: vào trận cả đội đầy (%s)", self.st["start_hp"])
         if new:
             self.unfilled |= new
             self.st["unfilled"] = len(self.unfilled)
-            self.say("Ba Đậu Yêu còn hạn nhưng ô %s vào trận vẫn thiếu máu/mana -> ô đó ăn thuốc theo setup",
-                     ", ".join("nhân vật" if n == 0 else str(n) for n in sorted(new)))
+            self.say("Ba Đậu Yêu còn hạn nhưng vào trận chưa đầy: %s (máu/mana) -> từ giờ ăn thuốc theo setup",
+                     ", ".join("%s %d%%/%d%%" % stats[k] for k in sorted(new)))
 
     # ---- đi ----
     def _travel(self):
@@ -350,6 +360,10 @@ class Farm:
                 self._once("goal%s" % (self.goal,), "không đi tới được bãi %d -> farm quanh chỗ đang đứng", self.spot + 1)
                 self.anchor, self.goal = tuple(c.pos), None
             return
+        if self.still:
+            self.state("Đứng yên chờ quái")
+            self._pause(1.0)
+            return
         self.state("Đang tìm quái")
         from train_bot import config
         off = config.RUN_AROUND_OFFSETS
@@ -375,6 +389,8 @@ class Farm:
             return "bị đưa về thành %d lần liên tiếp, bãi này quá sức" % self.kicks
         self.state("Bị đưa về %s, ăn rồi quay lại" % where)
         self._pause(2.0)
+        if ba_dau_left(self.c) is not None and self.c.state.char.hp <= 1:
+            self.eater.eat(only={0})                    # chết rồi thì chưa chắc Ba Đậu hồi: ăn để đi đường không chết nữa
         if not self.feed() and self.o["stop_no_potion"]:
             return "hết thuốc máu"
         why = self._travel()
@@ -510,7 +526,7 @@ class Farm:
     def _prepare(self):
         c = self.c
         self._saved = {k: getattr(c, k, None) for k in ("_auto_battle_enabled", "auto_sell_noi_dat", "auto_cat_do",
-                                                        "flee_mode", "_realm_pet_skill_pref")}
+                                                        "flee_mode")}
         c._auto_battle_enabled = True
         c.auto_sell_noi_dat = c.auto_cat_do = False     # đường đi của ts_bot ghé thành bán đồ / cất đồ: tắt
         c.flee_mode = False
@@ -522,8 +538,6 @@ class Farm:
         # Bản gốc thử tới 150 giây và không biết nút Dừng
         c.go_to_town = lambda city, flag=0, tries=30, wait=2.0, battle_grace=90.0: (
             not self._off() and real_town(city, flag, tries=min(tries, 15), wait=wait, battle_grace=min(battle_grace, 30.0)))
-        if self.o["extra_normal"]:
-            c._realm_pet_skill_pref = {int(p): SKILL_NORMAL for p, _n in list(c.state.carried_pets or ())}
 
     def _restore(self):
         c = self.c

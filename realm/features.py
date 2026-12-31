@@ -439,6 +439,17 @@ class Runner:
     def farm(self):
         """Đi farm theo đội hình "Farm" trong app, ăn máu / mana theo setup tới khi bấm Dừng."""
         from . import farm as fm
+        pets = (self.s.get("farm") or {}).get("pet_skills")
+        if isinstance(pets, dict):          # skill từng pet chọn trong mục Farm, thay cho mục Skill võ tướng
+            old = self.s.get("pet_skills"), getattr(self.c, "_realm_pet_skill_pref", None)
+            self.s["pet_skills"] = self.c._realm_pet_skill_pref = {int(k): int(v) for k, v in pets.items() if int(v)}
+            try:
+                return self._farm(fm)
+            finally:
+                self.s["pet_skills"], self.c._realm_pet_skill_pref = old
+        return self._farm(fm)
+
+    def _farm(self, fm):
         self.c._farm = st = {}
         f = fm.Farm(self.c, self.s.get("farm"), self.stop, st)
         with f.takeover():

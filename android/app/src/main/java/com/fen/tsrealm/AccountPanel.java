@@ -164,8 +164,8 @@ class AccountPanel extends LinearLayout {
         bodyScroll.scrollTo(0, 0);
     }
     private TextView btnLogout, fightMini;
-    private final LinearLayout[] loViews = new LinearLayout[5];
-    private final TextView[] loChips = new TextView[5];
+    private final LinearLayout[] loViews = new LinearLayout[4];
+    private final TextView[] loChips = new TextView[4];
 
     private LinearLayout section(Context c, LinearLayout body, int idx) {
         LinearLayout s = new LinearLayout(c);
@@ -477,7 +477,7 @@ class AccountPanel extends LinearLayout {
         LinearLayout lbar = new LinearLayout(c);
         lbar.setOrientation(LinearLayout.HORIZONTAL);
         lbar.setPadding(0, 0, 0, Ui.dp(c, 4));
-        String[] lt = {"Boss TG", "40 NPC", "Nhị Kiều · 2K", "Skill võ tướng", "Farm"};
+        String[] lt = {"Boss TG", "40 NPC", "Nhị Kiều · 2K", "Skill võ tướng"};
         for (int i = 0; i < lt.length; i++) {
             final int idx = i;
             loChips[i] = chip(c, lt[i], v -> showLoadout(idx));
@@ -497,7 +497,6 @@ class AccountPanel extends LinearLayout {
         loWb = new LoadoutBox(c, loViews[0], "Đánh boss", "lo_", false);
         loNpc = new LoadoutBox(c, loViews[1], "40 NPC", "lo_npc40_");
         loNk = new LoadoutBox(c, loViews[2], "Nhị Kiều và 2K", "lo_nk_");
-        loFarm = new LoadoutBox(c, loViews[LO_FARM], "Đi farm", FARM_PREFIX);
         loViews[3].addView(Ui.text(c, "Võ tướng dùng skill này khi đủ SP (cả pet ra trận lẫn võ tướng phụ khi đi party). "
                 + "'Tự động': có skill giải thì đi giải, có skill khống chế thì khống chế con nguy hiểm, còn lại đánh dame cao nhất.",
                 12, Ui.DIM));
@@ -5992,17 +5991,20 @@ class AccountPanel extends LinearLayout {
 
     // ---------- 🌾 đi farm quái (realm/farm.py) ----------
     private static final String FARM_PREFIX = "lo_farm_";
-    private static final int LO_FARM = 4;
     private static final long SKILL_NORMAL = 10000;
     private LinearLayout fmCard;
     private Spinner fmMap, fmSpot;
     private EditText fmHpC, fmSpC, fmHpP, fmSpP, fmFill;
-    private CheckBox fmStopEmpty, fmExtraNormal;
+    private CheckBox fmStopEmpty, fmStill;
     private Button fmGo, fmStop;
     private TextView fmLine, fmInfo;
     /** Map -> số bãi quái (từ ``farm_maps``); null = chưa tải. */
     private java.util.Map<Long, Integer> fmSpots;
     private long fmLast;
+    /** Skill đi farm của từng pet (mang theo): mã pet -> ô chọn. */
+    private LinearLayout fmPetBox;
+    private final java.util.LinkedHashMap<Long, Spinner> fmPetSk = new java.util.LinkedHashMap<>();
+    private String fmPetSig = "";
 
     private LinearLayout buildFarm(Context c) {
         fmCard = Ui.card(c, "Đi farm quái");
@@ -6024,6 +6026,9 @@ class AccountPanel extends LinearLayout {
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> p) {}
         });
+        fmStill = Ui.check(c, "Tới bãi thì đứng yên, không chạy vòng tìm quái", false);
+        fmCard.addView(fmStill);
+        fmCard.addView(Ui.text(c, "Chọn \"Chỗ đang đứng\" thì bot luôn đứng yên một chỗ, chờ quái tới.", 12, Ui.DIM));
         fmHpC = Ui.number(c, "0 = không ăn", "50");
         fmSpC = Ui.number(c, "0 = không ăn", "20");
         fmHpP = Ui.number(c, "0 = không ăn", "50");
@@ -6037,14 +6042,21 @@ class AccountPanel extends LinearLayout {
                 + "Ba Đậu Yêu còn hạn thì server tự đầy sau mỗi trận nên bot không ăn thuốc; hết hạn thì ăn theo setup này.",
                 12, Ui.DIM));
         fmStopEmpty = Ui.check(c, "Hết thuốc máu thì dừng", true);
-        fmExtraNormal = Ui.check(c, "Võ tướng phụ chỉ đánh thường (đỡ tốn mana)", false);
         fmCard.addView(fmStopEmpty);
-        fmCard.addView(fmExtraNormal);
+        loFarm = new LoadoutBox(c, fmCard, "Pet và skill đi farm", FARM_PREFIX);
+        TextView ph = Ui.text(c, "Skill đánh của từng pet", 14, Ui.TEXT);
+        ph.setTypeface(Typeface.DEFAULT_BOLD);
+        ph.setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 2));
+        fmCard.addView(ph);
         LinearLayout r0 = Ui.row(c);
-        Button lo = Ui.button(c, "⚔  Chọn pet / skill đi farm", Ui.FIELD);
-        lo.setOnClickListener(v -> { showSection(SEC_LO); showLoadout(LO_FARM); });
-        r0.addView(lo);
+        Button all = Ui.button(c, "Tất cả pet dùng Đấu Vật", Ui.FIELD);
+        all.setOnClickListener(v -> { for (Spinner sp : fmPetSk.values()) sp.setSelection(1); });
+        r0.addView(all);
         fmCard.addView(r0);
+        fmPetBox = new LinearLayout(c);
+        fmPetBox.setOrientation(LinearLayout.VERTICAL);
+        fmPetBox.addView(Ui.text(c, "Đăng nhập để thấy danh sách pet", 12, Ui.DIM));
+        fmCard.addView(fmPetBox);
         LinearLayout r = Ui.row(c);
         fmGo = Ui.button(c, "🌾  Đi farm", Ui.OK);
         fmStop = Ui.button(c, "■  Dừng", Ui.BAD);
@@ -6066,6 +6078,37 @@ class AccountPanel extends LinearLayout {
             fmCard.addView(t, lp);
         }
         return fmCard;
+    }
+
+    /** Mỗi pet mang theo một ô chọn skill, dùng khi nó ra trận lẫn khi làm võ tướng phụ. */
+    private void applyFarmPets(JSONObject lo) {
+        JSONArray pets = lo == null ? null : lo.optJSONArray("pets");
+        if (pets == null || pets.length() == 0 || pets.toString().equals(fmPetSig)) return;
+        fmPetSig = pets.toString();
+        Context c = getContext();
+        java.util.Map<Long, Long> keep = new java.util.HashMap<>();
+        for (java.util.Map.Entry<Long, Spinner> e : fmPetSk.entrySet()) keep.put(e.getKey(), selectedId(e.getValue()));
+        fmPetBox.removeAllViews();
+        fmPetSk.clear();
+        for (int i = 0; i < pets.length(); i++) {
+            JSONObject p = pets.optJSONObject(i);
+            if (p == null) continue;
+            long pid = p.optLong("id");
+            Long sel = keep.get(pid);                     // chưa chọn cho farm thì lấy skill ở mục Skill võ tướng
+            if (sel == null) sel = prefs.getLong("fm_petsk_" + pid, prefs.getLong("petsk_" + pid, 0));
+            Spinner sp = spinner(c);
+            fillSkills(sp, p.optJSONArray("skills"), true, "Tự động", sel, true);
+            fmPetBox.addView(label(c, p.optString("name")));
+            fmPetBox.addView(sp, spLp(c));
+            fmPetSk.put(pid, sp);
+        }
+    }
+
+    private JSONObject farmPetSkills() throws org.json.JSONException {
+        JSONObject o = new JSONObject();
+        for (java.util.Map.Entry<Long, Spinner> e : fmPetSk.entrySet())
+            if (selectedId(e.getValue()) != 0) o.put(String.valueOf(e.getKey()), selectedId(e.getValue()));
+        return o;
     }
 
     /** Chưa tải được danh sách bản đồ thì lấy lựa chọn đã lưu. */
@@ -6143,6 +6186,8 @@ class AccountPanel extends LinearLayout {
                     .append(n(p.optLong("sp"))).append(" mana");
             sb.append('\n');
         }
+        if (!f.optString("start_hp").isEmpty())
+            sb.append("Đầu trận gần nhất (máu/mana): ").append(f.optString("start_hp")).append('\n');
         String bd = f.optString("ba_dau");
         if (bd.isEmpty()) sb.append("Ba Đậu Yêu: không có hoặc đã hết hạn, ăn thuốc theo setup");
         else sb.append("Ba Đậu Yêu còn ").append(bd).append(f.optBoolean("ba_dau_soon") ? ", sắp hết hạn!" : "")
@@ -6192,7 +6237,7 @@ class AccountPanel extends LinearLayout {
             box.addView(pet, spLp(c));
             box.addView(label(c, "Skill đánh mặc định của nhân vật"));
             box.addView(charSkill, spLp(c));
-            if (withSkills) {
+            if (withSkills && !farm()) {
                 box.addView(label(c, "Skill đánh của pet"));
                 box.addView(petSkill, spLp(c));
             }
@@ -6220,7 +6265,7 @@ class AccountPanel extends LinearLayout {
             enable(false);
         }
 
-        /** Đi farm: có thêm lựa chọn "Đánh thường", không có danh sách võ tướng khi đi party. */
+        /** Đi farm: có thêm "Đấu Vật", skill từng pet chọn riêng ở dưới, không có danh sách võ tướng khi đi party. */
         private boolean farm() { return FARM_PREFIX.equals(prefix); }
 
         void enable(boolean on) {
@@ -6252,7 +6297,7 @@ class AccountPanel extends LinearLayout {
             long keepSkill = keep(petSkill, "pet_skill");
             long keepBuff = keep(petBuff, "pet_buff");
             JSONArray sk = petSkills(selectedId(pet));
-            fillSkills(petSkill, sk, true, "Tự động", keepSkill, farm());
+            fillSkills(petSkill, sk, true, "Tự động", keepSkill, false);
             fillSkills(petBuff, sk, false, "Không buff", keepBuff, false);
         }
 
@@ -6312,7 +6357,7 @@ class AccountPanel extends LinearLayout {
             o.put("party_pets", pp);
             return o.put("pet_id", keep(pet, "pet"))
                     .put("char_skill", keep(charSkill, charKey))
-                    .put("pet_skill", withSkills ? keep(petSkill, "pet_skill") : 0)
+                    .put("pet_skill", withSkills && !farm() ? keep(petSkill, "pet_skill") : 0)
                     .put("char_buff", keep(charBuff, "char_buff"))
                     .put("char_buff_target", selectedId(charBuffTgt) == 2 ? "char" : "pet")
                     .put("pet_buff", keep(petBuff, "pet_buff"))
@@ -6394,7 +6439,7 @@ class AccountPanel extends LinearLayout {
         labels.add(none);
         if (normal) {
             ids.add(SKILL_NORMAL);
-            labels.add("Đánh thường  (0 SP)");
+            labels.add("Đấu Vật (đánh thường)  (0 SP)");
         }
         if (skills != null) for (int i = 0; i < skills.length(); i++) {
             JSONObject k = skills.optJSONObject(i);
@@ -6464,7 +6509,7 @@ class AccountPanel extends LinearLayout {
         fmSpP.setText(prefs.getString("fm_sp_pet", "20"));
         fmFill.setText(prefs.getString("fm_fill", "90"));
         fmStopEmpty.setChecked(prefs.getBoolean("fm_stop_empty", true));
-        fmExtraNormal.setChecked(prefs.getBoolean("fm_extra_normal", false));
+        fmStill.setChecked(prefs.getBoolean("fm_still", false));
     }
 
     private void applyPetSkills(JSONObject lo) {
@@ -6528,10 +6573,12 @@ class AccountPanel extends LinearLayout {
         loNpc.save(e);
         loNk.save(e);
         loFarm.save(e);
+        for (java.util.Map.Entry<Long, Spinner> ps : fmPetSk.entrySet())
+            e.putLong("fm_petsk_" + ps.getKey(), selectedId(ps.getValue()));
         e.putString("fm_hp_char", fmHpC.getText().toString()).putString("fm_sp_char", fmSpC.getText().toString())
                 .putString("fm_hp_pet", fmHpP.getText().toString()).putString("fm_sp_pet", fmSpP.getText().toString())
                 .putString("fm_fill", fmFill.getText().toString())
-                .putBoolean("fm_stop_empty", fmStopEmpty.isChecked()).putBoolean("fm_extra_normal", fmExtraNormal.isChecked())
+                .putBoolean("fm_stop_empty", fmStopEmpty.isChecked()).putBoolean("fm_still", fmStill.isChecked())
                 .putLong("fm_map", farmMap()).putLong("fm_spot", farmSpot());
         for (java.util.Map.Entry<Long, Long> ps : petSkillChoices().entrySet())
             e.putLong("petsk_" + ps.getKey(), ps.getValue());
@@ -6603,7 +6650,8 @@ class AccountPanel extends LinearLayout {
             opts.put("farm", new JSONObject().put("map", farmMap()).put("spot", farmSpot())
                     .put("hp_char", num(fmHpC, 50)).put("sp_char", num(fmSpC, 20))
                     .put("hp_pet", num(fmHpP, 50)).put("sp_pet", num(fmSpP, 20)).put("fill", num(fmFill, 90))
-                    .put("stop_no_potion", fmStopEmpty.isChecked()).put("extra_normal", fmExtraNormal.isChecked()));
+                    .put("stop_no_potion", fmStopEmpty.isChecked()).put("still", fmStill.isChecked())
+                    .put("pet_skills", farmPetSkills()));
             opts.put("max_losses", new JSONObject().put("npc40", Math.max(0, num(npcLosses, 0))).put("nhi_kieu", 0));
             opts.put("team_dungeon_level", num(pbLevel, 50));
             JSONArray nm = new JSONArray();
@@ -6766,6 +6814,7 @@ class AccountPanel extends LinearLayout {
         JSONObject lo = s.optJSONObject("loadout");
         for (LoadoutBox b : new LoadoutBox[]{loWb, loNpc, loNk, loFarm}) b.apply(lo);
         applyPetSkills(lo);
+        applyFarmPets(lo);
         if (changed) {
             boolean in = "online".equals(st) || "running".equals(st);
             int last = prefs.getInt("section", SEC_RUN);
