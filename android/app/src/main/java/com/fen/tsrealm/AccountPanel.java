@@ -152,6 +152,17 @@ class AccountPanel extends LinearLayout {
     private final TextView[] secChips = new TextView[SECTIONS.length];
     private int curSec = -1;
     private ScrollView bodyScroll;
+    /** Cả trang nằm trong 1 khung cuộn: [thanh của màn ngoài] + đầu trang + thanh mục + nội dung (pageBody). */
+    private LinearLayout page, pageBody;
+
+    /** Đặt thanh ``bar`` của màn ngoài (thanh tài khoản, 2 trang VPN) lên đầu trang để nó cuộn theo, và về đầu trang. */
+    void hostTop(View bar) {
+        if (bar.getParent() != page) {
+            if (bar.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) bar.getParent()).removeView(bar);
+            page.addView(bar, 0, new LinearLayout.LayoutParams(-1, -2));
+        }
+        bodyScroll.scrollTo(0, 0);
+    }
     private TextView btnLogout, fightMini;
     private final LinearLayout[] loViews = new LinearLayout[5];
     private final TextView[] loChips = new TextView[5];
@@ -278,7 +289,15 @@ class AccountPanel extends LinearLayout {
         setOrientation(VERTICAL);
         int p = Ui.dp(c, 10);
 
-        // trạng thái (luôn ở trên, không cuộn)
+        // màn hình nhỏ: đầu trang + thanh mục đứng yên thì chỉ còn một khúc dưới cuộn được -> cho cả trang cuộn chung
+        page = new LinearLayout(c);
+        page.setOrientation(VERTICAL);
+        bodyScroll = new ScrollView(c);
+        bodyScroll.setFillViewport(true);
+        bodyScroll.addView(page, new ScrollView.LayoutParams(-1, -2));
+        addView(bodyScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        // trạng thái
         LinearLayout head = Ui.card(c, null);
         head.setPadding(Ui.dp(c, 12), Ui.dp(c, 10), Ui.dp(c, 12), Ui.dp(c, 10));
         LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(-1, -2);
@@ -305,7 +324,7 @@ class AccountPanel extends LinearLayout {
         head.addView(partyLine);
         head.addView(fightMini);
         head.addView(noteLine);
-        addView(head);
+        page.addView(head);
 
         // thanh mục
         android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(c);
@@ -326,13 +345,11 @@ class AccountPanel extends LinearLayout {
         hs.addView(bar);
         buildLegendGate(c);
         if (legend) {
-            ScrollView gs = new ScrollView(c);
-            gs.addView(lgGate);
-            addView(gs, new LinearLayout.LayoutParams(-1, -2));
-            addView(lgHead);
+            page.addView(lgGate, new LinearLayout.LayoutParams(-1, -2));
+            page.addView(lgHead);
         }
         lgBar = hs;
-        addView(hs, new LinearLayout.LayoutParams(-1, -2));
+        page.addView(hs, new LinearLayout.LayoutParams(-1, -2));
         if (legend) {                                  // không dùng phiên TS Realm: bỏ đầu trang, thanh mục chỉ còn Lật ô + Hồn
             head.setVisibility(GONE);
             for (int i = 0; i < secChips.length; i++) if (!legendOnly(i)) secChips[i].setVisibility(GONE);
@@ -350,13 +367,11 @@ class AccountPanel extends LinearLayout {
             secChips[SEC_WEEK].setVisibility(GONE);
         }
 
-        bodyScroll = new ScrollView(c);
-        bodyScroll.setFillViewport(true);
         LinearLayout body = new LinearLayout(c);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(p, 0, p, p + Ui.dp(c, 96));      // chừa dưới cùng: thẻ cuối không bị thanh điều hướng che
-        bodyScroll.addView(body, new ScrollView.LayoutParams(-1, -2));
-        addView(bodyScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        pageBody = body;
+        page.addView(body, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout secRun = section(c, body, SEC_RUN), sec2k = section(c, body, SEC_2K),
                 secLo = section(c, body, SEC_LO), secFight = section(c, body, SEC_FIGHT),
                 secCb = section(c, body, SEC_CB), secStage = section(c, body, SEC_STAGE), secAcc = section(c, body, SEC_ACC);
@@ -879,7 +894,7 @@ class AccountPanel extends LinearLayout {
         lgGate.setVisibility(in ? GONE : VISIBLE);
         lgHead.setVisibility(in ? VISIBLE : GONE);
         lgBar.setVisibility(in ? VISIBLE : GONE);
-        bodyScroll.setVisibility(in ? VISIBLE : GONE);
+        pageBody.setVisibility(in ? VISIBLE : GONE);
         updateLegendHead();
     }
 

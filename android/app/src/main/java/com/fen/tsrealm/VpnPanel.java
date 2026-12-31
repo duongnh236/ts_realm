@@ -36,6 +36,7 @@ final class VpnPanel extends LinearLayout {
     private final AccountPanel acc;                 // Lật ô · Hồn · Rule dùng kết nối của game (tab "VPN")
     private final ScrollView statusView;
     private final TextView tabStatus, tabTools;
+    private final LinearLayout pageBar, statusPage;     // thanh 2 trang nằm trong trang đang mở để cuộn theo
     private String host = "45.77.41.161";
     private int port = 6613;
     private boolean polling, wantStart;
@@ -54,7 +55,7 @@ final class VpnPanel extends LinearLayout {
         tabTools = pageChip(c, "🎰 Lật ô · Hồn · Rule");
         bar.addView(tabStatus);
         bar.addView(tabTools);
-        addView(bar);
+        pageBar = bar;
         android.widget.FrameLayout pages = new android.widget.FrameLayout(c);
         addView(pages, new LayoutParams(-1, 0, 1f));
         ScrollView sv = new ScrollView(c);
@@ -62,7 +63,11 @@ final class VpnPanel extends LinearLayout {
         LinearLayout body = new LinearLayout(c);
         body.setOrientation(VERTICAL);
         body.setPadding(p, p, p, p + Ui.dp(c, 96));
-        sv.addView(body, new ScrollView.LayoutParams(-1, -2));
+        statusPage = new LinearLayout(c);
+        statusPage.setOrientation(VERTICAL);
+        statusPage.addView(bar, new LayoutParams(-1, -2));
+        statusPage.addView(body, new LayoutParams(-1, -2));
+        sv.addView(statusPage, new ScrollView.LayoutParams(-1, -2));
         pages.addView(sv, new android.widget.FrameLayout.LayoutParams(-1, -1));
         pages.addView(acc, new android.widget.FrameLayout.LayoutParams(-1, -1));
         tabStatus.setOnClickListener(v -> page(false));
@@ -212,6 +217,14 @@ final class VpnPanel extends LinearLayout {
         onTools = tools;
         statusView.setVisibility(tools ? GONE : VISIBLE);
         acc.setVisibility(tools ? VISIBLE : GONE);
+        if (tools) acc.hostTop(pageBar);
+        else {
+            if (pageBar.getParent() != statusPage) {
+                ((android.view.ViewGroup) pageBar.getParent()).removeView(pageBar);
+                statusPage.addView(pageBar, 0, new LayoutParams(-1, -2));
+            }
+            statusView.scrollTo(0, 0);
+        }
         for (TextView t : new TextView[]{tabStatus, tabTools}) {
             boolean on = (t == tabTools) == tools;
             t.setBackground(Ui.round(getContext(), on ? Ui.ACCENT : Ui.FIELD, 16));

@@ -392,6 +392,8 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
         current = id;
         for (Map.Entry<String, AccountPanel> e : panels.entrySet())
             e.getValue().setVisibility(e.getKey().equals(id) ? View.VISIBLE : View.GONE);
+        AccountPanel cur = panels.get(id);
+        if (cur != null) cur.hostTop(tabBar);            // thanh tài khoản cuộn theo trang của tab đang mở
         for (String k : chips.keySet()) paintChip(k);
         prefs.edit().putString(key("current"), id).apply();
     }
