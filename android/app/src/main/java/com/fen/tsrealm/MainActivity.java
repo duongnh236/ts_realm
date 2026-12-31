@@ -20,6 +20,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.json.JSONArray;
@@ -115,8 +116,13 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
                 "Chơi bằng app game chính thức, app này đứng giữa đọc gói: nhân vật, trận, võ tướng, ghi .pcap (chỉ đọc)"
                         + (GameVpn.running ? "\n● VPN đang bật" : ""),
                 "vpn".equals(last), v -> chooseVpn()));
-        chooser = box;
-        content.addView(box, new FrameLayout.LayoutParams(-1, -1));
+        // màn hình nhỏ / cửa sổ thấp: 3 thẻ dài hơn khung thì cuộn được; còn vừa thì vẫn nằm giữa (fillViewport)
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        sv.setBackgroundColor(Ui.BG);
+        sv.addView(box, new FrameLayout.LayoutParams(-1, -2));
+        chooser = sv;
+        content.addView(sv, new FrameLayout.LayoutParams(-1, -1));
     }
 
     private View modeCard(String title, String sub, boolean last, View.OnClickListener click) {
