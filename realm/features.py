@@ -9,6 +9,7 @@ Giờ mở lấy theo APK TS Manager (giờ server UTC+7, sửa được trong s
     đang đứng, tới khi bị đưa ra khỏi tháp / hết giờ (``max_losses.nhi_kieu`` > 0 thì giới hạn số lần thua).
   * Phó bản đơn: tới khi server báo xong lượt (tự mua vé theo ts_bot).
   * Phó bản đội: chỉ chủ phòng chạy; tạo phòng theo cấp 20/50/80/110.
+  * Farm: đi bãi quái map thường tới khi bấm Dừng (realm/farm.py).
 """
 from __future__ import annotations
 
@@ -434,6 +435,26 @@ class Runner:
             time.sleep(1.0)
         st["members"] = g.members()
 
+    # ---- đi farm quái (realm/farm.py) ----
+    def farm(self):
+        """Đi farm theo đội hình "Farm" trong app, ăn máu / mana theo setup tới khi bấm Dừng."""
+        from . import farm as fm
+        self.c._farm = st = {}
+        f = fm.Farm(self.c, self.s.get("farm"), self.stop, st)
+        with f.takeover():
+            self._support(True)
+            self.c.state.realm_mode = "farm"
+            pet_switched = self._loadout_on("farm")
+            try:
+                return f.run()
+            except Exception as exc:
+                st.update(why="lỗi: %s" % exc, state="Dừng: lỗi %s" % exc, at=time.time())
+                raise
+            finally:
+                self.c.state.realm_mode = None
+                self._loadout_off("farm", pet_switched)
+                self._support(False)
+
     # ---- party ----
     def _heal_party(self):
         """Giữa 2 trận 40 NPC / Nhị Kiều: hồi đầy nhân vật, võ tướng đi theo, võ tướng phụ của mình
@@ -505,7 +526,7 @@ class Runner:
             return True
         return dest <= m <= top
 
-    ALL = ("world_boss", "nhi_kieu", "npc40", "pb_don", "pb_doi", "tower2k")
+    ALL = ("world_boss", "nhi_kieu", "npc40", "pb_don", "pb_doi", "tower2k", "farm")
 
     def run(self, names):
         for n in names:

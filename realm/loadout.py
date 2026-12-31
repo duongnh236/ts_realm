@@ -1,9 +1,10 @@
 """Đội hình theo chế độ: chọn pet ra trận, skill đánh chính và skill buff cho nhân vật / pet.
 
-Ba chế độ, mỗi chế độ cấu hình riêng (app có 3 khung chọn):
+Bốn chế độ, mỗi chế độ cấu hình riêng (app có 4 khung chọn):
   * ``boss``     - Boss Thế Giới.
   * ``npc40``    - 40 NPC.
   * ``nhi_kieu`` - Nhị Kiều (2k).
+  * ``farm``     - đi farm quái map thường (realm/farm.py).
 
 * Pet: ghi vào ``battle_config["pet_roles"][vai]``. Boss: ``do_world_boss`` của ts_bot có
   ``@_pet_role("boss")`` nên tự đổi pet trước trận. 40 NPC / Nhị Kiều: ``features`` gọi
@@ -11,7 +12,7 @@ Ba chế độ, mỗi chế độ cấu hình riêng (app có 3 khung chọn):
 * Skill đánh: luật đặt ĐẦU danh sách luật của ts_bot (``battle_config["char"]`` /
   ``["pets"][pet id]``). Boss dùng ``condition="boss"`` (giữ lại giữa các lần chạy). 40 NPC /
   Nhị Kiều dùng ``condition="quest"`` (cả hai chạy với quest_mode) và được gỡ khi xong hoạt động
-  (``clear``) để không lan sang phó bản. Skill chưa học / thiếu SP thì ts_bot tự bỏ qua luật đó.
+  (``clear``) để không lan sang phó bản. Farm dùng ``condition="always"`` và cũng gỡ khi xong. Skill chưa học / thiếu SP thì ts_bot tự bỏ qua luật đó.
   Giải Đẩu Chuyển / hồi sinh / giải khống chế / giải buff địch của ts_realm vẫn đứng trước.
 * Buff: ``combat_rules.RULES["mode_buffs"][chế độ]`` - xem ``combat_rules.try_buff``.
 """
@@ -20,10 +21,10 @@ from __future__ import annotations
 ATTACK_CATS = (1, 2, 3)          # skill gây dame (skills_data.json: cat)
 BUFF_CATS = (4, 9, 19)           # buff phòng thủ / tăng chỉ số
 
-MODES = ("boss", "npc40", "nhi_kieu")
+MODES = ("boss", "npc40", "nhi_kieu", "farm")
 TAG = "realm_boss"               # đánh dấu luật do ts_realm thêm, để gỡ/ghi đè lần sau
-TAGS = {"boss": TAG, "npc40": "realm_npc40", "nhi_kieu": "realm_nhi_kieu"}
-CONDITION = {"boss": "boss", "npc40": "quest", "nhi_kieu": "quest"}
+TAGS = {"boss": TAG, "npc40": "realm_npc40", "nhi_kieu": "realm_nhi_kieu", "farm": "realm_farm"}
+CONDITION = {"boss": "boss", "npc40": "quest", "nhi_kieu": "quest", "farm": "always"}
 
 
 def _info(sid):
