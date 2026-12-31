@@ -49,12 +49,14 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
     private View chooser;
     /** Chế độ 📡 Game thật (VPN): màn riêng, không có tab bot (VpnPanel + GameVpn). */
     private VpnPanel vpnPanel;
+    /** Khung giữ vpnPanel: đổi chế độ thì ẩn khung chứ không gỡ, để cửa sổ nổi vẫn mượn được bảng 📋. */
+    private FrameLayout vpnHost;
     private boolean vpnMode;
 
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
             for (AccountPanel p : panels.values()) p.poll();
-            if (vpnPanel != null && vpnMode) vpnPanel.poll();
+            if (vpnPanel != null && (vpnMode || GameVpn.running || GameOverlay.panelOut())) vpnPanel.poll();
             ui.postDelayed(this, 1000);
         }
     };
@@ -101,13 +103,17 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
         h.setTypeface(Typeface.DEFAULT_BOLD);
         h.setGravity(Gravity.CENTER);
         box.addView(h, new LinearLayout.LayoutParams(-1, -2));
+        box.addView(Ui.text(this, "Các chế độ chạy song song: đổi qua lại không phải đăng xuất hay tắt VPN.", 13, Ui.DIM));
         String last = prefs.getString("mode", "realm");
-        box.addView(modeCard("1.  ⚔  TS Realm", "Bot TS Realm như cũ: Boss TG, 2K, 40 NPC, hợp đồ…", "realm".equals(last),
+        int n = busyRealm();
+        box.addView(modeCard("1.  ⚔  TS Realm", "Bot TS Realm như cũ: Boss TG, 2K, 40 NPC, hợp đồ…"
+                        + (n > 0 ? "\n● " + n + " tài khoản đang vào game" : ""), "realm".equals(last),
                 v -> chooseMode(false)));
         box.addView(modeCard("2.  🎰  TS Legend", "Lật ô Lò Hoàng Kim · Ghép hồn (server TS Legend)", "legend".equals(last),
                 v -> chooseMode(true)));
         box.addView(modeCard("3.  📡  TS Legend · Game thật (VPN)",
-                "Chơi bằng app game chính thức, app này đứng giữa đọc gói: nhân vật, trận, võ tướng, ghi .pcap (chỉ đọc)",
+                "Chơi bằng app game chính thức, app này đứng giữa đọc gói: nhân vật, trận, võ tướng, ghi .pcap (chỉ đọc)"
+                        + (GameVpn.running ? "\n● VPN đang bật" : ""),
                 "vpn".equals(last), v -> chooseVpn()));
         chooser = box;
         content.addView(box, new FrameLayout.LayoutParams(-1, -1));
@@ -161,10 +167,13 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
                 AccountPanel tools = new AccountPanel(this, "VPN", servers, this, true);   // tab "VPN" = kết nối của game
                 tools.asVpn();
                 vpnPanel = new VpnPanel(this, tools);
+                vpnHost = new FrameLayout(this);
+                vpnHost.addView(vpnPanel, new FrameLayout.LayoutParams(-1, -1));
+                content.addView(vpnHost, new FrameLayout.LayoutParams(-1, -1));
                 GameOverlay.setPanel(vpnPanel);
             }
             GameOverlay.returnPanel();
-            if (vpnPanel.getParent() == null) content.addView(vpnPanel, new FrameLayout.LayoutParams(-1, -1));
+            vpnHost.setVisibility(View.VISIBLE);
             ui.removeCallbacks(ticker);
             ui.post(ticker);
             return;
@@ -174,22 +183,13 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
         ui.post(ticker);
     }
 
-    /** Nút ⇄: về màn chọn chế độ (chỉ khi không có tab nào đang chạy / đang vào game). */
+    /** Nút ⇄: về màn chọn chế độ. Tab của các chế độ chỉ bị ẩn, tài khoản đang chạy và VPN vẫn chạy tiếp. */
     private void switchMode() {
         if (legend == null) return;
-        if (anyBusy()) {
-            android.widget.Toast.makeText(this, "Dừng / đăng xuất các tab trước khi đổi chế độ",
-                    android.widget.Toast.LENGTH_SHORT).show();
-            return;
-        }
-        ui.removeCallbacks(ticker);
         GameOverlay.returnPanel();
-        if (vpnPanel != null) content.removeView(vpnPanel);   // VPN (nếu đang bật) vẫn chạy nền tới khi bấm Tắt
+        if (vpnHost != null) vpnHost.setVisibility(View.GONE);
         vpnMode = false;
-        for (AccountPanel p : panels.values()) content.removeView(p);
-        panels.clear();
-        chips.clear();
-        tabStrip.removeAllViews();
+        for (AccountPanel p : panels.values()) p.setVisibility(View.GONE);
         current = null;
         legend = null;
         titleText.setText("TS Realm " + Updater.currentVersion(this) + "  •  Kéo để di chuyển");
@@ -277,10 +277,30 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
         setContentView(root);
     }
 
+    private static boolean busy(AccountPanel p) {
+        return "running".equals(p.state) || "online".equals(p.state) || "logging_in".equals(p.state);
+    }
+
     private boolean anyBusy() {
-        for (AccountPanel p : panels.values())
-            if ("running".equals(p.state) || "online".equals(p.state) || "logging_in".equals(p.state)) return true;
+        for (AccountPanel p : panels.values()) if (busy(p)) return true;
         return false;
+    }
+
+    /** Số tab TS Realm đang vào game. */
+    private int busyRealm() {
+        int n = 0;
+        for (AccountPanel p : panels.values()) if (!p.legend && busy(p)) n++;
+        return n;
+    }
+
+    /** Tab đầu tiên của chế độ đang mở (``panels`` giữ chung tab TS Realm và TS Legend), null = chưa có. */
+    private String firstTab() {
+        for (Map.Entry<String, AccountPanel> e : panels.entrySet()) if (inMode(e.getValue())) return e.getKey();
+        return null;
+    }
+
+    private boolean inMode(AccountPanel p) {
+        return p.legend == Boolean.TRUE.equals(legend);
     }
 
     @Override
@@ -324,11 +344,13 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
 
     // ---------- tab ----------
     private void restoreTabs() {
-        String saved = prefs.getString(key("tabs"), "");
-        for (String id : saved.split(",")) if (!id.isEmpty()) addTab(id);
-        if (panels.isEmpty()) newTab();
+        if (firstTab() == null)                          // lần đầu mở chế độ này; lần sau tab vẫn còn, chỉ hiện lại
+            for (String id : prefs.getString(key("tabs"), "").split(",")) if (!id.isEmpty()) addTab(id);
+        if (firstTab() == null) newTab();
+        for (Map.Entry<String, TextView> e : chips.entrySet())
+            e.getValue().setVisibility(inMode(panels.get(e.getKey())) ? View.VISIBLE : View.GONE);
         String last = prefs.getString(key("current"), null);
-        selectTab(last != null && panels.containsKey(last) ? last : panels.keySet().iterator().next());
+        selectTab(last != null && panels.containsKey(last) ? last : firstTab());
     }
 
     private String newTab() {
@@ -406,13 +428,15 @@ public class MainActivity extends Activity implements AccountPanel.Listener {
             Py.call(r -> updateService(), "lohk_logout", id);
         }
         else Py.call(r -> updateService(), "close_tab", id);
-        if (panels.isEmpty()) newTab();
+        if (firstTab() == null) newTab();
         saveTabs();
-        if (id.equals(current)) selectTab(panels.keySet().iterator().next());
+        if (id.equals(current)) selectTab(firstTab());
     }
 
     private void saveTabs() {
-        prefs.edit().putString(key("tabs"), android.text.TextUtils.join(",", panels.keySet())).apply();
+        List<String> ids = new ArrayList<>();
+        for (Map.Entry<String, AccountPanel> e : panels.entrySet()) if (inMode(e.getValue())) ids.add(e.getKey());
+        prefs.edit().putString(key("tabs"), android.text.TextUtils.join(",", ids)).apply();
     }
 
     @Override
