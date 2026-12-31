@@ -533,13 +533,13 @@ def _fight_key(state):
     return int(getattr(tr, "generation", 0) or 0), int(getattr(tr, "turn", 0) or 0)
 
 
-MODE_NAMES = {"boss": "buff boss", "npc40": "buff 40 NPC", "nhi_kieu": "buff Nhị Kiều"}
+MODE_NAMES = {"boss": "buff boss", "npc40": "buff 40 NPC", "nhi_kieu": "buff Nhị Kiều", "farm": "buff farm"}
 
 
 def buff_mode(state):
-    """Chế độ đang đánh để chọn bộ buff: 40 NPC / Nhị Kiều (realm_mode) hoặc boss (boss_mode)."""
+    """Chế độ đang đánh để chọn bộ buff: 40 NPC / Nhị Kiều / farm (realm_mode) hoặc boss (boss_mode)."""
     rm = getattr(state, "realm_mode", None)
-    if rm in ("npc40", "nhi_kieu", "boss"):
+    if rm in ("npc40", "nhi_kieu", "boss", "farm"):
         return rm
     if getattr(state, "boss_mode", False):
         return "boss"

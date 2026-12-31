@@ -132,6 +132,9 @@ def decide(client, combat, row, col, unit, skill_pref=None):
     pid = pet_id_of(unit)
     skills = _skills(client, pid)
     sp = int(getattr(unit, "sp", 0) or 0)
+    normal = getattr(combat.config, "SKILL_NORMAL", 10000)
+    if skill_pref == normal and normal not in skills:
+        skills = list(skills) + [normal]            # farm "võ tướng phụ chỉ đánh thường": không phải skill đã học
     if not (skill_pref and skill_pref in skills):
         for step in (lambda: _try_cleanse(client, combat, row, col, skills, sp),
                      lambda: _try_cc(client, combat, row, col, skills, sp, enemy)):

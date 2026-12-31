@@ -7,6 +7,7 @@ Java gọi các hàm cấp module, mọi giá trị trả về là chuỗi JSON 
     run_party(leader_tab, member_tabs_json, features_json, opts_json) -> 40 NPC / Nhị Kiều theo party
     form_party(leader_tab, member_tabs_json) -> chỉ lập đội (mời các tab cùng map), chạy nền
     tower2k(leader_tab, member_tabs_json, opts_json) -> nút "Tập trung 2K" (mời tab + tên người ngoài, đủ thì leo)
+    farm_maps()                       -> danh sách bãi quái để chọn ở mục Farm
     tower2k_go(tab)                   -> đang tập trung: chạy luôn với người đã vào đội
     realm_party_status()              -> {"ok": true, "tabs": [{tab, user, char, map, busy, leader, members}]}
     stop(tab) / logout(tab)
@@ -127,7 +128,7 @@ class Session:
         d = os.path.join(_SETTINGS.get("runtime_dir") or "runtime", "logs")
         return os.path.join(d, "tab_%s.log" % self.tab)
 
-    NOTE_KEYS = ("2K", "40 NPC", "Nhị Kiều", "Party", "party", "Xếp võ tướng", "▶", "■", "Boss TG", "Lỗi", "lỗi",
+    NOTE_KEYS = ("2K", "Farm", "40 NPC", "Nhị Kiều", "Party", "party", "Xếp võ tướng", "▶", "■", "Boss TG", "Lỗi", "lỗi",
                  "Xong lượt chạy", "Đã bấm dừng")
 
     def add_line(self, line):
@@ -231,6 +232,8 @@ class Session:
             settings["loadouts"] = dict(opts["loadouts"])
         if isinstance(opts.get("tower2k"), dict):         # 2K: tên người ngoài, pet, số lần thua
             settings["tower2k"] = dict(opts["tower2k"])
+        if isinstance(opts.get("farm"), dict):            # đi farm: map, bãi, ngưỡng ăn máu / mana (realm/farm.py)
+            settings["farm"] = dict(opts["farm"])
         if "team_dungeon_level" in opts:
             settings["team_dungeon_level"] = int(opts["team_dungeon_level"])
         if isinstance(opts.get("pet_skills"), dict):     # skill mặc định từng võ tướng (app)
@@ -355,6 +358,12 @@ class Session:
             tk = self._tower2k_summary(c)
             if tk:
                 out["tower2k"] = tk
+            try:
+                from . import farm
+                out["farm"] = farm.summary(c, running=self.worker is not None and self.worker.is_alive()
+                                           and self.task == "farm")
+            except Exception:
+                pass
             try:
                 from .loadout import loadout
                 out["loadout"] = loadout(c)
@@ -551,6 +560,15 @@ def tower2k(leader_tab, member_tabs_json="[]", opts_json="{}"):
         lead.say("2K: tập trung — tab bot %s%s" % (", ".join(s.label or s.tab for s in mems),
                                                    (" + người ngoài " + ", ".join(names)) if names else ""))
     return _json(r)
+
+
+def farm_maps():
+    """Danh sách bãi quái cho mục Farm: {"ok", "maps": [{id, name, group, spots, lo, hi, soul}]} xếp theo cấp."""
+    try:
+        from . import farm_map
+        return _json({"ok": True, "maps": farm_map.maps()})
+    except Exception as exc:
+        return _json({"ok": False, "error": str(exc)})
 
 
 def tower2k_go(tab):
