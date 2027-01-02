@@ -39,6 +39,10 @@ PET_BTN, PET_X, PET_Y, PET_STEP, PET_CLOSE = (2330, 750), 1060, 365, 145, (1954,
 PET_SEE = [(700, 90, 40, 16, (154, 196, 237)), (1954, 96, 20, 8, (108, 159, 196)), (1620, 960, 60, 20, (213, 216, 228))]
 PET_REST = (154, 210, 220)      # màu nút Nghỉ (viền trên)
 PET_TOL = 14
+# Máy 1280x720, 01/01 09:43: cả trận 15 lượt không ra được lệnh nào. Chắc do ô màu mỏng ở trên rơi lệch (suy từ pcap, chưa có ảnh): bảng
+# đã mở mà bot tưởng chưa, bấm đè lên bảng. Máy khác cỡ máy đo thì nhìn bằng hình: nút X của bảng và chữ trên nút ở hàng của ô túi
+PET_WORD, PET_FAR = "Nghỉ", (45, 30)    # tìm quanh chỗ dự tính (đơn vị giao diện): hàng cách nhau 80, nút Thả cách 86
+PET_LOOKS = 2                   # bấm Võ Tướng rồi nhìn từng này lần mới bấm lại (bảng có thể mở chậm)
 FRAME = []                      # vùng màu của khung chọn đích (nút Hủy tâm 1294, 573), CHƯA đo: trống = không nhìn, bấm lại
                                 # 1 lần không được thì đổi skill
 
@@ -122,6 +126,10 @@ class TapTurn:
         self.paused = False             # đang mở 📍 setup nút: không chạm
         self.summon = None              # (ô nhân vật, mã võ tướng, ô túi) cần gọi lượt này
         self.look = None                # hàm đọc màu màn hình (tap_daily._colors)
+        self.gray = None                # hàm chụp ảnh xám khi thử (tap_eye.grab)
+        self.pet_at = {}                # chỗ thật của nút X / nút Nghỉ vừa thấy bằng hình (tỉ lệ màn hình)
+        self.pet_top = ""               # lần nhìn cuối giống tới đâu, để ghi nhật ký
+        self.pet_left = None            # ô túi của lần gọi mà chưa chắc bảng Võ Tướng đã đóng: lượt sau đóng trước đã
         self.no_key = {}                # đơn vị -> các skill chọn đã báo là chưa có phím
         self.no_pick = set()            # đơn vị đã báo skill chọn không có trên phím
         self.out = []                   # (giờ, op, sub, thân) các gói game vừa gửi
@@ -368,8 +376,51 @@ class TapTurn:
 
     def _pet_panel(self, slot):
         """(bảng Võ Tướng đang mở?, thấy nút Nghỉ của hàng ``slot``?), None khi không chụp được màn hình."""
+        try:
+            ratio, high = float(_java("ratio")), int(_java("high"))
+            odd = EYE.odd(ratio, high)
+        except Exception:
+            odd = False
+        if odd:
+            return self._pet_eye(slot, ratio, high)
+        self.pet_at = {}
         ok = self._see(PET_SEE + [(PET_X, PET_Y + PET_STEP * (slot - 1) - 23, 80, 6, PET_REST)])
         return None if ok is None else (all(ok[:-1]), all(ok))
+
+    def _pet_eye(self, slot, ratio, high):
+        """Như ``_pet_panel`` nhưng tìm bằng hình: nút X của bảng, rồi chữ "Nghỉ" ở đúng hàng. Nhớ chỗ thật vào ``pet_at``."""
+        self.pet_at = {}
+        try:
+            _java("forget")                                             # ảnh giữ nửa giây: 2 lần nhìn liền phải là 2 ảnh khác nhau
+        except Exception:
+            pass
+        want = PL.place(*PET_CLOSE, ratio)
+        x, top = EYE.seek((EYE.X,), *want, ratio, high, self.gray)
+        if top is None:
+            return None
+        self.pet_top = "nút X giống %.2f" % top[1]
+        if x is None:
+            return False, False
+        self.pet_at["x"] = x[1:3]
+        row = PL.place(PET_X, PET_Y + PET_STEP * (slot - 1), ratio)
+        row = row[0] + x[1] - want[0], row[1] + x[2] - want[1]          # bảng nằm lệch thì cả hàng lệch theo
+        rest, top = EYE.seek((PET_WORD,), *row, ratio, high, self.gray, PET_FAR)
+        if top is None:
+            return None
+        self.pet_top += ", chữ %s hàng %d giống %.2f" % (PET_WORD, slot, top[1])
+        if rest is not None:
+            self.pet_at["rest"] = rest[1:3]
+        return True, rest is not None
+
+    def _pet_cross(self):
+        """Bấm Võ Tướng rồi mà không nhận ra bảng: có nút X ở bất cứ đâu trên màn hình thì bấm, kẻo bảng che cả trận."""
+        try:
+            ratio, high = float(_java("ratio")), int(_java("high"))
+            at = EYE.cross(ratio, high, self.gray) if EYE.odd(ratio, high) else None
+        except Exception:
+            return
+        if at and self.press(*at):
+            self._say("👆 có bảng đang che trận: bấm nút X")
 
     def _see(self, areas):
         """Từng vùng (x, y, rộng, cao, màu) có đúng màu không, None khi không chụp được màn hình."""
@@ -389,7 +440,9 @@ class TapTurn:
             return None
         return [all(abs(a - b) <= PET_TOL for a, b in zip(v[3 * i:3 * i + 3], areas[i][4])) for i in range(len(areas))]
 
-    def _pet_tap(self, x, y):
+    def _pet_tap(self, x, y, seen=None):
+        if seen in self.pet_at:                                         # đã thấy bằng hình: bấm đúng chỗ thấy
+            return self.press(*self.pet_at[seen])
         return self.press(*PL.place(x, y, (self.lay or {}).get("ratio", PL.RATIO), PL.point(x, y)))
 
     def _pet_shut(self, tid, slot, looks):
@@ -404,7 +457,7 @@ class TapTurn:
                     return True
             else:
                 clear = 0
-                if got and (not self._ok(tid) or not self._pet_tap(*PET_CLOSE)):
+                if got and (not self._ok(tid) or not self._pet_tap(*PET_CLOSE, seen="x")):
                     return False
             if self._wait(tid, FAST) is False:
                 return False
@@ -414,30 +467,49 @@ class TapTurn:
         """Gọi 1 võ tướng thay lệnh của nhân vật. -> True = server đã nhận (S:13-04, vpn_tap ghi vào ``acted``), False =
         không gọi được, None = bảng có thể còn mở: thôi chạm lượt này."""
         done = lambda: pos in self.t.acted
-        if self._pet_panel(slot) is None:                               # chưa mở bảng thì chưa có gì nguy hiểm
+        got = self._pet_panel(slot)
+        if got is None:                                                 # chưa mở bảng thì chưa có gì nguy hiểm
             self._say("👆 không nhìn được màn hình nên không gọi thêm tướng: tắt rồi bật lại Trợ năng")
             return False
+        opened, self.pet_left = got[0], slot
         for _i in range(FIRST if self.t.fighter.turns <= 1 else 3):     # đầu trận game còn diễn ra quân, chưa nhận chạm
             if done():
                 break
-            if not self._ok(tid) or not self._pet_tap(*PET_BTN) or self._wait(tid, FAST) is False:
-                return None
-            got = self._pet_panel(slot)
+            if not got[0]:
+                if not self._ok(tid) or not self._pet_tap(*PET_BTN):
+                    return None
+                for _j in range(PET_LOOKS):
+                    if self._wait(tid, FAST, done) is False:
+                        return None
+                    got = self._pet_panel(slot)
+                    if got is None or got[1]:
+                        break
+                if done():
+                    break
             if got is None or got[0] and not got[1]:                    # không nhìn được, hoặc hàng đó không có nút Nghỉ
+                opened = opened or bool(got)
                 break
             if got[1]:
-                t0 = time.time()
-                if not self._ok(tid) or not self._pet_tap(PET_X, PET_Y + PET_STEP * (slot - 1)):
+                opened, t0 = True, time.time()
+                if not self._ok(tid) or not self._pet_tap(PET_X, PET_Y + PET_STEP * (slot - 1), seen="rest"):
                     return None
                 self._wait(tid, 1.5, done)
                 if any(a >= t0 and (o, s) == (0x13, 0x01) for a, o, s, _b in list(self.out)):
                     break                                               # server nhận, hoặc báo con đó đã ở trên sân
                 if not self._pet_shut(tid, slot, 1):
                     return None
+                got = False, False
+        if not done():
+            self._say("👆 không gọi được võ tướng ô %d: %s%s" % (
+                slot, "bảng mở rồi mà không thấy / không ăn nút Nghỉ" if opened else "bấm Võ Tướng mà không thấy bảng mở",
+                " (%s)" % self.pet_top if self.pet_top else ""))
+            if not opened:
+                self._pet_cross()
         if not self._pet_shut(tid, slot, 1 if done() else 2):
             if self.t.turn_open and tid == self.t.turn_id:
                 self._say("👆 chưa chắc bảng Võ Tướng đã đóng: bot không chạm nữa lượt này")
             return None
+        self.pet_left = None
         return done()
 
     def run(self, tid):
@@ -455,6 +527,10 @@ class TapTurn:
         self._check()
         self._layout()
         units = self.t.fighter.units
+        if self.pet_left is not None and not summon:                # lượt trước bỏ dở lúc gọi tướng: bảng còn che thì không ra lệnh được
+            if not self._pet_shut(tid, self.pet_left, 1):
+                return False
+            self.pet_left = None
         if summon and summon[0] not in self.t.acted:
             got = self._summon(tid, *summon)
             if got is None or not self._ok(tid):
